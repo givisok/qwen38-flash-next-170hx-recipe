@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly record of the vLLM prefix-cache tripwires (partial-cow / hash-promote / Traceback / ERROR)
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1h
+AccuracySec=30s
+Unit=tripwire-log.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,66 @@
+# tripwire-log 2026-11-28: hourly record of the prefix-cache tripwires.
+# User: "Го" - after the offer "часовую проверку поставлю, если нужно".
+# INSTALLED in CT 101: /root/qwen38fn/tools/tripwire-log.sh +
+# /etc/systemd/system/tripwire-log.{service,timer}; timer enabled at 17:19:38Z,
+# first record 17:19:42Z. Serving container untouched.
+
+## Why
+The fork's rule for the prefix-cache code is "degrade, never crash".
+[partial-cow] and [hash-promote] are the two paths that were engine-killing
+asserts on 11-03/11-04, and both crashes came hours after boot (~6 h, ~20 h).
+Today they drop the cache entry and the request prefills more. A count checked
+by hand cannot tell WHEN something started; one line per hour can.
+
+## What it does
+- Once an hour (OnBootSec=15min, OnUnitActiveSec=1h) appends one line to
+  /root/qwen38fn/runs/tripwire.log:
+    <utc> up=<container uptime> restarts=<n> lines=<n>(+<new>) cow=<new>
+    promote=<new> tb=<new> err=<new> | total: cow= promote= tb= err= |
+    PLE=<residency %> | OK | ALERT
+  cow = [partial-cow], promote = [hash-promote], tb = Traceback,
+  err = ERROR | EngineCore.*(dead|died).
+- Interval = lines appended since the previous run. State in
+  /run/tripwire-log.state (tmpfs): "<lines> <sha of them>". A prefix that no
+  longer matches (container re-created, log rotated) -> the interval is the
+  whole log and the line says "realign".
+- ALERT = anything non-zero in the interval: the matching lines (first 20) go
+  to runs/tripwire-alerts.log - docker logs die with the container - and the
+  oneshot unit exits 1, so `systemctl --failed` shows it until the next clean
+  hour.
+- NOLOG = docker could not give the log (no such container, docker not up):
+  the line carries docker's message instead of a verdict, exit 0.
+- Read-only: docker logs, docker inspect, ple_resident.py (mincore, 3.7 s).
+- Rollback: systemctl disable --now tripwire-log.timer
+
+## First records (CT 101)
+17:19:42Z up=0d03h11m restarts=0 lines=1724(+1724) ... OK     (first deploy, see trap 2)
+17:19:46Z up=0d03h12m restarts=0 lines=1724(+0)    ... OK
+17:21:04Z up=0d03h13m restarts=0 lines=1794(+1794) realign ... OK   (fixed deploy)
+Independent count on the same log at 17:21: lines 1794, partial-cow 0,
+hash-promote 0, Traceback 0, ERROR 0. Next run 18:21:00Z.
+
+## Verified
+- scripts/tripwire-log-test.sh: 11 cases on a synthetic log, incl. the docker
+  code path through a fake docker (NOLOG, uptime/restarts parsing, a tripwire
+  line on the container's stderr). ALL OK on the workstation and on CT 101
+  (run there before the timer was enabled).
+- systemd-analyze verify: clean. sha256 of the 4 deployed files = repo copies.
+
+## Traps
+1. grep without -E: "ERROR|EngineCore..." matched nothing, so err was always
+   0. The unit test caught it before anything was deployed.
+2. `docker logs > f 2> g` drops part of the log: the first record counted
+   1724 lines against 1789 by hand an hour before. In this stack vLLM's log
+   lines are stdout (1717 of 1724) and stderr holds the tqdm bars (70 lines),
+   but Python's own tracebacks go to stderr. Merge the streams (2>&1; the
+   order is the json log's and is stable across reads - two reads 2 s apart
+   gave the same sha) and detect docker's own error by the exit status.
+3. `timeout 120 fn ...` cannot call a shell function - call it directly.
+4. The timer fires at once when enabled on a host that is past OnBootSec; a
+   manual `systemctl start` right after is a second record (+0).
+
+## Not done / open
+- The path through a real CT reboot has not been observed yet (same as for
+  the autowarm): first run 15 min after boot should give lines=N(+N).
+- The fork source is still on no GitHub: the user has no repo for it
+  (public API: newest are cmp-170hx-driver-fuse 11-26 and this repo 10-23).

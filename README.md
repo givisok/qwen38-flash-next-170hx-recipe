@@ -396,6 +396,15 @@ python3 /root/qwen38fn/tools/ple_resident.py                                  # 
   they degrade — the cache entry is dropped and the request prefills more — so
   the count in the block above is the early warning: 0 is normal; anything
   else means the cache code is being pushed into its emergency paths.
+  Since 2026-11-28 this is recorded automatically: `tripwire-log.timer`
+  (enabled; `scripts/tripwire-log.{sh,service,timer}`) runs once an hour and
+  appends one line to `/root/qwen38fn/runs/tripwire.log` — per-interval and
+  total counts, container uptime and restarts, PLE residency, `OK` or `ALERT`.
+  The matching lines of an `ALERT` go to `runs/tripwire-alerts.log` (`docker
+  logs` dies with the container), and the oneshot unit stays failed until the
+  next clean hour (`systemctl --failed`). Quick read: `grep -c ALERT
+  /root/qwen38fn/runs/tripwire.log` must be 0. Counter unit test:
+  `scripts/tripwire-log-test.sh` (synthetic log, no rig).
 - **A/B on the live server.** Measure the unchanged server first, then change
   one thing and repeat: `scripts/ab_run.sh <tag> <yml>` (one arm ≈ 20 min:
   follow-up ladder, concurrency, cold prefill, contention, logprob gate,
@@ -562,7 +571,10 @@ the tuning-series battery: `scripts/bench_draft_ab.py`, `scripts/bench_conc.py`,
 5. `docker update --restart unless-stopped` after the first start; install the
    PLE autowarm (`scripts/ple-autowarm.sh` → `/root/qwen38fn/tools/`,
    `scripts/ple-autowarm.service` → `/etc/systemd/system/`,
-   `systemctl enable --now ple-autowarm`).
+   `systemctl enable --now ple-autowarm`) and the hourly tripwire record
+   (`scripts/tripwire-log.sh` → `/root/qwen38fn/tools/`,
+   `scripts/tripwire-log.{service,timer}` → `/etc/systemd/system/`,
+   `systemctl enable --now tripwire-log.timer`).
 6. Verify: single request → N=16 (`verify16.sh`) → prefill (`prefill.py`) →
    long agentic prompts with tools and history (multi-hour runs!) → the
    tripwire count of §5 is 0 and PLE residency is 100%.

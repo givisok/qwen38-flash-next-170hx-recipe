@@ -61,3 +61,11 @@ first, on the running server.
 | `ab_stress.py <tag> [agents] [min_words]` | Several agents in parallel, two long replies each, recall checked on turns 2 and 4. |
 | `ab_retokenize.py` (CT), `ab_retokenize_think.py` / `ab_retokenize_tool.py` (inside the container: `docker exec -i qwen-intel python3 - <file>`) | Does a reply come back as the same token ids in the next turn - plain, with thinking, with tool calls. |
 | `../patches/decode-boundary-states-run-tests.sh old\|new` | Stand unit tests of the patch in a throwaway container over the fork tree. |
+
+## Hourly tripwire record (2026-11-28, `runs/tripwire-log-20261128.txt`)
+
+| File | What it is |
+|---|---|
+| `tripwire-log.sh` | Installed in CT 101 behind `tripwire-log.timer`: once an hour, one line into `/root/qwen38fn/runs/tripwire.log` with the counts of `partial-cow` / `hash-promote` / `Traceback` / `ERROR` in the serving log — per interval and total — plus container uptime, restarts and PLE residency. `ALERT` when anything appeared in the interval (the matching lines go to `runs/tripwire-alerts.log`; the oneshot unit exits 1, so `systemctl --failed` shows it). Read-only for the server. |
+| `tripwire-log.service`, `tripwire-log.timer` | The unit files (`/etc/systemd/system/` in CT 101; first run 15 min after boot, then hourly). Rollback: `systemctl disable --now tripwire-log.timer`. |
+| `tripwire-log-test.sh` | Unit test of the counter on a synthetic log, no rig needed: interval and total accounting, re-created container, a line still being written, and the docker path through a fake `docker` (no log, uptime parsing, a tripwire line on the container's stderr). |

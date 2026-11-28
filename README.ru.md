@@ -275,6 +275,16 @@ python3 /root/qwen38fn/tools/ple_resident.py                                  # 
   деградируют — запись кэша отбрасывается, запрос префиллит больше, — поэтому
   счётчик из блока выше служит ранним сигналом: 0 — норма; что-то другое
   значит, что код кэша стали заталкивать в аварийные пути.
+  С 2026-11-28 это пишется автоматически: `tripwire-log.timer` (enabled;
+  `scripts/tripwire-log.{sh,service,timer}`) раз в час добавляет строку в
+  `/root/qwen38fn/runs/tripwire.log` — счётчики за интервал и с момента
+  создания контейнера, аптайм и рестарты контейнера, резидентность PLE,
+  `OK` или `ALERT`. Совпавшие строки при `ALERT` уходят в
+  `runs/tripwire-alerts.log` (`docker logs` умирает вместе с контейнером), а
+  юнит остаётся в failed до следующего чистого часа (`systemctl --failed`).
+  Быстрая проверка: `grep -c ALERT /root/qwen38fn/runs/tripwire.log` должен
+  давать 0. Юнит-тест счётчика: `scripts/tripwire-log-test.sh` (синтетический
+  лог, риг не нужен).
 - **A/B на живом сервере.** Сначала измерьте неизменённый сервер, потом
   поменяйте одно и повторите: `scripts/ab_run.sh <tag> <yml>` (одна ветка
   ≈ 20 мин: лестница следующих ходов, конкурентность, холодный префилл,
@@ -408,7 +418,10 @@ PPMissingLayer, репартиция PP — каждый шаг с A/B-данн�
 5. `docker update --restart unless-stopped` после первого запуска; поставить
    автопрогрев PLE (`scripts/ple-autowarm.sh` → `/root/qwen38fn/tools/`,
    `scripts/ple-autowarm.service` → `/etc/systemd/system/`,
-   `systemctl enable --now ple-autowarm`).
+   `systemctl enable --now ple-autowarm`) и ежечасную запись тревожащих строк
+   (`scripts/tripwire-log.sh` → `/root/qwen38fn/tools/`,
+   `scripts/tripwire-log.{service,timer}` → `/etc/systemd/system/`,
+   `systemctl enable --now tripwire-log.timer`).
 6. Проверить: одиночный запрос → N=16 (`verify16.sh`) → prefill (`prefill.py`) →
    на длинных агентских промптах с тулзами и историей (многочасовые запуски!) →
    счётчик тревожащих строк из §5 равен 0 и резидентность PLE 100%.
