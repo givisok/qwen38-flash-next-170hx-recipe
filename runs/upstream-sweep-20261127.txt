@@ -1,0 +1,78 @@
+# Sweep 2026-11-27 (10-day delta). The wait set RESOLVED, but under another
+# name: there is no v0.35 — the wave rode out as v0.34.1rc0 (tag-only, cut
+# from main 11-24). Nothing ported. 798 commits on main since the 11-17 sweep
+# (535 of them inside rc0).
+
+## Headlines
+1. RELEASE NAMING: v0.34.1rc0 = f2f9edcac3, tagged 2026-11-24 06:01 UTC, cut
+   FROM MAIN (merge-base with main = its own tip), 1235 commits ahead of
+   v0.34.0, 263 behind main at sweep time. ALL wave PRs inside: #66938,
+   #67717, #67725, #67728, #67733, #65186, #67879. No release object, no
+   releases/v0.34.1 branch, no official image yet. Nightly image EXISTS:
+   vllm/vllm-openai:nightly-f2f9edcac30d128bc090a3c032e4ba125716a641
+   (+ cu135- and efa- variants, 11-24). sm80 is still in the build arch list
+   at rc0 (docker/Dockerfile: 7.5 8.0 8.6 8.9 9.0 10.0 11.0 12.0).
+2. IN RC0, our lane:
+   - #69065 fused CUDA GDN MTP decode kernel for 16-bit recurrent state (our
+     mamba-ssm-cache-dtype bfloat16): 1.3-1.6x kernel, up to 5.3% faster
+     decode steps on Qwen3.8-Flash-Next-FP8 (GB300, 32+ requests; FP32 state
+     and small batches keep the old kernel). Bitwise-identical.
+   - #66234 EAGLE/MTP block drop removed (lookahead hashes only) + #67053
+     retain the latest decode-crossed Mamba boundary under sparse retention:
+     upstream twins of our prefix-replay-depth landing work -> no new
+     behaviour expected here; fork diff shrinks.
+   - #61051 CoW block copies through one Triton kernel, no block-sized
+     temporary -> OOM guard at gmu 0.95 (latent risk on 8.85 MB pages).
+   - #67349 PP head/norm/embedding only on the stages that use them = upstream
+     twin of pp-head-missing.diff. #68533 draft-only sliding-window buckets
+     leave the group-size choice = upstream twin of VLLM_SWA_BLOCK_CAP
+     (dflash lane). #67994 mamba block size from all PP stages: no change for
+     us (every stage holds attention layers).
+   - micro: #67725 fused MTP pre-FC norms, #67728 QSA zero_() drop, #67733
+     GDN prefill copies, #69122 HC cat / GDN ba overlap / fused HC mix from
+     M=48 (B300 numbers), #62912 MoE top-k redux.sync (SM80+), #65896/#66677
+     copy-engine PP transport = NVLink only (N/A: no P2P here).
+3. MAIN-ONLY (merged after the rc0 cut):
+   - #68614 [Core][PP] admit new requests past idle empty steps + size prefill
+     microbatches from the backlog (PP > 1, async scheduling): TTFT -60% at
+     31% of capacity, c=1 TTFT 3.25 -> 1.62 s on PP4/GB200, prefill-heavy
+     traffic. The one item that could move OUR cold-prefill / turn TTFT;
+     unmeasured on PP3/Ampere.
+   - #69135 fused GDN prefill conv1d + post-conv prep CUDA kernel: +2% prefill
+     on Qwen3.8-Flash-Next-FP8 (TP1, GB300).
+   - #62004 ReplaySSM for GDN STANDARD decode (the MTP path is untouched) ->
+     not ours while on MTP-4. #69626 deprioritize superseded Mamba states ->
+     eviction polish, the pool never fills here. #69814 KV planning cleanup ->
+     rebase conflicts in kv_cache_utils / interface (both bind-mounted).
+4. BREAKING at the jump: #63830 removes mamba_cache_mode and
+   --mamba-cache-mode (drop the YAML line; align == enable_prefix_caching
+   now), #69675 deprecates cudagraph_copy_inputs, main is on torch 2.14
+   (#428c371b custom-class API) -> new base image, check its CUDA kit against
+   the host driver 615.71.09.
+
+## Tracked
+- RecoverSSM #67590 OPEN, updated 11-26 22:41 — alive, not merged (watch).
+- #67547 fine-grained sliding-window prefix hits OPEN, updated 11-26 (opt-in
+  via an explicit --prefix-match-unit) — the dflash-lane fix; watch.
+- #67198 OPEN (Mamba2 / FlashInfer SSD, not GDN; keep as the wave-alive
+  marker). #52244 stale since 11-12 (we carry the port). #67594 no motion
+  since 11-17 (shelf). #56295 needs-rebase since 11-09. #66040 needs-rebase,
+  Kimi KDA — DROP from the watch list. Mixed-batch #61779/#61952 closed
+  unmerged (11-17).
+
+## Method (new, reusable)
+No GitHub token on the laptop. A blobless shallow clone
+(git fetch --filter=blob:none --shallow-since=2026-10-20, 112 MB) gives tags,
+containment (merge-base --is-ancestor) and the whole commit log for free; the
+REST API is needed only for PR bodies (18 calls of the 60/h unauthenticated
+budget). Squash commits on main carry no description — do not parse them.
+Peers: git fetch --filter=blob:none --depth=8 <repo> HEAD (zero API calls).
+
+## Verdict
+Wait set resolved: the wave release EXISTS as v0.34.1rc0 (main-based). No
+single game-changer for solo agent traffic on our lane. The jump's value =
+#68614-class PP scheduling (main-era only), the 16-bit GDN MTP kernel under
+load, the CoW OOM guard, and a much smaller fork diff (CoW/replay, PP head,
+SWA pool, GDN checkpoints are all upstream now). Target: v0.34.1 final once
+its image lands, or main-era (g4bwy runs dev1156 certified — see the peer
+sweep). Prod unchanged; no tag.
