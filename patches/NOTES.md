@@ -661,3 +661,25 @@ patch; patches/decode-boundary-states-run-tests.sh old|new runs it in a
 throwaway container over the fork tree. New tests: OLD 7 failed / 5 passed,
 NEW 12/12. Existing prefix_cache suite: 199 passed, 10 failed, 2 errors on
 BOTH arms (pre-existing; the errors need a device).
+
+## fork-increment-20261128.diff (2026-11-28): the whole fork increment as one diff
+
+Generated on CT 101 from the production tree:
+`git -C /root/src/vllm-sm80 diff --binary 7d0b4e57aa 7ef71fbc98 -- .
+':(exclude)*.bak-*'` - pinned upstream base -> branch decode-boundary-states:
+48 files, +4209/-259, no binaries, no *.bak-* copies. Supersedes
+dflash2-pool-increment.diff (2026-11-02: 19 files, pre-ngram, pre-parser).
+Verified the same day on CT 101, without touching the production repo:
+`git archive 7d0b4e57aa` exported to /tmp, `git apply --check` clean, applied,
+and all 48 files compared with cmp against the production tree - 0 mismatches.
+The fork branch itself is local to CT 101 (the fork's origin is clee/vllm-sm80;
+we have no remote of our own), so this diff is the GitHub copy of its content.
+Regenerate with the command above after every change to the fork.
+
+Same commit, same reason (README catch-up from 2026-11-02 to 11-28):
+- configs/awq-1m-fp8-ssmbf16-mtp4-ngram.yml - the production config since
+  2026-11-11 was missing from the repo; api-key replaced with the
+  <set-on-server> placeholder exactly as in the other two lane configs.
+- scripts/run-qwen38fn.sh synced byte-for-byte with the rig's launcher: the
+  repo copy was the 2026-11-02 one (default mtp4.yml, none of the ngram /
+  parser / GDN-layer / config binds, still passing VLLM_CACHE_DIAG).

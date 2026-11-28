@@ -6,12 +6,12 @@
 # fs-tier LRU capacity cap). For a self-contained image: docker build -t
 # vllm-sm80:q38fn . ; then IMAGE=vllm-sm80:q38fn ./run-qwen38fn.sh
 #
-# All serve args live in the CONFIG yml (default: MTP-4 prod lane); this script is
+# All serve args live in configs/intel-1m-fp8-ssmbf16.yml; this script is
 # only container plumbing + the env knobs that aren't CLI args.
 set -euo pipefail
 NAME=${NAME:-qwen-intel}
 PORT=${PORT:-8080}
-CONFIG=${CONFIG:-$PWD/configs/awq-1m-fp8-ssmbf16-mtp4.yml}  # prod = MTP-4 (RU-analysis workload wins); dflash k5 full-1M lane: SPEC_MODE=dflash
+CONFIG=${CONFIG:-$PWD/configs/awq-1m-fp8-ssmbf16-mtp4-ngram.yml}  # prod = MTP-4 + ngram_lookup 12/16 since 2026-11-11 (+25% echo, -3% no-match solo; revert: awq-1m-fp8-ssmbf16-mtp4.yml); dflash k5 lane: SPEC_MODE=dflash
 
 # Base image and fork tree are a matched pair: the stack is a pure-Python
 # overlay on the pinned nightly's compiled objects, so the fork checkout must
@@ -98,6 +98,11 @@ exec docker run -d --pull=never --name "$NAME" \
   -v "$D/v1/spec_decode/llm_base_proposer.py:$V/v1/spec_decode/llm_base_proposer.py:ro" \
   -v "$D/v1/worker/gpu/spec_decode/dflash/speculator.py:$V/v1/worker/gpu/spec_decode/dflash/speculator.py:ro" \
   -v "$D/v1/worker/gpu/spec_decode/eagle/utils.py:$V/v1/worker/gpu/spec_decode/eagle/utils.py:ro" \
+  -v "$D/config/vllm.py:$V/config/vllm.py:ro" \
+  -v "$D/v1/worker/gpu/spec_decode/__init__.py:$V/v1/worker/gpu/spec_decode/__init__.py:ro" \
+  -v "$D/v1/worker/gpu/spec_decode/mtp/speculator.py:$V/v1/worker/gpu/spec_decode/mtp/speculator.py:ro" \
+  -v "$D/v1/worker/gpu/spec_decode/ngram/speculator.py:$V/v1/worker/gpu/spec_decode/ngram/speculator.py:ro" \
+  -v "$D/v1/worker/gpu/spec_decode/target_dependent_ar/speculator.py:$V/v1/worker/gpu/spec_decode/target_dependent_ar/speculator.py:ro" \
   -v "$D/v1/core/kv_cache_utils.py:$V/v1/core/kv_cache_utils.py:ro" \
   -v "$D/v1/core/kv_cache_coordinator.py:$V/v1/core/kv_cache_coordinator.py:ro" \
   -v "$D/v1/core/block_pool.py:$V/v1/core/block_pool.py:ro" \
@@ -122,11 +127,15 @@ exec docker run -d --pull=never --name "$NAME" \
   -e "VLLM_MIXED_PREFILL_CHUNK=$MIXED_PREFILL_CHUNK" \
   -e "VLLM_SWA_BLOCK_CAP=$SWA_BLOCK_CAP" \
   -e "VLLM_SWA_NO_PREFIX_CACHE=$SWA_NO_PREFIX_CACHE" \
-  -e "VLLM_CACHE_DIAG=$CACHE_DIAG" \
   -e "VLLM_PLE_PREFILL_CHECKPOINT=$PLE_PREFILL_CKPT" \
   -v "$D/models/qwen4_exp/nvidia/ple_layer.py:$V/models/qwen4_exp/nvidia/ple_layer.py:ro" \
   -v "$D/v1/attention/backends/short_conv_attn.py:$V/v1/attention/backends/short_conv_attn.py:ro" \
   -v "$D/model_executor/layers/mamba/checkpoint.py:$V/model_executor/layers/mamba/checkpoint.py:ro" \
+  -v "$D/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py:$V/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py:ro" \
+  -v "$D/parser/qwen3.py:$V/parser/qwen3.py:ro" \
+  -v "$D/parser/abstract_parser.py:$V/parser/abstract_parser.py:ro" \
+  -v "$D/parser/engine/parser_engine_config.py:$V/parser/engine/parser_engine_config.py:ro" \
+  -v "$D/parser/engine/streaming_parser_engine.py:$V/parser/engine/streaming_parser_engine.py:ro" \
   -v "$PWD/configs/chat_template.jinja:/opt/chat_template.jinja:ro" \
   -e "QWEN4EXP_PLE_MODEL_DIR=/models/$(basename "$MODEL_DIR")" \
   --entrypoint vllm "$IMAGE" \

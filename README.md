@@ -3,8 +3,23 @@
 > Main version: English. Russian version: [`README.ru.md`](README.ru.md).
 
 Home LLM rig: **Qwen3.8-Flash-Next 180B-A6B (Uncensored, AWQ-g32)** on vLLM with
-pipeline parallelism across 3 **CMP 170HX cards (unlocked to 64 GB, sm80/Ampere)**,
-1M-token context, MTP speculative decoding, fp8 KV cache.
+pipeline parallelism across 3 **CMP 170HX cards (fuse-unlocked to 80 GiB each,
+sm80/Ampere — see [cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx-driver-fuse))**,
+1M-token context, MTP-4 + n-gram speculative decoding, fp8 KV cache.
+
+**Working point (2026-11-28).** Production = **MTP-4 + n-gram lookup**
+([`configs/awq-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/awq-1m-fp8-ssmbf16-mtp4-ngram.yml),
+the launcher's default since 2026-11-11) on fork branch
+`decode-boundary-states` @ `7ef71fbc98`: pinned upstream `7d0b4e57` + 32 fork
+commits, published as one diff — `patches/fork-increment-20261128.diff`. KV pool
+**8,141,786 tokens / 7.76×** (44.38 GiB). Host 96 GB RAM, CT 64 GiB: the 47.7 GiB
+fp8 PLE table stays in the page cache and is re-warmed automatically after every
+server start (§5). Measured on 2026-11-28 (§7): cold prefill ≈ 5.2k tok/s from
+32k to 256k tokens, solo decode ≈ 190–200 (code) / 165 (prose) / 250 (structured)
+tok/s, needle 1M 18/18, a follow-up turn costs ≈ 0.19 ms per new token — and no
+longer re-prefills the previous reply (§4, item 11). Everything dated
+2026-11-02 below is history from the 64 GB cards; what changed since is in §2–§7
+under 2026-11-03…28.
 
 Working point (2026-11-02 night): **production = MTP-4** (k=4 + bf16
 mamba state @ `gpu-memory-utilization: 0.95`, KV pool **5,282,636 / 5.04×**).
@@ -18,10 +33,12 @@ RU-analysis-heavy, so MTP-4 came back. The DFlash k5 lane is now full-1M
 (rope-table fix, §4) with a k-schedule — one command away
 (`SPEC_MODE=dflash`) for code-heavy sessions.
 
-The lane ladder: MTP-4 (prod, `awq-1m-fp8-ssmbf16-mtp4.yml`) →
-dflash k5 full-1M (`awq-1m-fp8-ssmbf16-dflash.yml`, `SPEC_MODE=dflash`;
-the better lane for code-heavy work) → MTP-3 (base
-yml `awq-1m-fp8-ssmbf16.yml`); nothing below the prod runs today.
+The lane ladder: MTP-4 + n-gram (prod, `awq-1m-fp8-ssmbf16-mtp4-ngram.yml`) →
+MTP-4 without n-gram (`CONFIG=$PWD/configs/awq-1m-fp8-ssmbf16-mtp4.yml`, the
+rollback lane: one launcher variable) → dflash k5 full-1M
+(`awq-1m-fp8-ssmbf16-dflash.yml`, `SPEC_MODE=dflash`; the better lane for
+code-heavy work) → MTP-3 (base yml `awq-1m-fp8-ssmbf16.yml`); nothing below
+the prod runs today.
 
 ---
 
@@ -41,11 +58,24 @@ only proven in someone else's SGLang fork.
 
 ## 2. Hardware and container
 
-- Proxmox VE host with 3× NVIDIA CMP 170HX (unlocked to 64 GB = sm80), 32 GB RAM, 2 TB NVMe.
+- Proxmox VE host (kernel `7.0.14-29-z2p-pve`), 96 GB RAM, NVMe, with 3× NVIDIA CMP
+  170HX after the OTP fuse burn: **80 GiB of HBM2e per card (79 GiB usable),
+  106–112 SM, PCIe Gen3, full SM throughput**. Two cards stay strapped as CMP 170HX
+  (Gen3 x16), the third is burned/re-strapped as an A100 PCIe 80GB (Gen3 x8 on
+  this board). Patched nvidia-open 615.71.09 with `cmp_a100_ss=1 cmp_lmr=0x28b`;
+  the burn, the driver, the module options and the boot fixes are documented in
+  [givisok/cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx-driver-fuse).
+  History: 64 GB / 74 SM / Gen2 from the driver alone (the "unlocked to 64 GB"
+  of the October notes), 80 GiB after the first burn on 2026-11-20, SMs + Gen3 +
+  the A100 re-strap after the commercial burn and rebuild of 2026-11-26/27 —
+  every number dated before 2026-11-27 was taken on 64 GB cards with 74 SM.
 - LXC container **CT 101** (Debian, unprivileged, `nesting=1 keyctl=1`):
-  - memory 26000, **swap: 0** (swapping only hurts inference: the tmpfs/KV tier
-    starts spilling to disk; see §6 "swap"),
-  - passthrough of `/dev/nvidia0-2`, `nvidiactl`, `nvidia-uvm*`, `lxc.prlimit.memlock: unlimited`,
+  - memory 65536 (64 GiB; 26000 until 2026-11-14 — the fp8 PLE table is 47.7 GiB
+    and only stays in the page cache with RAM to spare, see §5 "PLE autowarm"),
+    **swap: 0** (swapping only hurts inference: the tmpfs/KV tier starts
+    spilling to disk; see §6 "swap"),
+  - 32 cores, passthrough of `/dev/nvidia0-2`, `nvidiactl`, `nvidia-uvm*`,
+    `lxc.prlimit.memlock: unlimited`,
   - `onboot: 1`, 1.4 TB disk.
 - Inside: docker, image `vllm-sm80:q38fn` (built from the clee repo's Dockerfile on
   top of the pinned nightly), the fork tree in `/root/src/vllm-sm80`, models in
@@ -53,29 +83,39 @@ only proven in someone else's SGLang fork.
 
 ## 3. Key configuration decisions
 
-Final serve config: [`configs/awq-1m-fp8-ssmbf16-mtp4.yml`](configs/awq-1m-fp8-ssmbf16-mtp4.yml)
-(MTP-4 production lane; the launcher's plain `./run-qwen38fn.sh` defaults
-to it, again, since 2026-11-02 night).
+Final serve config:
+[`configs/awq-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/awq-1m-fp8-ssmbf16-mtp4-ngram.yml)
+— **production since 2026-11-11**: MTP-4 + n-gram lookup (window 12–16 tokens,
+checked before the draft); the launcher's plain `./run-qwen38fn.sh` defaults to it.
+[`configs/awq-1m-fp8-ssmbf16-mtp4.yml`](configs/awq-1m-fp8-ssmbf16-mtp4.yml)
+(MTP-4 without n-gram — prod from 2026-11-02 to 11-11, now the rollback lane:
+`CONFIG=$PWD/configs/awq-1m-fp8-ssmbf16-mtp4.yml ./run-qwen38fn.sh`),
 [`configs/awq-1m-fp8-ssmbf16-dflash.yml`](configs/awq-1m-fp8-ssmbf16-dflash.yml)
 (DFlash 2 k=5 + bf16 mamba @ 0.95, full-1M, k-schedule — the code lane,
 `SPEC_MODE=dflash`) is one command away, and
 [`configs/awq-1m-fp8-ssmbf16.yml`](configs/awq-1m-fp8-ssmbf16.yml) (MTP-3) the deeper
-rung. The endpoint requires an API key (`api-key:` in the yml,
-set on the server).
+rung. The endpoint requires an API key (`api-key:` in the yml; the repo copies
+carry the placeholder `<set-on-server>`).
 
 | Parameter | Value | Why |
 |---|---|---|
 | `pipeline-parallel-size` | 3 | P2P between the cards is broken (DMA glitches on this hardware) → TP is impossible, PP only |
 | `VLLM_PP_LAYER_PARTITION` | **17,17,14** | 48 layers. The last rank carries the target `lm_head` + MTP draft + the W4A16 draft head, and the KV planner takes the **min raw bytes across ranks** — PP2 binds the pool. 2026-10-30: one layer off PP2 → pool 4.69×→4.97×, decode neutral (max layers/rank still 17), N=6 aggregate record 402 tok/s. Earlier: 17,16,15 (utilization sweep, +7.5% single-stream vs 16/16/16); 17,18,13 NOT recommended — hits PP0's byte ceiling and unbalances decode |
-| `speculative-config` | `method: mtp, model: …/mtp-fp8, num_speculative_tokens: 4` | +75% single-stream (120 vs 66–70 without MTP); ngram_gpu tried — worse. 2026-10-28: switched to the author's FP8 draft (`mtp-fp8/` in the checkpoint dir) — one config line, +8% single-stream, KV pool 4.29×→4.69×. Depth 4 was rejected on 2026-10-28 (−8% on MTP-3-era stack), then re-won on 2026-11-01 at the bf16-mamba state (solo code 195 vs 169, structured 241 vs 206, no depth cost to 1M) → production. Superseded as prod by DFlash k5 on 2026-11-02 evening (same-day A/B: dflash +36% solo code); MTP-4 stays the rollback lane |
+| `speculative-config` | `method: mtp, model: …/mtp-fp8, num_speculative_tokens: 4` | +75% single-stream (120 vs 66–70 without MTP); ngram_gpu tried — worse. 2026-10-28: switched to the author's FP8 draft (`mtp-fp8/` in the checkpoint dir) — one config line, +8% single-stream, KV pool 4.29×→4.69×. Depth 4 was rejected on 2026-10-28 (−8% on MTP-3-era stack), then re-won on 2026-11-01 at the bf16-mamba state (solo code 195 vs 169, structured 241 vs 206, no depth cost to 1M) → production. Superseded as prod by DFlash k5 on 2026-11-02 evening (same-day A/B: dflash +36% solo code); MTP-4 came back the same night. **2026-11-11: `ngram_lookup: true`, `prompt_lookup_min/max: 12/16`** (vllm#60615) — an n-gram match in the prompt is proposed before the MTP draft: echo/copy turns +24.7%, file-edit +1.9% (noise), code −3.2%, RU −2.7% (the lookup tax); neutral over 222 turns of live agent traffic, so it stayed the default (`…-mtp4-ngram.yml`) |
 | `max-num-seqs` | 16 | 8→16 raised aggregate from 360 to ~500–600 tok/s; cards sit at 84–100% utilization |
-| `cudagraph_capture_sizes` | `[1,2,4,...,64]` step 4 | from the mannydelrio repo: the MTP batch rounds up to 4 |
-| `kv-cache-dtype` | fp8_e4m3 | software emulation on sm80; KV pool of 5.28M tokens (current) |
+| `cudagraph_capture_sizes` | `[1, 2, 5, 10, …, 80]` | explicit sizes (idea from the mannydelrio repo): one MTP-4 decode step carries up to 16 seqs × (1 + 4 draft) = 80 tokens; without the full lattice the tail of a batch runs without graphs |
+| `kv-cache-dtype` | fp8_e4m3 | software emulation on sm80; KV pool 8.14M tokens / 7.76× on the 80 GiB cards (5.28M / 5.04× on 64 GB) |
 | `max-model-len` | 1,048,576 | YaRN ×4 over 262144 (in `hf-overrides`, plus `VLLM_ALLOW_LONG_MAX_MODEL_LEN=1`), `block-size: 1728`, `rope_theta 1e7` |
 | `layer_types` override | 3× linear_attention + 1× qwen_sparse_attention ×12 | bridges the transformers rename (full_attention → indexed_attention) |
 | `NCCL_P2P_DISABLE=1` + `disable-custom-all-reduce` | | P2P hangs on these cards |
 | `gpu-memory-utilization` | **0.95** | 0.94 held from bring-up to 2026-11-01 (pool 5.16M/4.92× on MTP-4). 2026-11-02: 0.94→0.95, A/B'd with llm-assay `ab-deploy` (paired seed, no regressions; `runs/gmu095/`) → pool 5,163,367→**5,282,636 tokens, 5.04×** — first time past 5×. 131k battery: cold prefill 4179 tok/s, follow-up turn TTFT 2.10 s; needle 120k PASS. 2026-11-02 evening: dflash k5 raised to 0.95 too → pool **5,299,239 / 5.05×** (new rig record), N=8 code agg 870.5 (lane record), acceptance 62.3% / 4.11 |
 | **kv-transfer-config (tiering)** | **ABSENT (removed)** | see §6 — the source of KV corruption |
+| `block-size` / `prefix-match-unit` | 1728 / 16 | the hybrid page (Mamba state + attention KV) is 1728 tokens; prefix hits land on multiples of 16 tokens instead of the block — the g4bwy recipe (the default match floor is the block, 1728, which made every grown prompt re-prefill) |
+| `prefix-cache-retention-interval` | 17280 | same recipe: a multiple of the block (10 × 1728); the default 0 keeps almost nothing of a finished prompt. The fork keeps one reachable state per interval ("sparse retention"); the decode-boundary patch keeps each turn's boundary state reachable under it (§4, item 11) |
+| `mamba-cache-mode` | `align` | the Mamba/GDN state cache shares the KV block grid — the precondition for prefix caching on this hybrid |
+| `async-scheduling` | `true` | the CPU-side scheduling of step N+1 overlaps GPU step N |
+| `max-num-batched-tokens` | 8192 | **not a tuning knob on this fork**: every chunk end is floored to the block, so 8192 is really 6912 = 4 × 1728. A/B against 3456 (2026-11-28, baseline measured first): no gain — a follow-up turn costs 0.43 s + 0.19 ms/token in both arms, cold prefill −2% |
+| `long-prefill-token-threshold` | 2048 | multi-user decode protection (2026-10-28): beside a running decode a long prefill is cut into chunks and the decode squeezes between them — 8 events during a 31 s prefill (stream frozen) → 74 (bursty but alive); the remaining >1 s stalls were then removed by the bounded prefill (§4, item 8). Ignored for a lone request (`TUNING-2026-10-27.md`) |
 
 ## 4. Fork patches for this checkpoint (required)
 
@@ -249,10 +289,12 @@ tree (the launcher bind-mounts the fork files over the image):
     (code 288–294 tok/s on k7). Prefill exact (prompt_tokens-based): 3.66k
     @13k, 4.35–4.41k @54–110k — parity with MTP. Needle 64k PASS.
 
-    Production state: fork `q38fn/stack-local` @ `3c367a58e5` (content =
-    branch `dflash2-pool` @ `9eadcf0a8f`; increment diff in
-    `patches/dflash2-pool-increment.diff`), kit `main` @ `f248264`. Both
-    lanes boot-tested from this tree. Diagnostics behind `VLLM_CACHE_DIAG=1`.
+    Production state as of 2026-11-02: fork `q38fn/stack-local` @ `3c367a58e5`
+    (content = branch `dflash2-pool` @ `9eadcf0a8f`; increment diff of that day
+    in `patches/dflash2-pool-increment.diff`, superseded by
+    `patches/fork-increment-20261128.diff`), kit `main` @ `f248264`. Both
+    lanes boot-tested from this tree. The current production state is below
+    item 11.
     Rollback ladder: MTP-4 = the plain default since 2026-11-02 night
     (`./run-qwen38fn.sh`; dflash held prod for one evening, tag
     `prod-dflash-k5-20261102`); dflash k5 = `SPEC_MODE=dflash` (full-1M +
@@ -286,6 +328,44 @@ tree (the launcher bind-mounts the fork files over the image):
     Stand tests: `patches/decode-boundary-states-run-tests.sh`,
     `runs/decode-boundary-states-20261128.txt`.
 
+### The rest of the fork increment (2026-11-03 … 11-27, all in production)
+
+These came after the dflash lane and before item 11. Each is a separate diff in
+[`patches/`](patches/) with a record in [`runs/`](runs/). Together with items
+1–11 they are the whole difference from the pinned upstream base, also published
+as one diff: **`patches/fork-increment-20261128.diff`** (base `7d0b4e57` →
+`7ef71fbc98`, 48 files, +4,209/−259). Proven on 2026-11-28: it applies to a
+pristine export of the base and reproduces the 48 production files byte for
+byte.
+
+| Date | Patch | What it does |
+|---|---|---|
+| 11-03 | `prefix-replay-depth.diff` | port of the upstream vllm#52244 mechanics. The first replay of a just-cached prompt hit only 50–92% of its depth (hard 5,184-token ceiling on long prompts) and the cache was always one send late. After: 100% depth on the first replay at every probe size; pool / acceptance / decode gates unchanged |
+| 11-03 | `prefix-replay-cow-fix.diff` | **engine crash #1**: the producer-side copy-on-write assert of that patch killed the engine under replay traffic — once in ~6 h (18:22 UTC; the restart policy brought the container back, the prefix cache was lost). Fixed defensively: both identities are checked before any mutation, an unproven hash is retracted — never fatal |
+| 11-04 | `hash-promote-fix.diff` | **engine crash #2**, an independent path: hash promotion in `cache_full_blocks` rejected blocks published at an aligned boundary — once in ~20 h (14:58 UTC). Promotion is now three tolerant cases (no-op / promote / warn-and-re-register). Both crashes were reproduced deterministically on the pre-fix tree and the assert family was audited: no engine-killers left (`runs/repro-cow-promote-20261104.txt`) |
+| 11-06 | `gdn-prefill-fusion-66064.diff` | subset port of vllm#66064: the eager GDN prefill state gather/scatter replaced by the shared Triton kernels. True-miss TTFT at 2k tokens −3…−5%, parity at 8k/32k — the PR's per-layer 1.16–1.5× does not transfer end-to-end (MoE dominates). Kept: no regression at any length, decode untouched |
+| 11-06 | `partial-cow-vacated-slot.diff` | an empty producer slot with an intact marker means the drafter relocated the block, so the publication is **kept** (≈ 40 valid landing states per day were retracted before) |
+| 11-06 | `parser-hardening.diff` | tool-parser hardening (inordic's patches 24–26 on our engine parser): a bare `<function=` stays text, calls to tools that were not offered are dropped (`validate_tool_names`), code-fence suppression with streaming backtick tracking. Unit battery 7/7 (4 phantom calls before) |
+| 11-11 | `ngram-60615-port.diff` + the prod yml | vllm#60615: n-gram lookup before the MTP draft (§3). Echo +24.7%, file-edit +1.9% (noise), code −3.2%, RU −2.7%; neutral on 222 turns of live agent traffic. Prod default since then |
+| 11-12 | `hermes-67164-port.diff` | vllm#67164: hermes-style JSON tool bodies in `<tool_call>` are recovered as call arguments. Before, the call was swallowed and the agent saw an empty turn — the user's past "pi just stops" sessions. Battery 12/12, probe 7/7 |
+| 11-13 | `notools-67427-port.diff` | vllm#67427: a request that declares no tools skips the tool parser, so tool-looking markup stays content instead of being consumed and dropped (`content: null`). Serving-path probe 5/5 |
+
+Measured and **not** taken: vllm#64636 skinny GEMM (cuBLASLt wins our shapes at
+every M we run), vllm#65470 QSA compact grid (in noise on our 864-token chunks),
+port-gdn-61952 breakable GDN CUDA graphs (solo decode −6…−11%, reverted same day).
+Upstream sweep records: `runs/upstream-sweep-*.txt`.
+
+**Production state (2026-11-28).** Fork branch `decode-boundary-states` @
+`7ef71fbc98` in CT 101's `/root/src/vllm-sm80` = `dflash2-pool` @ `f010ce5415`
+(pinned upstream `7d0b4e57` + 31 commits) + item 11. The launcher
+(`scripts/run-qwen38fn.sh`, byte-identical to the rig's) bind-mounts the fork
+files over the pinned nightly image — nothing is rebuilt. The branch itself is
+local to CT 101; its content on GitHub is `patches/fork-increment-20261128.diff`.
+Rollback ladders: item 11 off — `cd /root/src/vllm-sm80 && git checkout
+dflash2-pool && cd /root/qwen38fn && ./run-qwen38fn.sh` (≈ 4 min); n-gram off —
+`CONFIG=$PWD/configs/awq-1m-fp8-ssmbf16-mtp4.yml ./run-qwen38fn.sh`; the dflash
+lane — `SPEC_MODE=dflash`.
+
 ## 5. Running and operations
 
 ```bash
@@ -293,12 +373,37 @@ tree (the launcher bind-mounts the fork files over the image):
 cd /root/qwen38fn && IMAGE=vllm-sm80:q38fn FORK=/root/src/vllm-sm80 ./run-qwen38fn.sh   # start
 ./switch-to-awq.sh    # model switch: rm container, clean /dev/shm + kv-disk, start, restart-policy
 ./clean-kv.sh         # the KV-corruption remedy (before tiering was disabled): wipe kv-disk + restart
+docker logs qwen-intel 2>&1 | grep -cE "partial-cow|hash-promote|Traceback"   # health of the prefix-cache code: must stay 0
+python3 /root/qwen38fn/tools/ple_resident.py                                  # PLE residency: 100 % expected (read-only)
 ```
 
 - Docker RestartPolicy — **unless-stopped** (otherwise the server did not come
   back after a host power-off — the main cause of "it died after a reboot").
 - The launcher cleans `/dev/shm/vllm_offload_*.mmap` and psm_* left over from a
   previous kill — an unremoved 8 GB mmap blocks CPU-tier allocation.
+- **PLE autowarm** (2026-11-28) — `ple-autowarm.service` in CT 101 (enabled;
+  unit and script: `scripts/ple-autowarm.service`, `scripts/ple-autowarm.sh`).
+  It watches the container and after every server start — a manual relaunch or
+  a reboot — waits for `/v1/models` and runs
+  `ple_resident.py --drop-weights --warm`: drops the weight shards from the page
+  cache (`posix_fadvise(DONTNEED)` — they are read once into VRAM and never
+  again), then reads the 47.7 GiB fp8 PLE table in (≈ 35 s). It re-checks every
+  15 min and re-warms below 98 %. Without it a reboot leaves the table cold
+  (§6, item 7). Log: `/root/qwen38fn/runs/ple-autowarm.log`. The path through a
+  real CT reboot has not been observed yet — after the next one, check the log.
+- **Health of the prefix-cache code.** `[partial-cow]` and `[hash-promote]` in
+  the log mark the two paths that were engine crashes on 2026-11-03/04. Today
+  they degrade — the cache entry is dropped and the request prefills more — so
+  the count in the block above is the early warning: 0 is normal; anything
+  else means the cache code is being pushed into its emergency paths.
+- **A/B on the live server.** Measure the unchanged server first, then change
+  one thing and repeat: `scripts/ab_run.sh <tag> <yml>` (one arm ≈ 20 min:
+  follow-up ladder, concurrency, cold prefill, contention, logprob gate,
+  `std_battery`, `sd_bench`, needle 1M), `scripts/ab_compare.py` prints both
+  arms. Boot-to-boot noise is a few percent on TTFT. Prefill is not run-to-run
+  deterministic, so quality gates pair runs within one boot on identical tokens
+  (`scripts/ab_recall.py`: normal request vs `cache_salt` full prefill vs a
+  second salted run) and are judged as bands. Details: `scripts/README.md`.
 - Endpoint: `http://<ct-ip>:8080/v1`, the model is served as `qwen3.8`. Clients:
   the pi agent (`~/.pi/agent`) and Hermes Agent (CT 102, `reasoning_effort:
   medium` in its `config.yaml`; only xhigh/medium/low are allowed — the template
@@ -332,6 +437,31 @@ cd /root/qwen38fn && IMAGE=vllm-sm80:q38fn FORK=/root/src/vllm-sm80 ./run-qwen38
 6. **OOM stress does not crash the server**: 8×249K and 5×947K tokens (pool
    oversubscription) — everything queues, oom_kill=0; script `scripts/oomtest.py`.
    But exactly this churn pushed the tier into eviction and triggered item 2.
+7. **The PLE table is cold after every reboot** (found 2026-11-28): two hours
+   after a boot only 28% of it was in the page cache, so early turns waited on
+   NVMe for every PLE row. A plain `cat` of the table plateaus at 57% — model
+   loading leaves 24–39 GiB of weight shards on the active file LRU, and they
+   outlive the boot. Fix: `ple_resident.py --drop-weights --warm` → 100% in
+   ≈ 35 s; now automatic (§5). Check residency before judging speed after a
+   restart.
+8. **A "decode regression" that was not one** (2026-11-14): a battery counted
+   SSE chunks as tokens, and the Russian detokenizer coalesces 2.3–3.8 tokens
+   per chunk — solo decode "fell" to 47 tok/s while usage-based counts were
+   healthy. Only `usage`-based token counts are valid here
+   (`runs/decode-slowdown-20261114.txt`).
+9. **Prefill is not run-to-run deterministic** on this stack: an identical
+   resend moves prompt logprobs by 0.18 on average. Byte-identity of free text
+   is not a usable quality gate; use exact recall counts, quotation counts and
+   overlap bands, paired within one boot. And check `cached_tokens` in `usage`
+   before trusting a cache gate — the first one on 2026-11-28 ran cold in both
+   arms, because turn 2 was rendered with another system block.
+10. **`max-num-batched-tokens` is a dead knob** on this fork: chunk ends are
+    floored to the 1728 block (8192 is really 6912). 3456 vs 8192 measured
+    equal (2026-11-28).
+11. **Every turn re-prefilled the whole previous reply** until 2026-11-28: the
+    fork published a reusable Mamba state only at the prompt tail. Fixed by
+    item 11 of §4; what remains is the reply's last partial block (< 1728
+    tokens per turn).
 
 ## 7. Measurements
 
@@ -387,6 +517,26 @@ Live pi-agent session same-day A/B (pi counts output tokens over full turn
 time, prefill included): MTP stretch median ~88 out tok/s (~130 with
 reasoning), k7+fix stretch ~100 (~170, peaks 186/293).
 
+Production on 2026-11-28 (80 GiB cards, MTP-4 + n-gram; base arm of the
+decode-boundary A/B, measured on the unchanged server before the restart —
+`runs/mnbt-ab/compare.txt`, `runs/decode-boundary/compare-base-vs-patched.txt`):
+
+| Test | value |
+|---|---|
+| Cold prefill, new tokens / TTFT | 4.6–4.7k tok/s @ 8k, 5.2k @ 32k–256k (256k in 85 s; 1.01M in ≈ 200 s) |
+| Follow-up turn on a cached prefix | resend 0.43 s; then ≈ 0.19 ms per new token (fit 0.60 s + 0.19 ms/token over 2.4k–27k new tokens: 27k in 5.9 s, ≈ 4.1–4.6k tok/s on the new part) |
+| Solo decode, sparkDash protocol (`scripts/sd_bench.py`) | code ≈ 190–200 / prose ≈ 165 / structured ≈ 250 tok/s |
+| 4 concurrent, code, aggregate | 450–500 tok/s |
+| `std_battery` N=6 aggregate | 590–630 tok/s (a lone reading of 500 = the acceptance lottery) |
+| 4 / 8 parallel agent turns | prefill ≈ 4.6–4.8k tok/s aggregate, last TTFT 6.5 s / 12.5 s |
+| Decode beside a 200k cold prefill | no stall over 1 s (max gap 0.63–0.84 s) |
+| Needle 1M (`scripts/needle_1m.py`) | 18/18 |
+| GPU KV pool | 8,141,786 tokens / 7.76× (44.38 GiB) |
+| Turn 2 of a conversation (§4, item 11) | re-prefill 3,447 → 178 tokens for a 3.5k-token reply, 2,300 → 50 for 5.3k; TTFT 1.18 → 0.56 s and 1.02 → 0.54 s |
+
+Measured on 2026-11-28 and not worth a restart: `max-num-batched-tokens` 3456
+vs 8192 (turn TTFT −0.6…−3.5% = boot noise, cold prefill −2%).
+
 Benchmark scripts: `scripts/verify16.sh` (parallel load + GPU utilization),
 `scripts/prefill.py` (PP/TG), `scripts/oomtest.py` (memory stress).
 All `scripts/*.py` probes take the endpoint key from the `QWEN38FN_API_KEY`
@@ -398,14 +548,24 @@ the tuning-series battery: `scripts/bench_draft_ab.py`, `scripts/bench_conc.py`,
 ## 8. Reproducing from scratch (short version)
 
 1. Proxmox: create the CT (§2), pass the cards through, `swap 0`, install docker.
-2. Take the clee repo (fork + Dockerfile), build `vllm-sm80:q38fn`,
-   checkout the `q38fn/stack` branch into `/root/src/vllm-sm80`.
+2. Take the clee repo (Dockerfile), build `vllm-sm80:q38fn` on the pinned
+   nightly `7d0b4e57`, and put the production fork tree into
+   `/root/src/vllm-sm80`: a checkout of that upstream commit +
+   `git apply patches/fork-increment-20261128.diff` (verified on 2026-11-28:
+   applies to a pristine export of the base and reproduces all 48 production
+   files).
 3. Download the leoncca AWQ-g32 checkpoint (137 GB, verify SHA256SUMS) into
    `/home/models/qwen38fn-awq-g32`; chat_template → into the launcher configs.
-4. Apply the §4 patches, drop in `configs/` and `scripts/` from this repo.
-5. `docker update --restart unless-stopped` after the first start.
+4. Drop in `configs/` and `scripts/` from this repo: `run-qwen38fn.sh` is the
+   launcher, `awq-1m-fp8-ssmbf16-mtp4-ngram.yml` the production config (set the
+   real API key on the server — the repo copies carry `<set-on-server>`).
+5. `docker update --restart unless-stopped` after the first start; install the
+   PLE autowarm (`scripts/ple-autowarm.sh` → `/root/qwen38fn/tools/`,
+   `scripts/ple-autowarm.service` → `/etc/systemd/system/`,
+   `systemctl enable --now ple-autowarm`).
 6. Verify: single request → N=16 (`verify16.sh`) → prefill (`prefill.py`) →
-   long agentic prompts with tools and history (multi-hour runs!).
+   long agentic prompts with tools and history (multi-hour runs!) → the
+   tripwire count of §5 is 0 and PLE residency is 100%.
 
 ## 9. Credits
 
