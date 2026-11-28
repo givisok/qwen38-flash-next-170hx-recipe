@@ -44,3 +44,10 @@ first, on the running server.
 | `ple-autowarm.sh` | The watcher installed in CT 101 as `ple-autowarm.service`: on every new start of `qwen-intel` it waits for the server, then runs `ple_resident.py --drop-weights --warm`; re-checks residency every 15 min. `--once` warms by hand. |
 | `ple-autowarm.service` | The unit file (`/etc/systemd/system/` in CT 101). Rollback: `systemctl disable --now ple-autowarm.service`. |
 | `ab_autowarm_test.sh` | Test drive against the live server, no restart: warm skip, simulated post-boot cache, periodic re-warm. |
+
+## Real-turn probes (2026-11-28, `runs/mr-recheck-20261128.txt`)
+
+| Script | What it measures |
+|---|---|
+| `ab_turns.py <tag> [first_msg_tokens] [reply_max]` | A real 6-turn conversation (each turn = previous messages + reply + new user message): per turn the cached tokens, what was re-prefilled, TTFT. |
+| `ab_turns_sweep.py <tag>` | Fresh two-turn conversations for reply lengths 2…2500 tokens: where turn 2's cache hit ends relative to turn 1's prompt end and reply. |

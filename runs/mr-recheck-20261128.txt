@@ -1,0 +1,63 @@
+# MR re-check 2026-11-28 (user: "а что-то из MR можно взять? И потестить?").
+# Nothing from upstream is worth a restart on the current base. The re-check
+# did find what a REAL multi-turn conversation re-prefills: the whole previous
+# reply, every turn. No merged MR fixes that on this base; a fork patch would.
+
+## Upstream, against today's measurements
+- Clean on the fork tip (merge-tree): #67728 (one memset per QSA layer, ~0.2%
+  of a step; our qsa.py carries the tie-fix - not worth it), #69500 (lexer:
+  non-streaming outputs only), #70214 (lm_head online quant: textually clean,
+  needs open #69434/#69177 to run on sm80).
+- #66234 "Remove EAGLE block dropping, default to lookahead hashes": the
+  lookahead-hash machinery is NOT in the base (4 matching lines vs 48 in rc0).
+  The base only has the experimental `disable_eagle_block_drop` flag ("for
+  measuring the acceptance-rate impact of reusing that block"). On real turns
+  it would add 16 tokens of hit - see below. Not tested: nothing to win.
+- #67053 "Retain decode-crossed Mamba boundary states" (+#70068 fix): main-
+  era. Helps only replies that cross a 1728 block boundary, by whole blocks.
+- #69065 / #69135 / #70253 need a csrc build (new image); their gains are
+  load-side or Blackwell-side. #70349 FP8 Q: parity at small batch. #68614:
+  the microbatch cap never arms for hybrids. Parser series: we stream.
+- The other 13 of the 16 dry-run commits conflict. The jump stays the only
+  way to get them; main-era also brings the Rust frontend (the 0.19 s
+  tokenize + template of a 76.8k-token prompt is ~45% of the TTFT floor).
+
+## What a real turn re-prefills (live probes on prod 8192, no restart)
+ab_turns.py (6 turns, ~60k context) and ab_turns_sweep.py (a fresh
+conversation per reply length, 35.4k-token first prompt). Turn N+1 = turn N's
+messages + the assistant reply + a new user message, as an agent sends it.
+- The cache hit ALWAYS ends 18-20 tokens before the END OF THE PREVIOUS
+  PROMPT, whatever the reply length. Reply 2 / 50 / 109 / 263 / 593 / 1560 /
+  1966 tokens -> not reused 18 / 68 / 127 / 282 / 612 / 1580 / 1986 tokens.
+- So the previous assistant reply is re-prefilled in full on every turn, at
+  the usual 0.19 ms/token: turn-2 TTFT 0.52 s (2-token reply) -> 0.65 (593)
+  -> 0.81 (1560) -> 0.91 (1966). An agent turn with 3-5k tokens of reasoning
+  + tool arguments pays 0.6-1.0 s of pure re-prefill; at 1M context it comes
+  on top of the 4.4-4.6 s measured in the A/B.
+- Why: in "align" mode the fork publishes one fine-grained Mamba checkpoint
+  per request - at the prompt tail (MambaManager._cache_partial_tail_block;
+  decode passes are deliberately excluded: "the target is the running state
+  block, mutated in place"). States accumulated during decode are never
+  checkpointed, so a continuation can only resume where the prompt ended.
+- After a 2-token reply on a 59k prompt the hit fell back to a block boundary
+  two blocks below (57,024 of 59,250): the prompt-tail checkpoint was not
+  usable there. Once per conversation; not quantified further.
+- Raw: runs/mnbt-ab/base8192-turns.json, runs/mnbt-ab/base8192-turns-sweep.json.
+
+## What would fix it
+- At the jump: #67053 gives block-boundary states (whole blocks only, for
+  replies that cross a boundary). Nothing upstream keys the end of a finished
+  sequence.
+- Own patch, PROPOSED and not started: a per-request rolling Mamba checkpoint
+  at the 16-token hash unit during decode - copy the state page whenever
+  decode crosses a hash boundary, re-key it, publish the last one when the
+  request finishes (plus the matching partial hash on the attention side).
+  Re-prefill per turn drops from "the whole previous reply" to under 16
+  tokens; worth reply_tokens x 0.19 ms per turn. It lives in the fork's most
+  delicate area (the CoW / hash-promote incidents of 11-03/04), so: offline
+  patch -> CPU unit tests -> one restart -> the A/B kit + the two turn probes
+  + needles + a "recall what you generated last turn" gate.
+
+## Verdict
+Nothing to take from MRs today. The measurable next win on this base is the
+rolling decode checkpoint above - it needs a go, not an MR. Prod unchanged.
