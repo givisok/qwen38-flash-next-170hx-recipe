@@ -20,3 +20,27 @@ All run from CT 101 against the live server (stdlib only, no deps).
 | `prefill.py`, `verify16.sh`, `oomtest.py` | Bring-up era probes. |
 | `run-qwen38fn.sh` | Kit launcher copy (lane selection, knobs). |
 | `quantize_lm_head.py` | W4A16 draft lm_head quantizer (AlexBrandes port). |
+
+## A/B kit (2026-11-28, `runs/mnbt-ab-20261128.txt`)
+
+One arm = `ab_run.sh <tag> <stack.yml>` inside CT 101 (~20 min): PLE state,
+then `ab_batt.py`, `std_battery.py`, `sd_bench.py 1 4`, `needle_1m.py`; log
+and `.done` in `/root/qwen38fn/runs/mnbt-ab/`. Measure the baseline arm
+first, on the running server.
+
+| Script | What it does |
+|---|---|
+| `ab_batt.py` | The battery: grown-tail TTFT ladder on one cached prefix, parallel turns, cold prefill, teacher-forced prompt logprobs, decode-beside-prefill contention. Prompts are seeded by size/index/rep only, so two arms send byte-identical requests; token counts come from `usage`. `--smoke` runs tiny sizes. |
+| `ab_compare.py` | Side by side of two arms' JSON (medians, deltas, floor/per-token fit, logprob gate). Run it where the JSONs are. |
+| `ple_resident.py` | Page-cache residency of the PLE table. `--drop-weights --warm` drops the stale weight-shard pages and reads the table in: the only way to get the PLE back to 100% after a reboot. |
+| `ab_logprob_control.py` + `lp_cmp.py` | The logprob noise floor: same text resent, and shifted by one token. Read the cross-arm number next to these. |
+| `steps_fit.py` | Replays the fork scheduler's chunking on the ladder records and fits floor / per-token / per-step. |
+| `ab_idle.py`, `ab_peek.sh`, `show_arm.py` | Running/waiting counts, arm progress, one arm's raw records. |
+
+## PLE autowarm (2026-11-28, `runs/ple-autowarm-20261128.txt`)
+
+| File | What it is |
+|---|---|
+| `ple-autowarm.sh` | The watcher installed in CT 101 as `ple-autowarm.service`: on every new start of `qwen-intel` it waits for the server, then runs `ple_resident.py --drop-weights --warm`; re-checks residency every 15 min. `--once` warms by hand. |
+| `ple-autowarm.service` | The unit file (`/etc/systemd/system/` in CT 101). Rollback: `systemctl disable --now ple-autowarm.service`. |
+| `ab_autowarm_test.sh` | Test drive against the live server, no restart: warm skip, simulated post-boot cache, periodic re-warm. |

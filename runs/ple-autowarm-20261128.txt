@@ -1,0 +1,54 @@
+# PLE autowarm 2026-11-28 - ple-autowarm.service in CT 101. User: "после каждого
+# ребута PLE-таблица холодная. А как-то прогревать её можно? Чтоб не было долгих
+# ожиданий". Installed and enabled; launcher untouched; no restart was needed.
+
+## Why a watcher and not a launcher hook
+At CT boot docker restarts `qwen-intel` by its unless-stopped policy and
+run-qwen38fn.sh never runs (gen3-boot only does `pct reboot 101`), so a hook
+in the launcher would miss the main path. One systemd unit now covers every
+way the server (re)starts: CT reboot, the launcher, docker restart/start.
+
+## What runs now
+- /root/qwen38fn/tools/ple-autowarm.sh --watch as ple-autowarm.service
+  (enabled; After=docker.service; Restart=always; Nice=10; ~3.5 MB RSS).
+- Signal: `docker inspect -f '{{.Id}} {{.State.StartedAt}}' qwen-intel`.
+  On every new instance: wait for 3 consecutive HTTP 200 on /v1/models (5 s
+  apart, up to 30 min), then ple_resident.py --drop-weights --warm.
+- Every 900 s: residency re-check, re-warm below 98%.
+- Log: /root/qwen38fn/runs/ple-autowarm.log (never the api key).
+- Timeline after a boot: vLLM answers at ~4 min, the warm starts ~20 s later,
+  the table is 100% ~35-60 s after that (was: cold until somebody noticed).
+
+## Tests (all against the live server, no restart)
+- Parser unit test on 8 real summary lines. It caught a real bug before the
+  deploy: a leftover ')' in the percentage made awk compare strings, below_min
+  was always false and the watcher would never have warmed.
+- T1 `--once` on a warm server -> "already resident - nothing to do".
+- T2 post-boot cache simulated (PLE pages DONTNEED'd, 51 GiB of weight shards
+  read in) -> `--once` -> 100% after a 34.6 s read, server 200 (62 s with the
+  residency scans).
+- T3 `--watch` with CHECK_S=60: instance detected at +19 s; PLE dropped at
+  +20 s; "warm (periodic check)" fired at the next check -> 100%, server 200.
+- The unit itself: first cycle at +20 s ("already resident"), is-system-
+  running = running, 0 failed units, key-leak scan of the log = 0.
+- NOT yet seen live: the CT-boot path and the new-container path (they need a
+  real restart/reboot). The next reboot validates them: the log must show
+  "warm (new server instance" followed by "after: ... (100.0%)".
+
+## Rollback and knobs
+- `systemctl disable --now ple-autowarm.service` (unit file and script can
+  stay). Knobs via a drop-in's Environment=: PLE_AUTOWARM_CHECK_S (900),
+  PLE_AUTOWARM_MIN_PCT (98), PLE_AUTOWARM_WAIT_S (1800), CONTAINER (qwen-intel).
+- Manual warm at any time: tools/ple-autowarm.sh --once
+  (PLE_AUTOWARM_NOWAIT=1 to skip the health wait).
+
+## Limits
+- The first ~4.5 min after a boot are still cold: vLLM is not up yet.
+- The root fix belongs in the loader - drop each weight shard once it is
+  consumed, warm the PLE after load (g4bwy patches 0003 + experiments/0012 do
+  this on main-era). A fork change plus a restart; note for the jump.
+- A renamed container is not followed (CONTAINER=).
+
+## Verdict
+Done: the table is now re-warmed automatically after every start and kept
+resident by the 15-minute check. Prod serving config unchanged; no tag.

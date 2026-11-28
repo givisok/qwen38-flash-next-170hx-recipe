@@ -1,0 +1,16 @@
+[Unit]
+Description=Keep the qwen38fn PLE table resident: warm it after every vLLM start
+Documentation=file:///root/qwen38fn/tools/ple-autowarm.sh
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+ExecStart=/bin/bash /root/qwen38fn/tools/ple-autowarm.sh --watch
+Restart=always
+RestartSec=30
+Nice=10
+Environment=CONTAINER=qwen-intel
+
+[Install]
+WantedBy=multi-user.target
