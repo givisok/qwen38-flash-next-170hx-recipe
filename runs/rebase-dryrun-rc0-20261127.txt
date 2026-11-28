@@ -1,0 +1,159 @@
+# Rebase dry-run 2026-11-27: dflash2-pool (31 commits) onto v0.34.1rc0. 19 of 31
+# commits stop on conflicts, but most of them carry code upstream now ships
+# itself. Only 7 files are real porting work. Nothing deployed; prod untouched.
+
+## Setup
+- Set under test = CT101 fork tree /root/src/vllm-sm80, branch dflash2-pool @
+  f010ce5415 (2026-11-13), clean. It is base 7d0b4e57aa (nightly, 2026-10-10)
+  + 31 linear commits, no merges, 59 files (+14902/-256); 12 of the 59 are
+  committed .bak-* copies. Base is an ancestor of rc0 on main: 3317 commits
+  between them. Production bind-mounts 44 fork paths over the image
+  (run-qwen38fn.sh lines 79-139).
+- Target = v0.34.1rc0 = f2f9edcac3. Side run against main b9fc915ee6 (264
+  commits past rc0): same picture (net 30 files, 20 stops instead of 19).
+- Took a git bundle of the 31 commits (126 KB) to the laptop; scratch repo
+  /home/givis/Projects/vllm/rebase-rc0 (400 MB): blobless clone since 10-01
+  (upstream.git), rc0 worktree (wt-rc0), results, tools.
+
+## Method (two independent ways, identical result)
+1. merge-tree replay: for every commit C with parent P, `git merge-tree
+   --write-tree --merge-base=P <tip> C` (strict, records the hunks), then once
+   more with -X theirs only to advance the tip, so an earlier conflict never
+   poisons a later commit. tools/replay.py (ONLY=1,2,... prunes the set).
+2. Real `git rebase --onto v0.34.1rc0 7d0b4e57aa` in a throwaway worktree; at
+   each stop the conflicted paths are logged and resolved hunk-wise fork-side
+   (git merge-file --theirs), then --continue. tools/real-rebase.sh.
+   Result: 31 kept, 19 stops, 0 empty; same 19 commits, same conflicted paths
+   per commit as (1). The two "theirs" trees differ in 6 files
+   (config/speculative.py, config/vllm.py, nvidia/mtp.py, parser/qwen3.py,
+   spec_decode/__init__.py, v1/worker/utils.py) = both sides rewrote the same
+   region; no automatic resolution exists there. Throwaway worktree deleted.
+
+## Numbers
+- Per commit: 12 clean, 19 with conflicts.
+- Net (whole set squashed, base..tip vs rc0): 30 of the 47 real files
+  conflict, 73 hunks, ~2200 lines inside markers; 17 files auto-merge
+  (scheduler.py with FN12, mtp/speculator.py, ngram/speculator.py,
+  ops/qsa_prepare.py, parser/abstract_parser.py,
+  parser/engine/streaming_parser_engine.py, the 5 tests, ...).
+- NET conflicts by volume: config/speculative.py 4 hunks/513 lines,
+  core/kv_cache_utils.py 2/385, common/ngram_embedding.py 4/135,
+  nvidia/ngram_embedding.py 4/93, gdn/qwen_gdn_linear_attn.py 1/86,
+  platforms/interface.py 1/85, target_dependent_ar/speculator.py 3/81,
+  spec_decode/__init__.py 1/75, gpu/model_runner.py 2/71, model_state.py 4/59,
+  nvidia/mtp.py 2/58, ple_layer.py 2/55, ops/qsa.py 5/54,
+  kv_cache_coordinator.py 1/46, single_type_kv_cache_manager.py 4/45,
+  tiering/fs/manager.py 3/44, v1/worker/utils.py 1/42, config/vllm.py 1/39,
+  parser/qwen3.py 1/38, eagle/utils.py 2/30, nvidia/model.py 5/18,
+  attention.py 1/15, models/config.py 1/13, parser_engine_config.py 1/12,
+  nvidia/qsa.py 1/11, block_pool.py 1/5, short_conv_attn.py 1/5,
+  ops/qsa_indexer.py 1/4; plus modify/delete: v1/spec_decode/llm_base_proposer.py.
+
+## Per commit
+ #1 d5b62c3f83 platforms: hybrid block-size units fix      CONFLICT 1 file
+     -> DROP. Upstream rewrote _align_hybrid_block_size (lcm with the
+        checkpoint grid). block-size: 1728 is explicit in the yml; 1728 = 27x64
+        so the 64-token grid cannot grow it (g4bwy note). VERIFY at boot.
+ #2 ec98a736fb sm80 fp8 KV (software e4m3)                CONFLICT 2 files
+     -> DROP. Upstream #60602 merged 2026-10-13 (uint8 cache, byte-decode
+        below sm_89). Includes the 3-line edit in nvidia/indexer_qsa.py, a
+        file upstream removed on 10-30 (#64110).
+ #3 6a86a22a3f PLE checkpoints under PP                   CONFLICT 5 files
+     -> DROP. Upstream #60234 (10-27, PP for PLE + MTP drafter) and #65186
+        (11-16, native prefill checkpoints).
+ #4 cf99fe5899 NVMe-backed PLE (staged preadv)            CONFLICT 3 files
+     -> DROP ours, switch to native Qwen4ExpPLEDiskOffloadEmbedding
+        (engram_config.disk_offload): rows read with os.preadv from the
+        safetensors shards into fixed staging buffers, same design as ours;
+        FP8 PLE tables are native (Qwen4ExpPLEFp8EmbeddingMethod). Replaces
+        ple_preadv.py, v1/ple_offload/, VLLM_PLE_STAGED/MMAP/SYNC,
+        ple-fp8-staging.diff. A/B on boot (TTFT / prefill tok/s).
+ #5 5659e2ff60 fs tier LRU cap                             CONFLICT 1 file
+     -> DROP. KV tiering is disabled in prod; drop the 3 tiering mounts too.
+ #6 2d32a63922 QSA top-k canonical/sorted                  CONFLICT 1 file
+     -> KEEP. No tie handling in rc0's _topk/_gvr2_topk. One trivial hunk
+        (import line in ops/qsa_indexer.py); ops/qsa_topk_tiefix.py is clean.
+ #7 8bad2f8c86 router-fp32 + per-stream MTP norm          CLEAN
+     -> KEEP (new nvidia/precision.py + hooks in model.py / mtp.py).
+ #8 e89724a801 DFlash 2 target-side support                CONFLICT 1 file
+     -> DROP at the jump. Parked lane; upstream #67349 carries the PP-head
+        part. Re-port only if dflash is revived.
+ #9 96556c2d0e wip(dflash2): catch-all, 21 files           CONFLICT 7 files
+     -> SPLIT. KEEP: W4A16 GPTQ-Marlin draft head (nvidia/mtp.py,
+        eagle/utils.py; the llm_base_proposer.py edits must move - upstream
+        deleted the file in #63373 "Remove Model Runner V1", 11-07; its
+        successor is worker/gpu/spec_decode/speculator.py) and FN12 bounded
+        prefill (core/sched/scheduler.py, auto-merges). Optional: [pool-diag]
+        logging in kv_cache_utils.py. DROP: PLE-checkpoint/staging grafts
+        (checkpoint.py, ple_layer.py, short_conv_attn.py, ngram_embedding.py)
+        and the 12 .bak-* files. Note rc0 has draft_lm_head_quantization but
+        only fp8/nvfp4 - not a replacement for our W4A16 head file.
+ #10 4beee19d43 VLLM_SWA_BLOCK_CAP                         CONFLICT 2 files
+ #11 9eadcf0a8f VLLM_SWA_NO_PREFIX_CACHE                   CONFLICT 2 files
+     -> DROP. DFlash lane; upstream twin #68533.
+ #12-16 prefix-replay-depth (port of #52244)   12,13 CONFLICT; 14,15,16 CLEAN
+     -> DROP, THEN VERIFY. Upstream #66234 + #67053 + #67879 reworked the
+        replay landing (get_reusable_prefix_length, cache_hit_alignment_tokens,
+        lookahead hashes). #52244 itself is still open. Measure re-prefilled
+        tokens on the first replay of an 8-20k agent prompt after the jump.
+ #17-20 prefill_schedule_interval A/B   17 CONFLICT; 18-20 CLEAN; net zero
+     -> DROP (experiment concluded, reverted inside the branch; #67879 merged).
+ #21,22,24 CoW guards + #23,#25 repro tests   21,22 CONFLICT; 23-25 CLEAN
+     -> DROP, THEN VERIFY. Upstream restructured block hashing
+        (block_hash_num_tokens, cached_block_hashes_by_block); #61051 is only
+        the OOM guard. tests/v1/core/prefix_cache/test_cow_promotion_guards.py
+        applies clean: run it against stock rc0; keep a guard only for a repro
+        that still fails.
+ #26 31a577afb8 port #66064 GDN gather/scatter fusion      CONFLICT 1 file
+     -> DROP. Merged upstream 2026-11-06.
+ #27 3d55bcefc3 parser hardening                           CONFLICT 1 file
+     -> KEEP. One trivial hunk: our field + upstream's new __post_init__ in
+        parser_engine_config.py; other 3 files clean.
+ #28 603a114026 port #60615 ngram_lookup in front of MTP   CONFLICT 4 files
+ #29 d97883e032 fix port                                   CLEAN
+     -> KEEP, REAL WORK. #60615 is still open (stale since 10-16); rc0 has no
+        ngram_lookup. The speculator stack was refactored by #63205 (config
+        classes, 10-30) and #68798 (behaviour from SpeculatorConfig, 11-20):
+        config/speculative.py, config/vllm.py, spec_decode/__init__.py
+        (dispatch by speculator_class), target_dependent_ar/speculator.py
+        (now has num_draft_steps / advance_draft_positions hooks to build on).
+        mtp/speculator.py + ngram/speculator.py themselves merge clean.
+ #30 1a6081e597 port #67164 hermes JSON tool bodies        CONFLICT 1 file
+     -> KEEP. #67164 still open. parser/qwen3.py was reworked upstream
+        (#62027 incremental arg streaming, #64675 _ClosedParams); our helper
+        has to be re-seated there (1 net hunk, 38 lines).
+ #31 f010ce5415 port #67427 skip parsing without tools     CLEAN
+     -> KEEP. #67427 still open.
+
+## Pruned plan (only commits with no upstream twin: 6,7,9,27,28,29,30,31)
+8 commits: 3 clean, 5 conflict, 15 file conflicts, of which 7 are real work:
+config/speculative.py, config/vllm.py, spec_decode/__init__.py,
+target_dependent_ar/speculator.py (ngram); parser/qwen3.py (hermes);
+nvidia/mtp.py, eagle/utils.py (draft head). Two trivial (qsa_indexer.py,
+parser_engine_config.py); the rest of #9's conflicts vanish once it is split.
+
+## Bind-mount hazards at the jump (44 paths, run-qwen38fn.sh)
+- In rc0: 37. Not in rc0: 5 are our own files (ple_preadv.py, precision.py,
+  ops/qsa_topk_tiefix.py, v1/ple_offload/{__init__,mmap_swap}.py) and 2 were
+  deleted upstream: nvidia/indexer_qsa.py (#64110, 10-30) and
+  v1/spec_decode/llm_base_proposer.py (#63373, 11-07). A blind bind-mount
+  would put stale modules into the new tree: drop those two mounts, plus the
+  tiering mounts (fs/manager.py, tiering/spec.py, cpu/spec.py) and the PLE
+  staging files once the native path is taken.
+- MRV1 is gone in rc0 (gpu_model_runner.py absent). No runner migration: MRV2
+  is already the default on the base (VLLM_USE_V2_MODEL_RUNNER unset in the
+  launcher) and prod patches MRV2 files only.
+- Config: --mamba-cache-mode / mamba-cache-mode is gone (#63830): drop the
+  YAML line. ngram-lookup keys stay, but under whatever shape the re-port picks.
+
+## Verdict
+A commit-by-commit rebase is the wrong tool: 19 stops, but only 5 of the 19
+conflicting commits carry something rc0 lacks (#6, #9, #27, #28, #30). Ten are
+upstream twins, dead code or the parked DFlash lane (#1-5, #8, #10, #11, #17,
+#26) and four more sit in areas upstream reworked (#12, #13, #21, #22: drop,
+then verify). The jump is a re-port of 8 features onto rc0 - one real piece
+(ngram in front of MTP on the new speculator architecture), two small (hermes
+JSON, W4A16 draft head), two trivial hunks, three that apply clean
+(router-fp32, no-tools, FN12) - and a verify list: block 1728 / group sizes,
+native disk-offload PLE vs our preadv, first-replay re-prefill, CoW repro
+tests, parser battery, ngram acceptance. Prod unchanged; no tag.
