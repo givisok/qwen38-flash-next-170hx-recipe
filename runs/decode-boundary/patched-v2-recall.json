@@ -1,0 +1,325 @@
+[
+ {
+  "conv": 0,
+  "reply_tokens": 4778,
+  "reply_finish": "stop",
+  "prompt1": 162,
+  "seq_end": 4940,
+  "codes_in_reply": [
+   "CODE-A-37192",
+   "CODE-B-58241",
+   "CODE-C-14673",
+   "CODE-D-92058",
+   "CODE-E-63417",
+   "CODE-F-28504"
+  ],
+  "first_last_expected": [
+   "CODE-A-37192",
+   "CODE-E-63417"
+  ],
+  "codes_resume": {
+   "cached": 3456,
+   "ttft": 0.5288887023925781,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_cold": {
+   "cached": 0,
+   "ttft": 1.3302569389343262,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_identical": true,
+  "summary_resume": {
+   "cached": 3456,
+   "ttft": 0.5361783504486084,
+   "first_last": [
+    "CODE-A-37192",
+    "CODE-E-63417"
+   ]
+  },
+  "summary_cold": {
+   "cached": 0,
+   "ttft": 1.3348665237426758,
+   "first_last": [
+    "CODE-A-37192",
+    "CODE-E-63417"
+   ]
+  },
+  "summary_overlap": 0.2376237623762376,
+  "summary_identical": false
+ },
+ {
+  "conv": 1,
+  "reply_tokens": 4913,
+  "reply_finish": "stop",
+  "prompt1": 163,
+  "seq_end": 5076,
+  "codes_in_reply": [
+   "CODE-A-37192",
+   "CODE-B-58241",
+   "CODE-C-14673",
+   "CODE-D-92058",
+   "CODE-E-63417",
+   "CODE-F-81529"
+  ],
+  "first_last_expected": [
+   "CODE-B-58241",
+   "CODE-F-81529"
+  ],
+  "codes_resume": {
+   "cached": 3456,
+   "ttft": 0.5570509433746338,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_cold": {
+   "cached": 0,
+   "ttft": 1.3380985260009766,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_identical": true,
+  "summary_resume": {
+   "cached": 3456,
+   "ttft": 0.5451064109802246,
+   "first_last": [
+    "CODE-B-58241",
+    "CODE-F-81529"
+   ]
+  },
+  "summary_cold": {
+   "cached": 0,
+   "ttft": 1.4100103378295898,
+   "first_last": [
+    "CODE-B-58241",
+    "CODE-F-81529"
+   ]
+  },
+  "summary_overlap": 0.45588235294117646,
+  "summary_identical": false
+ },
+ {
+  "conv": 2,
+  "reply_tokens": 5272,
+  "reply_finish": "stop",
+  "prompt1": 163,
+  "seq_end": 5435,
+  "codes_in_reply": [
+   "CODE-A-37192",
+   "CODE-B-58241",
+   "CODE-C-14673",
+   "CODE-D-92058",
+   "CODE-E-63417",
+   "CODE-F-27834"
+  ],
+  "first_last_expected": [
+   "CODE-A-37192",
+   "CODE-F-27834"
+  ],
+  "codes_resume": {
+   "cached": 5184,
+   "ttft": 0.3578476905822754,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_cold": {
+   "cached": 0,
+   "ttft": 1.3384220600128174,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_identical": true,
+  "summary_resume": {
+   "cached": 5184,
+   "ttft": 0.34393835067749023,
+   "first_last": [
+    "CODE-A-37192",
+    "CODE-F-27834"
+   ]
+  },
+  "summary_cold": {
+   "cached": 0,
+   "ttft": 1.3086731433868408,
+   "first_last": [
+    "CODE-A-37192",
+    "CODE-F-27834"
+   ]
+  },
+  "summary_overlap": 0.6513761467889908,
+  "summary_identical": false
+ },
+ {
+  "conv": 3,
+  "reply_tokens": 4996,
+  "reply_finish": "stop",
+  "prompt1": 162,
+  "seq_end": 5158,
+  "codes_in_reply": [
+   "CODE-B-58146",
+   "CODE-C-92073",
+   "CODE-D-14852",
+   "CODE-E-63417",
+   "CODE-F-81960"
+  ],
+  "first_last_expected": [
+   "CODE-C-92073",
+   "CODE-C-92073"
+  ],
+  "codes_resume": {
+   "cached": 3456,
+   "ttft": 0.5887925624847412,
+   "ok": 5,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_cold": {
+   "cached": 0,
+   "ttft": 1.2524819374084473,
+   "ok": 5,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_identical": true,
+  "summary_resume": {
+   "cached": 3456,
+   "ttft": 0.5887517929077148,
+   "first_last": [
+    "CODE-C-92073",
+    "CODE-C-92073"
+   ]
+  },
+  "summary_cold": {
+   "cached": 0,
+   "ttft": 1.2245776653289795,
+   "first_last": [
+    "CODE-C-92073",
+    "CODE-E-63417"
+   ]
+  },
+  "summary_overlap": 0.41216216216216217,
+  "summary_identical": false
+ },
+ {
+  "conv": 4,
+  "reply_tokens": 5459,
+  "reply_finish": "stop",
+  "prompt1": 168,
+  "seq_end": 5627,
+  "codes_in_reply": [
+   "CODE-A-37192",
+   "CODE-B-58241",
+   "CODE-C-14673",
+   "CODE-D-92058",
+   "CODE-E-63417",
+   "CODE-F-48726"
+  ],
+  "first_last_expected": [
+   "CODE-A-37192",
+   "CODE-F-48726"
+  ],
+  "codes_resume": {
+   "cached": 5184,
+   "ttft": 0.36100053787231445,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_cold": {
+   "cached": 0,
+   "ttft": 1.350318193435669,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_identical": true,
+  "summary_resume": {
+   "cached": 5184,
+   "ttft": 0.3582274913787842,
+   "first_last": [
+    "CODE-A-37192",
+    "CODE-F-48726"
+   ]
+  },
+  "summary_cold": {
+   "cached": 0,
+   "ttft": 1.3524274826049805,
+   "first_last": [
+    "CODE-A-37192",
+    "CODE-F-48726"
+   ]
+  },
+  "summary_overlap": 0.706766917293233,
+  "summary_identical": false
+ },
+ {
+  "conv": 5,
+  "reply_tokens": 4808,
+  "reply_finish": "stop",
+  "prompt1": 163,
+  "seq_end": 4971,
+  "codes_in_reply": [
+   "CODE-A-31742",
+   "CODE-B-58291",
+   "CODE-C-74063",
+   "CODE-D-19528",
+   "CODE-E-46837",
+   "CODE-F-82154"
+  ],
+  "first_last_expected": [
+   "CODE-A-31742",
+   "CODE-B-58291"
+  ],
+  "codes_resume": {
+   "cached": 3456,
+   "ttft": 0.537433385848999,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_cold": {
+   "cached": 0,
+   "ttft": 1.3363866806030273,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_identical": true,
+  "summary_resume": {
+   "cached": 3456,
+   "ttft": 0.555488109588623,
+   "first_last": [
+    "CODE-A-31742",
+    "CODE-B-58291"
+   ]
+  },
+  "summary_cold": {
+   "cached": 0,
+   "ttft": 1.3459622859954834,
+   "first_last": [
+    "CODE-A-31742",
+    "CODE-F-82154"
+   ]
+  },
+  "summary_overlap": 0.5939849624060151,
+  "summary_identical": false
+ }
+]

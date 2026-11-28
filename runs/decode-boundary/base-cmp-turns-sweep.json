@@ -1,0 +1,1 @@
+[{"L": 3600, "prompt1": 34534, "reply": 3473, "finish1": "stop", "seq_end": 38007, "hit2": 34560, "new2": 4210, "ttft2": 1.1756377220153809, "not_reused": 3447, "prompt_end_minus_hit": -26}, {"L": 5200, "prompt1": 34534, "reply": 2326, "finish1": "stop", "seq_end": 36860, "hit2": 34560, "new2": 3097, "ttft2": 1.020733118057251, "not_reused": 2300, "prompt_end_minus_hit": -26}]

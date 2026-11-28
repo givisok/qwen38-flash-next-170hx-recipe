@@ -259,6 +259,32 @@ tree (the launcher bind-mounts the fork files over the image):
     k-schedule); k3 = block 1728/chunk 6912/k3 (kit history 0a95834).
     Drafter: `incoai/Qwen3.8-Flash-Next-DFlash2` (Apache-2.0, 1.1 GB) at
     `/home/models/qwen38-dflash2-drafter`. Tag: `prod-dflash-k7-20261101`.
+11. **`decode-boundary-states.diff`** (2026-11-28, own patch; the idea of
+    upstream #67053 done CPU-only) — **the next turn of a conversation resumes
+    on the newest 1728-token block boundary the reply closed**, instead of the
+    prompt tail. Before, turn N+1 re-prefilled the whole previous reply (the
+    fork published a reusable Mamba state only at the prompt tail). Two small
+    changes in files the launcher already mounts: `KVCacheCoordinator` marks
+    each boundary the decode closes as reachable (sparse retention kept
+    dropping that state), and the attention groups key the hash unit right
+    above it so the MTP drop of one unit lands on the boundary. Same prompts,
+    before → after: reply 3.5k tokens re-prefills 3,447 → 178, reply 5.3k
+    2,300 → 50; turn-2 TTFT 1.18 → 0.56 s and 1.02 → 0.54 s. Replies shorter
+    than one block past the prompt tail are unchanged.
+    Quality: paired against a full prefill of the identical tokens on the same
+    server (4 runs, 24 conversations, 144 codes) — 0 hallucinated and 0 missing
+    in both; exact sentence quotations and summary overlap sit inside the
+    stack's own cold-vs-cold band; decode 120.7 vs 123.0 / 117.2 tok/s, MTP
+    tokens per step 2.39 vs 2.44 / 2.32; needles 1M 18/18.
+    Needs the client to send the reply back verbatim (reasoning_content and
+    tool_calls as returned): English, code and tool calls re-tokenize to the
+    same ids; Russian prose sometimes does not, and then the turn falls back
+    to the prompt tail as before. Lives on fork branch
+    `decode-boundary-states` @ `7ef71fbc98` (local to CT 101, on top of
+    `dflash2-pool` f010ce5415). Rollback: `cd /root/src/vllm-sm80 && git
+    checkout dflash2-pool && cd /root/qwen38fn && ./run-qwen38fn.sh`.
+    Stand tests: `patches/decode-boundary-states-run-tests.sh`,
+    `runs/decode-boundary-states-20261128.txt`.
 
 ## 5. Running and operations
 

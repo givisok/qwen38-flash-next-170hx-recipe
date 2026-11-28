@@ -1,0 +1,129 @@
+# decode-boundary-states 2026-11-28: the next turn of a conversation resumes
+# on the newest block boundary the reply closed. User: "да. Давай попробуем.
+# Только бы качество не упало". SHIPPED ON: fork branch
+# decode-boundary-states @ 7ef71fbc98 (CT 101, on top of dflash2-pool
+# f010ce5415), serving since 14:07 UTC. Quality equal to a full prefill inside
+# the stack's own run-to-run band; zero hallucinations in 144 paired checks.
+
+## What changed (patches/decode-boundary-states.diff, +46/-3 in 2 mounted files)
+- Problem (runs/mr-recheck-20261128.txt): turn N+1 re-prefilled the whole
+  previous reply - the fork published a reusable Mamba state only at the
+  prompt tail.
+- The exact state already existed: postprocess_mamba copies the state after
+  exactly k*1728 tokens into column k-1 when the committed length crosses a
+  block boundary (all state tensors incl. the PLE conv window, rolled by the
+  accepted bias).
+- P1 KVCacheCoordinator._with_decode_boundary: the newest decode-closed
+  boundary is passed as a reachable boundary in the call that caches its
+  block (sparse retention, ours 17280, freed it unhashed before).
+- P2 FullAttentionManager._cache_partial_tail_block: key the hash unit right
+  ABOVE the boundary, so the MTP drop of one unit lands on the boundary.
+- The continuation starts on a block boundary and takes the ordinary
+  full-block hit path. No partial-hit CoW, no GPU-side change.
+- Not taken: the exact end of the reply (scratch column only, exact for some
+  finish reasons only, unaligned key, GPU copies) - too delicate for a first
+  step; upstream #66234/#67053 bring the rest at the jump.
+
+## Feasibility, measured first (does a reply come back as the same tokens?)
+ab_retokenize*.py: the next turn is re-tokenized from text, so a hit past the
+  prompt needs identical ids. Thinking off: 12/14 identical (2 artifacts of
+  max_tokens); thinking on (reasoning_content passed back, rendered by the
+  server's own tokenizer in the container): 13/16 (temp 0: 8/8, temp 1: 5/8);
+  tool calls (structured, as a client sends them back): 13/14 valid. The
+  misses are Russian prose: a non-canonical segmentation at token ~140-430
+  (181536 where the tokenizer gives 42395+28696). English, code, JSON: clean.
+  => any scheme gains on most real turns and silently falls back on the rest.
+
+## Unit tests (stand: block 16, hash unit 4, real managers)
+tests/v1/core/prefix_cache/test_decode_boundary_states.py, run by
+patches/decode-boundary-states-run-tests.sh old|new in a throwaway container
+over the fork tree (no GPU, serving container untouched):
+- NEW: 12 passed. OLD (production tree): 7 failed / 5 passed - the 7 are
+  exactly the tests where behaviour changes (landing, sparse retention,
+  served from the boundary, 4 speculative columns); the 5 fallback cases
+  pass on both.
+- Existing prefix_cache suite: 199 passed, 10 failed, 2 errors on BOTH arms
+  (same ids; pre-existing, the errors need a device).
+- The stand showed the mechanics: the boundary block gets its full hash in
+  the step that closes the block; two steps later the manager retires the
+  column from the request's row and the block lives on in the pool
+  (ref_cnt 0). With 4 speculative columns nothing trips
+  _relocate_speculative_block's unhashed assert across three boundaries.
+
+## Effect (live, prod config)
+Same prompts, base -> patched (runs/decode-boundary/*cmp-turns-sweep.json):
+  reply 3.5k tok: re-prefilled 3,447 -> 178; turn-2 TTFT 1.18 -> 0.56 s
+  reply 5.3k tok: re-prefilled 2,300 -> 50;   turn-2 TTFT 1.02 -> 0.54 s
+Patched sweep by reply length (prompt 33.5k): 2..489 tok unchanged (prompt
+  tail, not reused = reply + ~20); 1,353 -> 334; 2,166 -> 1,147; 2,241 ->
+  1,222; 2,917 -> 170. Re-prefill is now "the reply's last partial block":
+  < 1728 tokens whatever the reply length.
+
+## Quality (the user's condition) - paired WITHIN one boot on identical tokens
+Every turn-2 question three times: resume (lands on the boundary), cold
+(cache_salt = full prefill of the same tokens), cold again. cold vs cold2 is
+the stack's own band (prefill is not run-to-run deterministic: an identical
+resend moves prompt logprobs by 0.18 mean).
+- Recall gate (ab_recall.py), 4 independent runs / 24 conversations / 144
+  codes, replies 2.9k-5.7k tokens, all 24 landed on a boundary:
+  codes ok / hallucinated / missing - resume 144/0/0, cold 144/0/0; the
+  code-list answers are byte-identical resume == cold in 24/24.
+- FIRST/LAST code order: resume 5/6 vs cold 4/6, 5/6 vs 6/6, 6/6 vs 4/6,
+  5/6 vs 5/6 across the runs - no direction.
+- Exact sentence quotation from the cached part of the reply (2 runs):
+  resume 9/12, cold 10/12, cold2 7/12; then 10/12, 10/12, 9/12.
+- Free summary, word overlap: resume-cold 0.563 and 0.541 against
+  cold-cold2 0.504 and 0.644 (resume-cold2 0.530, 0.583).
+- Decode on the resumed turn (ab_resume_decode.py, 600-token answers):
+  120.7 vs 123.0 / 117.2 tok/s; MTP tokens per step 2.39 vs 2.44 / 2.32
+  (the drafter now sees a shorter recomputed span - no acceptance loss).
+- Parallel stress (ab_stress.py): 4 agents at once, two long replies each,
+  turns 2 and 4 both resumed on boundaries: codes 24/24 and 40/40,
+  0 hallucinated, 0 errors.
+- Standard battery vs this morning's base arm (compare-base-vs-patched.txt):
+  needles 1M 18/18 both (cold 1.01M prefill 199.7 vs 198.0 s); needle 64k
+  found; ladder (prompt-tail resumes) equal; concurrency equal; contention
+  equal; cold prefill -0.6..-1.7% (boot noise); sd_bench code c1 198.7 vs
+  188.7, c4 450 vs 496, prose c1 165.2 vs 163.9, structured c1 248.3 vs
+  252.4; logprob gate vs base mean |d| 0.109 / 0.202 (band 0.094-0.181).
+  std_battery N=6 read 500 tok/s once (base 598); three repeats 629 / 589 /
+  630 with acceptance 62% -> the acceptance lottery, not a regression.
+- Serving log over the whole test (~1.6 h): 0 Traceback/ERROR, 0
+  [partial-cow], 0 [hash-promote], 0 engine restarts. The jit_monitor
+  warnings are first-invocation notices (no compile artifact dated today in
+  the Triton cache; all entries for those kernels are 10-23..11-06).
+
+## Conditions and limits
+- Gains only when the reply runs >= 16 tokens past a block boundary after
+  the prompt tail; the saving is in whole blocks (max one block per turn).
+- The client must send the reply back verbatim: reasoning_content for
+  thinking turns, tool_calls as returned. Otherwise the turn falls back to
+  the prompt tail (= yesterday's behaviour), never worse.
+- Watch the two tripwires over the next days (the two old crashes of this
+  patch family showed up after ~6 h and ~20 h):
+  docker logs qwen-intel 2>&1 | grep -cE "partial-cow|hash-promote|Traceback"
+- Rollback: cd /root/src/vllm-sm80 && git checkout dflash2-pool && cd
+  /root/qwen38fn && ./run-qwen38fn.sh (4 min). The branch is local to
+  CT 101; nothing was pushed from the fork repo.
+
+## Traps met (for the next gate)
+- First recall-gate run was void: turn 2 was sent with thinking off, the
+  template then renders another system block, and only 32 tokens were reused
+  in BOTH arms (cold vs cold). Same template kwargs on every turn.
+- cache_salt gives a full prefill of identical tokens: the cold control
+  without a restart. /reset_prefix_cache exists only under
+  VLLM_SERVER_DEV_MODE.
+- A probe with module-level code re-runs on import (ab_recall lost ~10 min
+  that way); it now has a main guard.
+- scp to the PVE host's /tmp is not CT 101's /tmp: pct push.
+- pytest over the fork tree in a throwaway container: --noconftest (tblib
+  is not in the image), -p no:cacheprovider, and a directory copy mounted
+  over tests/v1/core/prefix_cache (a mount point cannot be created inside a
+  read-only tree).
+- The fork tree's git identity is deploy@local.
+
+## Verdict
+Kept ON. It removes the per-turn re-prefill of the previous reply down to
+its last partial block, and quality is indistinguishable from a full
+prefill by every check I could pair against it. Prod config unchanged (no
+yml edit); the fork branch is the only difference.

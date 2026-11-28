@@ -51,3 +51,13 @@ first, on the running server.
 |---|---|
 | `ab_turns.py <tag> [first_msg_tokens] [reply_max]` | A real 6-turn conversation (each turn = previous messages + reply + new user message): per turn the cached tokens, what was re-prefilled, TTFT. |
 | `ab_turns_sweep.py <tag>` | Fresh two-turn conversations for reply lengths 2…2500 tokens: where turn 2's cache hit ends relative to turn 1's prompt end and reply. |
+
+## Conversation-turn probes and the decode-boundary patch (2026-11-28, `runs/decode-boundary-states-20261128.txt`)
+
+| Script | What it does |
+|---|---|
+| `ab_recall.py <tag> [convs] [min_words] [max_tokens]` | Recall-your-own-reply gate: a long reply with secret codes, then turn 2 three times on identical tokens (resume / cold via `cache_salt` / cold again). Checks codes recalled, hallucinated, missing; exact sentence quotation; summary overlap. |
+| `ab_resume_decode.py <tag>` | Decode tok/s and MTP tokens per step on a resumed turn, resume vs cold vs cold2. |
+| `ab_stress.py <tag> [agents] [min_words]` | Several agents in parallel, two long replies each, recall checked on turns 2 and 4. |
+| `ab_retokenize.py` (CT), `ab_retokenize_think.py` / `ab_retokenize_tool.py` (inside the container: `docker exec -i qwen-intel python3 - <file>`) | Does a reply come back as the same token ids in the next turn - plain, with thinking, with tool calls. |
+| `../patches/decode-boundary-states-run-tests.sh old\|new` | Stand unit tests of the patch in a throwaway container over the fork tree. |

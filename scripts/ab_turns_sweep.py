@@ -14,14 +14,22 @@ import time
 
 sys.path.insert(0, "/root/qwen38fn/tools")
 import ab_batt as m  # noqa: E402
-from ab_turns import chat, user_tokens  # noqa: E402  (module runs its own probe on import? no: guarded)
+_argv = sys.argv[1:]
+sys.argv = [sys.argv[0]]  # ab_turns parses argv at import; do not feed it ours
+from ab_turns import chat, user_tokens  # noqa: E402
+
+sys.argv = [sys.argv[0]] + _argv
 
 tag = sys.argv[1] if len(sys.argv) > 1 else "sweep"
 m.wait_quiet()
 print(f"== {tag}: block={1728}; resume = prompt_end + reply - (hit end)", flush=True)
 print("  L~ | prompt1 | reply | seq_end | hit(turn2) | tokens NOT reused | of which past prompt end", flush=True)
 rows = []
-for i, L in enumerate((2, 40, 120, 300, 700, 1500, 2500)):
+LENGTHS = (
+    [int(x) for x in sys.argv[2].split(",")] if len(sys.argv) > 2
+    else (2, 40, 120, 300, 700, 1500, 2500, 3600, 5200)
+)
+for i, L in enumerate(LENGTHS):
     doc = m.filler(24000, f"sweep-{tag}-{i}")
     msgs = [{"role": "user", "content": doc}]
     if L > 2:

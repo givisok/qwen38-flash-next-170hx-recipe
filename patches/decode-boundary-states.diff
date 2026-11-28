@@ -1,0 +1,310 @@
+diff --git a/tests/v1/core/prefix_cache/test_decode_boundary_states.py b/tests/v1/core/prefix_cache/test_decode_boundary_states.py
+new file mode 100644
+index 0000000000..d2a7ec8264
+--- /dev/null
++++ b/tests/v1/core/prefix_cache/test_decode_boundary_states.py
+@@ -0,0 +1,221 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Decode-crossed block boundary states (fork): the next turn of a
++conversation resumes on the newest block boundary the reply closed.
++
++Before: a finished request left a reusable Mamba state only at its prompt
++tail, so turn N+1 (prompt + the reply + a new message) re-prefilled the whole
++reply. Now the Mamba groups keep the state at each boundary the decode
++closed (``KVCacheCoordinator._with_decode_boundary``) and the attention groups
++key the hash unit right above the newest one, so the EAGLE drop lands on the
++boundary (``FullAttentionManager._cache_partial_tail_block``).
++
++Every test drives the real managers; generation is emulated the way the engine
++runs it: the prefill step samples the first token, each later step feeds its
++predecessor and samples the next, the last token is never fed
++(``num_computed_tokens == num_tokens - 1`` at the end).
++
++Stand geometry: block 16, hash unit 4, prompt 26 tokens. The prompt-tail
++landing (today's resume point) is 26 // 4 * 4 - 4 = 20.
++"""
++
++from dataclasses import replace
++
++import pytest
++
++from tests.v1.core.prefix_cache.test_mamba_eagle_resume_checkpoint import (
++    PREFIX,
++    _prefill,
++    _stub,
++)
++from tests.v1.core.test_prefix_caching import (
++    _make_hybrid_kv_cache_config,
++    make_kv_cache_manager,
++    make_request,
++)
++from vllm.utils.hashing import sha256
++from vllm.v1.core.kv_cache_utils import init_none_hash
++
++BLOCK, UNIT = 16, 4
++PROMPT_LEN = 26
++PROMPT_TAIL = 20
++FIRST_TOKEN = 5000
++
++
++def _make_manager(*, retention_interval=None, scratch=0):
++    """Hybrid stand: full attention (the EAGLE group) + Mamba "align"."""
++    init_none_hash(sha256)
++    config = _make_hybrid_kv_cache_config(BLOCK, 8192, ["full", "mamba_align"])
++    groups = list(config.kv_cache_groups)
++    groups[0] = replace(groups[0], is_eagle_group=True)
++    groups[1] = replace(
++        groups[1],
++        kv_cache_spec=replace(groups[1].kv_cache_spec, num_speculative_blocks=scratch),
++    )
++    kwargs = {}
++    if retention_interval is not None:
++        kwargs["retention_interval"] = retention_interval
++    return make_kv_cache_manager(
++        kv_cache_config=replace(config, kv_cache_groups=groups),
++        max_model_len=1 << 20,
++        enable_caching=True,
++        hash_block_size=UNIT,
++        use_eagle=True,
++        num_prefill_lookahead=0,
++        enable_mamba_shared_prefix_checkpoint=True,
++        **kwargs,
++    )
++
++
++def _turn1(manager, *, prompt_len=PROMPT_LEN):
++    request = make_request("turn1", PREFIX[:prompt_len], UNIT, sha256)
++    _prefill(manager, _stub(manager, BLOCK, UNIT), request)
++    return request
++
++
++def _generate(manager, request, n_tokens):
++    """Sample ``n_tokens`` tokens as the engine does (see the module doc)."""
++    request.append_output_token_ids([FIRST_TOKEN])  # sampled by the prefill step
++    request.num_computed_tokens = request.num_tokens - 1
++    manager.cache_blocks(request, request.num_computed_tokens)
++    for i in range(1, n_tokens):
++        # Feed the token sampled last, then sample the next one.
++        assert manager.allocate_slots(request, 1) is not None
++        request.num_computed_tokens += 1
++        request.append_output_token_ids([FIRST_TOKEN + i])
++        manager.cache_blocks(request, request.num_computed_tokens)
++        _, retained = manager.take_kv_cache_block_copies()
++        if retained:
++            manager.block_pool.free_blocks(retained)
++        manager.new_step_starts()
++    assert request.num_computed_tokens == request.num_tokens - 1
++
++
++def _turn2(manager, request, suffix=(-1,) * 12, history=None):
++    """Free turn 1, then look turn 2 up: the same history plus a new message."""
++    if history is None:
++        history = list(request.all_token_ids)
++    manager.free(request)
++    turn2 = make_request("turn2", list(history) + list(suffix), UNIT, sha256)
++    blocks, hit, _ = manager.get_computed_blocks(turn2)
++    return turn2, blocks, hit
++
++
++def _mamba_row(manager, request_id):
++    return manager.coordinator.single_type_managers[1].req_to_blocks[request_id]
++
++
++def _retained_state(manager, request, boundary):
++    """The block the pool serves to the Mamba group at ``boundary`` tokens
++    (``None`` when no state is published there). A closed column is retired
++    from the request's row two steps after the boundary; what stays behind
++    is this cached block."""
++    unit_idx = boundary // UNIT - 1
++    cached = manager.block_pool.get_cached_block(request.block_hashes[unit_idx], [1])
++    return cached[0] if cached else None
++
++
++# --------------------------------------------------------------------------
++# Where turn 2 resumes
++
++
++@pytest.mark.parametrize(
++    "generated, expected_hit",
++    [
++        (12, 32),  # one boundary closed, unit above it full -> land on it
++        (44, 64),  # three closed -> land on the newest
++        (8, PROMPT_TAIL),  # reply stops before the unit above 32 is full
++        (42, 48),  # 64 is closed but its unit is not full -> previous boundary
++        (1, PROMPT_TAIL),  # nothing closed -> today's behaviour
++    ],
++)
++def test_turn2_resumes_on_the_newest_closed_boundary(generated, expected_hit):
++    manager = _make_manager()
++    turn1 = _turn1(manager)
++    _generate(manager, turn1, generated)
++    _, _, hit = _turn2(manager, turn1)
++    assert hit == expected_hit
++
++
++def test_boundary_state_survives_sparse_retention():
++    """Retention keeps one state per 48-token segment. 32 is not a segment
++    boundary, so its state lives only because the decode closed it."""
++    manager = _make_manager(retention_interval=48)
++    turn1 = _turn1(manager)
++    _generate(manager, turn1, 12)  # 38 tokens: block 1 (ends at 32) is closed
++    assert _retained_state(manager, turn1, 32) is not None, "the state at 32 must be retained"
++    # The live tail of the row (running + speculative columns) stays private.
++    row = _mamba_row(manager, "turn1")
++    assert all(b.block_hash is None for b in row[-1:]), "running column unpublished"
++    _, _, hit = _turn2(manager, turn1)
++    assert hit == 32
++
++
++def test_turn2_can_be_served_from_the_boundary():
++    manager = _make_manager()
++    turn1 = _turn1(manager)
++    _generate(manager, turn1, 12)
++    state_block = _retained_state(manager, turn1, 32)
++    assert state_block is not None and not state_block.is_null
++    assert state_block.ref_cnt == 0, "retired from turn 1, alive only in the cache"
++    turn2, blocks, hit = _turn2(manager, turn1)
++    assert hit == 32
++    new_blocks = manager.allocate_slots(
++        turn2,
++        turn2.num_tokens - hit,
++        num_new_computed_tokens=hit,
++        new_computed_blocks=blocks,
++        num_external_computed_tokens=0,
++        has_scheduled_reqs=False,
++    )
++    assert new_blocks is not None, "turn 2 must be schedulable from the boundary"
++    row = _mamba_row(manager, "turn2")
++    assert row[1].block_id == state_block.block_id, "resumes from the retained state"
++
++
++@pytest.mark.parametrize(
++    "generated, expected_hit",
++    [(12, 32), (44, 64), (70, 80)],
++)
++def test_boundary_blocks_are_never_scratch_blocks_with_spec_columns(
++    generated, expected_hit
++):
++    """With 4 speculative columns the row grows one column per step and
++    ``_relocate_speculative_block`` asserts that what it moves is unhashed.
++    Walk several boundaries: nothing may be asserted, and every boundary the
++    decode closed must be alive in the pool. (The stand's default retention
++    keeps prompt-phase block ends only where reachable; those are not under
++    test here.)"""
++    manager = _make_manager(scratch=4)
++    assert manager.coordinator.single_type_managers[1].num_speculative_blocks == 4
++    turn1 = _turn1(manager)
++    _generate(manager, turn1, generated)
++    computed = PROMPT_LEN + generated - 1
++    closed = [b for b in range(BLOCK, computed + 1, BLOCK) if b > PROMPT_LEN]
++    assert closed, "the case needs at least one decode-closed boundary"
++    for boundary in closed:
++        blk = _retained_state(manager, turn1, boundary)
++        assert blk is not None and not blk.is_null, f"boundary state at {boundary} lost"
++    row = _mamba_row(manager, "turn1")
++    assert len(row) >= 1 + 4, "running + 4 speculative columns"
++    assert all(b.block_hash is None for b in row[-5:]), "live tail must stay unhashed"
++    _, _, hit = _turn2(manager, turn1)
++    assert hit == expected_hit
++
++
++def test_prompt_only_request_is_unchanged():
++    manager = _make_manager()
++    turn1 = _turn1(manager)
++    _, _, hit = _turn2(manager, turn1)
++    assert hit == PROMPT_TAIL
++
++
++def test_turn2_with_a_different_reply_never_lands_on_the_boundary():
++    """Turn 2 whose history diverges inside the reply: the hashes stop
++    matching there, so the closed boundary must not be served to it."""
++    manager = _make_manager()
++    turn1 = _turn1(manager)
++    _generate(manager, turn1, 12)
++    history = list(turn1.all_token_ids)[:30] + [-7] * 8
++    _, _, hit = _turn2(manager, turn1, history=history)
++    assert hit < 30
+diff --git a/vllm/v1/core/kv_cache_coordinator.py b/vllm/v1/core/kv_cache_coordinator.py
+index c792adc4ac..c25a6694a3 100644
+--- a/vllm/v1/core/kv_cache_coordinator.py
++++ b/vllm/v1/core/kv_cache_coordinator.py
+@@ -376,13 +376,42 @@ class KVCacheCoordinator(ABC):
+         for group_id, manager in enumerate(self.single_type_managers):
+             if not manager.enable_caching:
+                 continue
++            num_tokens = self.get_num_cacheable_tokens(num_computed_tokens, group_id)
+             manager.cache_blocks(
+                 request,
+-                self.get_num_cacheable_tokens(num_computed_tokens, group_id),
++                num_tokens,
+                 retention_interval=self.retention_interval,
+-                replay_boundaries=boundaries,
++                replay_boundaries=self._with_decode_boundary(
++                    request, num_tokens, boundaries
++                ),
+             )
+ 
++    def _with_decode_boundary(
++        self,
++        request: Request,
++        num_tokens: int,
++        boundaries: tuple[int, ...],
++    ) -> tuple[int, ...]:
++        """``boundaries`` plus the newest block boundary closed while the
++        request was GENERATING (a decode-crossed boundary state).
++
++        Once the prompt is done, every block the decode closes leaves an exact
++        state in that block's own column: ``postprocess_mamba`` copies it there
++        when the committed length crosses a multiple of the block size. Sparse
++        retention frees that column unhashed, so the next turn of a
++        conversation can only resume at the prompt tail and re-prefills the
++        whole reply. The block became full in this very call, so the mask
++        keeps its state and a later turn can land on the boundary. Columns
++        that hold no state (null) are skipped by ``cache_full_blocks`` anyway.
++        """
++        if num_tokens <= request.num_prompt_tokens:
++            return boundaries
++        block = self.scheduler_block_size
++        decode_boundary = num_tokens // block * block
++        if decode_boundary <= request.num_prompt_tokens:
++            return boundaries
++        return (*boundaries, decode_boundary)
++
+     def emit_cached_block_events(
+         self, request: Request, computed_blocks: tuple[list[KVCacheBlock], ...]
+     ) -> None:
+diff --git a/vllm/v1/core/single_type_kv_cache_manager.py b/vllm/v1/core/single_type_kv_cache_manager.py
+index 101312f6b4..4edbde4985 100644
+--- a/vllm/v1/core/single_type_kv_cache_manager.py
++++ b/vllm/v1/core/single_type_kv_cache_manager.py
+@@ -874,7 +874,9 @@ class FullAttentionManager(SingleTypeKVCacheManager):
+ 
+         Only the final prompt hash boundary is registered as a partial
+         prefix-cache entry; intermediate hash boundaries inside the same cache
+-        block are intentionally skipped.
++        block are intentionally skipped. One more key is registered during
++        generation: the hash unit right above the newest block boundary the
++        decode closed (see below).
+         """
+         hash_block_size = self.block_pool.hash_block_size
+         # A resend matches at most `prompt_len - 1` tokens, but EAGLE lookups
+@@ -895,6 +897,18 @@ class FullAttentionManager(SingleTypeKVCacheManager):
+             boundaries.add(
+                 (request.num_prompt_tokens - 1) // hash_block_size * hash_block_size
+             )
++        if num_tokens > request.num_prompt_tokens:
++            # Newest block boundary closed while GENERATING. The Mamba groups
++            # keep an exact state there (see KVCacheCoordinator.cache_blocks),
++            # so the next turn of a conversation can resume on the boundary
++            # instead of the prompt tail. An EAGLE lookup drops one hash unit
++            # from its hit, so the unit right ABOVE the boundary is keyed and
++            # the drop lands on the boundary itself. Its KV is final (the
++            # tokens are committed) and the tail block is append-only. The
++            # ``> num_tokens`` test below skips it until the unit is full.
++            decode_boundary = num_tokens // self.block_size * self.block_size
++            if decode_boundary > request.num_prompt_tokens:
++                boundaries.add(decode_boundary + hash_block_size)
+         blocks = self.req_to_blocks[request.request_id]
+         for boundary_tokens in sorted(boundaries, reverse=True):
+             if boundary_tokens == 0 or boundary_tokens > num_tokens:

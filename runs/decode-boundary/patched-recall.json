@@ -1,0 +1,422 @@
+[
+ {
+  "conv": 0,
+  "reply_tokens": 3546,
+  "reply_finish": "stop",
+  "prompt1": 160,
+  "seq_end": 3706,
+  "codes_in_reply": [
+   "CODE-A-37192",
+   "CODE-B-58241",
+   "CODE-C-14673",
+   "CODE-D-92058",
+   "CODE-E-63417",
+   "CODE-F-28504"
+  ],
+  "first_last_expected": [
+   "CODE-A-37192",
+   "CODE-D-92058"
+  ],
+  "codes_resume": {
+   "cached": 3456,
+   "ttft": 0.3219583034515381,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_cold": {
+   "cached": 0,
+   "ttft": 0.984882116317749,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_identical": true,
+  "summary_resume": {
+   "cached": 3456,
+   "ttft": 0.3270573616027832,
+   "first_last": [
+    "CODE-A-37192",
+    "CODE-D-92058"
+   ]
+  },
+  "summary_cold": {
+   "cached": 0,
+   "ttft": 0.9951329231262207,
+   "first_last": [
+    "CODE-A-37192",
+    "CODE-D-92058"
+   ]
+  },
+  "summary_overlap": 0.5412844036697247,
+  "summary_overlap_cold_cold2": 0.9069767441860465,
+  "summary_overlap_resume_cold2": 0.5555555555555556,
+  "summary_identical": false,
+  "quotes": [
+   {
+    "code": "CODE-A-37192",
+    "resume": true,
+    "cold": true,
+    "cold2": true
+   },
+   {
+    "code": "CODE-F-28504",
+    "resume": true,
+    "cold": true,
+    "cold2": true
+   }
+  ]
+ },
+ {
+  "conv": 1,
+  "reply_tokens": 3548,
+  "reply_finish": "stop",
+  "prompt1": 161,
+  "seq_end": 3709,
+  "codes_in_reply": [
+   "CODE-A-37192",
+   "CODE-B-58241",
+   "CODE-C-14673",
+   "CODE-D-92058",
+   "CODE-E-63417",
+   "CODE-F-27834"
+  ],
+  "first_last_expected": [
+   "CODE-A-37192",
+   "CODE-F-27834"
+  ],
+  "codes_resume": {
+   "cached": 3456,
+   "ttft": 0.32712459564208984,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_cold": {
+   "cached": 0,
+   "ttft": 0.9566137790679932,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_identical": true,
+  "summary_resume": {
+   "cached": 3456,
+   "ttft": 0.33156752586364746,
+   "first_last": [
+    "CODE-A-37192",
+    "CODE-F-27834"
+   ]
+  },
+  "summary_cold": {
+   "cached": 0,
+   "ttft": 1.0023882389068604,
+   "first_last": [
+    "CODE-A-37192",
+    "CODE-F-27834"
+   ]
+  },
+  "summary_overlap": 0.5625,
+  "summary_overlap_cold_cold2": 0.4,
+  "summary_overlap_resume_cold2": 0.42,
+  "summary_identical": false,
+  "quotes": [
+   {
+    "code": "CODE-A-37192",
+    "resume": true,
+    "cold": true,
+    "cold2": true
+   },
+   {
+    "code": "CODE-D-92058",
+    "resume": false,
+    "cold": false,
+    "cold2": false
+   }
+  ]
+ },
+ {
+  "conv": 2,
+  "reply_tokens": 4309,
+  "reply_finish": "stop",
+  "prompt1": 161,
+  "seq_end": 4470,
+  "codes_in_reply": [
+   "CODE-A-37192",
+   "CODE-B-58241",
+   "CODE-C-14673",
+   "CODE-D-92058",
+   "CODE-E-63417",
+   "CODE-F-27834"
+  ],
+  "first_last_expected": [
+   "CODE-A-37192",
+   "CODE-F-27834"
+  ],
+  "codes_resume": {
+   "cached": 3456,
+   "ttft": 0.461702823638916,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_cold": {
+   "cached": 0,
+   "ttft": 1.2164089679718018,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_identical": true,
+  "summary_resume": {
+   "cached": 3456,
+   "ttft": 0.43650197982788086,
+   "first_last": [
+    "CODE-A-37192",
+    "CODE-F-27834"
+   ]
+  },
+  "summary_cold": {
+   "cached": 0,
+   "ttft": 1.2118914127349854,
+   "first_last": [
+    "CODE-A-37192",
+    "CODE-F-27834"
+   ]
+  },
+  "summary_overlap": 0.5636363636363636,
+  "summary_overlap_cold_cold2": 0.4701492537313433,
+  "summary_overlap_resume_cold2": 0.5403225806451613,
+  "summary_identical": false,
+  "quotes": [
+   {
+    "code": "CODE-A-37192",
+    "resume": true,
+    "cold": true,
+    "cold2": true
+   },
+   {
+    "code": "CODE-F-27834",
+    "resume": false,
+    "cold": false,
+    "cold2": false
+   }
+  ]
+ },
+ {
+  "conv": 3,
+  "reply_tokens": 3858,
+  "reply_finish": "stop",
+  "prompt1": 160,
+  "seq_end": 4018,
+  "codes_in_reply": [
+   "CODE-A-37491",
+   "CODE-B-52816",
+   "CODE-C-19643",
+   "CODE-D-84207",
+   "CODE-E-61358",
+   "CODE-F-47920"
+  ],
+  "first_last_expected": [
+   "CODE-A-37491",
+   "CODE-A-37491"
+  ],
+  "codes_resume": {
+   "cached": 3456,
+   "ttft": 0.3739285469055176,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_cold": {
+   "cached": 0,
+   "ttft": 1.0968356132507324,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_identical": true,
+  "summary_resume": {
+   "cached": 3456,
+   "ttft": 0.37230467796325684,
+   "first_last": [
+    "CODE-A-37491",
+    "CODE-F-47920"
+   ]
+  },
+  "summary_cold": {
+   "cached": 0,
+   "ttft": 1.0799789428710938,
+   "first_last": [
+    "CODE-A-37491",
+    "CODE-F-47920"
+   ]
+  },
+  "summary_overlap": 0.5258620689655172,
+  "summary_overlap_cold_cold2": 0.7281553398058253,
+  "summary_overlap_resume_cold2": 0.525,
+  "summary_identical": false,
+  "quotes": [
+   {
+    "code": "CODE-A-37491",
+    "resume": true,
+    "cold": true,
+    "cold2": true
+   },
+   {
+    "code": "CODE-D-84207",
+    "resume": true,
+    "cold": true,
+    "cold2": true
+   }
+  ]
+ },
+ {
+  "conv": 4,
+  "reply_tokens": 4106,
+  "reply_finish": "stop",
+  "prompt1": 166,
+  "seq_end": 4272,
+  "codes_in_reply": [
+   "CODE-A-37192",
+   "CODE-B-58241",
+   "CODE-C-14673",
+   "CODE-D-92058",
+   "CODE-E-63417",
+   "CODE-F-48526"
+  ],
+  "first_last_expected": [
+   "CODE-A-37192",
+   "CODE-E-63417"
+  ],
+  "codes_resume": {
+   "cached": 3456,
+   "ttft": 0.4038095474243164,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_cold": {
+   "cached": 0,
+   "ttft": 1.090766429901123,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_identical": true,
+  "summary_resume": {
+   "cached": 3456,
+   "ttft": 0.40969347953796387,
+   "first_last": [
+    "CODE-A-37192",
+    "CODE-E-63417"
+   ]
+  },
+  "summary_cold": {
+   "cached": 0,
+   "ttft": 1.1504058837890625,
+   "first_last": [
+    "CODE-A-37192",
+    "CODE-E-63417"
+   ]
+  },
+  "summary_overlap": 0.5789473684210527,
+  "summary_overlap_cold_cold2": 0.8773584905660378,
+  "summary_overlap_resume_cold2": 0.5891472868217055,
+  "summary_identical": false,
+  "quotes": [
+   {
+    "code": "CODE-A-37192",
+    "resume": true,
+    "cold": true,
+    "cold2": true
+   },
+   {
+    "code": "CODE-E-63417",
+    "resume": true,
+    "cold": true,
+    "cold2": false
+   }
+  ]
+ },
+ {
+  "conv": 5,
+  "reply_tokens": 3925,
+  "reply_finish": "stop",
+  "prompt1": 161,
+  "seq_end": 4086,
+  "codes_in_reply": [
+   "CODE-A-37192",
+   "CODE-B-58241",
+   "CODE-C-14673",
+   "CODE-D-92058",
+   "CODE-E-63417",
+   "CODE-F-28504"
+  ],
+  "first_last_expected": [
+   "CODE-A-37192",
+   "CODE-E-63417"
+  ],
+  "codes_resume": {
+   "cached": 3456,
+   "ttft": 0.3763306140899658,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_cold": {
+   "cached": 0,
+   "ttft": 1.1101574897766113,
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "err": null
+  },
+  "codes_identical": true,
+  "summary_resume": {
+   "cached": 3456,
+   "ttft": 0.3847203254699707,
+   "first_last": [
+    "CODE-A-37192",
+    "CODE-E-63417"
+   ]
+  },
+  "summary_cold": {
+   "cached": 0,
+   "ttft": 1.1083579063415527,
+   "first_last": [
+    "CODE-A-37192",
+    "CODE-E-63417"
+   ]
+  },
+  "summary_overlap": 0.4748201438848921,
+  "summary_overlap_cold_cold2": 0.48175182481751827,
+  "summary_overlap_resume_cold2": 0.8691588785046729,
+  "summary_identical": false,
+  "quotes": [
+   {
+    "code": "CODE-A-37192",
+    "resume": true,
+    "cold": true,
+    "cold2": true
+   },
+   {
+    "code": "CODE-F-28504",
+    "resume": true,
+    "cold": true,
+    "cold2": true
+   }
+  ]
+ }
+]

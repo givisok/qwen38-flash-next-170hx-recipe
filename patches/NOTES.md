@@ -620,3 +620,44 @@ less. Promotion is now a three-case tolerant path (no-op / promote /
 warn-and-re-register), and the boundary-offload loop skips hashes without
 a token count. Apply on top of prefix-replay-depth.diff +
 prefix-replay-cow-fix.diff.
+
+## decode-boundary-states.diff (2026-11-28, fork 7ef71fbc98, branch decode-boundary-states)
+On top of dflash2-pool f010ce5415.
+Own patch, CPU-only; the idea of upstream #67053 ("retain decode-crossed
+Mamba boundary states"), which main-era has and our base lacks.
+The problem (runs/mr-recheck-20261128.txt): turn N+1 of a conversation =
+prompt + the reply + a new message. The fork published one fine-grained
+Mamba checkpoint per request, at the PROMPT tail (decode passes are
+deliberately excluded in _cache_partial_tail_block: "the running state
+block is mutated in place"). So every turn re-prefilled the whole previous
+reply (reply 593 tokens -> +612 re-prefilled, 1,966 -> +1,986).
+The exact state already exists: postprocess_mamba copies the state after
+exactly B*k tokens into column k-1 whenever the committed length crosses a
+block boundary (all state tensors, conv windows rolled by the accepted
+bias). Two things kept a later turn from using it:
+1. KVCacheCoordinator._with_decode_boundary: sparse retention (ours is
+   17280) hashed only segment boundaries and prompt-derived reachable
+   boundaries, so the decode-closed state was freed unhashed two steps after
+   the boundary. The newest decode-closed boundary is now passed as a
+   reachable boundary in the very call that caches its block.
+2. FullAttentionManager._cache_partial_tail_block: the MTP/EAGLE lookup
+   drops one hash unit from its hit, so a hit "on" a boundary landed 16
+   tokens below it, where Mamba holds nothing. The attention groups now key
+   the unit right ABOVE the boundary; the drop lands on the boundary itself.
+   The unit is keyed only once it is full, so a reply must run >= 16 tokens
+   past the boundary. The continuation then starts on a block boundary and
+   takes the ordinary full-block hit path (no partial-hit CoW).
+Why not the exact end of the reply: that state lives only in a scratch
+column, is exact only for some finish reasons (stop strings, aborts, PP
+steps in flight are not), and would need an unaligned hash key plus GPU-side
+copies. Whole blocks are the safe, upstream-shaped step.
+Safety: a published column is a position column (index num_full_blocks-1 at
+hashing time), never a scratch column, so _relocate_speculative_block's
+"must be unhashed" assert cannot trip (stand test with 4 speculative columns
+walks three boundaries). Anything missing (evicted state, diverging history)
+just lands lower: the prompt tail, i.e. yesterday's behaviour.
+Tests: tests/v1/core/prefix_cache/test_decode_boundary_states.py in the
+patch; patches/decode-boundary-states-run-tests.sh old|new runs it in a
+throwaway container over the fork tree. New tests: OLD 7 failed / 5 passed,
+NEW 12/12. Existing prefix_cache suite: 199 passed, 10 failed, 2 errors on
+BOTH arms (pre-existing; the errors need a device).

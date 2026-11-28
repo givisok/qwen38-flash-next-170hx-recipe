@@ -1,0 +1,230 @@
+[
+ {
+  "agent": 0,
+  "turns": [
+   {
+    "label": "turn1",
+    "prompt": 130,
+    "cached": 0,
+    "reply": 3593,
+    "ttft": 0.31749820709228516,
+    "err": null,
+    "total": 36.8295521736145
+   },
+   {
+    "label": "turn2-codes",
+    "prompt": 3783,
+    "cached": 3456,
+    "reply": 296,
+    "ttft": 0.379666805267334,
+    "err": null,
+    "total": 2.3272390365600586
+   },
+   {
+    "label": "turn3-more",
+    "prompt": 4164,
+    "cached": 3760,
+    "reply": 2611,
+    "ttft": 0.36426758766174316,
+    "err": null,
+    "total": 27.08029055595398
+   },
+   {
+    "label": "turn4-all",
+    "prompt": 6841,
+    "cached": 5184,
+    "reply": 260,
+    "ttft": 0.6489262580871582,
+    "err": null,
+    "total": 2.014596700668335
+   }
+  ],
+  "check2": {
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "seq_end_before": 3723,
+   "not_reused": 267
+  },
+  "codes3_count": 4,
+  "check4": {
+   "ok": 10,
+   "hall": 0,
+   "miss": 0,
+   "seq_end_before": 6775,
+   "not_reused": 1591
+  },
+  "wall_s": 68.2525806427002
+ },
+ {
+  "agent": 1,
+  "turns": [
+   {
+    "label": "turn1",
+    "prompt": 131,
+    "cached": 0,
+    "reply": 3148,
+    "ttft": 0.6158361434936523,
+    "err": null,
+    "total": 30.439974784851074
+   },
+   {
+    "label": "turn2-codes",
+    "prompt": 3339,
+    "cached": 1728,
+    "reply": 279,
+    "ttft": 0.6127889156341553,
+    "err": null,
+    "total": 2.7996582984924316
+   },
+   {
+    "label": "turn3-more",
+    "prompt": 3703,
+    "cached": 3456,
+    "reply": 2039,
+    "ttft": 0.35888051986694336,
+    "err": null,
+    "total": 22.22184133529663
+   },
+   {
+    "label": "turn4-all",
+    "prompt": 5808,
+    "cached": 5184,
+    "reply": 242,
+    "ttft": 0.41717982292175293,
+    "err": null,
+    "total": 2.1148927211761475
+   }
+  ],
+  "check2": {
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "seq_end_before": 3279,
+   "not_reused": 1551
+  },
+  "codes3_count": 4,
+  "check4": {
+   "ok": 10,
+   "hall": 0,
+   "miss": 0,
+   "seq_end_before": 5742,
+   "not_reused": 558
+  },
+  "wall_s": 57.57719945907593
+ },
+ {
+  "agent": 2,
+  "turns": [
+   {
+    "label": "turn1",
+    "prompt": 131,
+    "cached": 0,
+    "reply": 3962,
+    "ttft": 0.6476149559020996,
+    "err": null,
+    "total": 40.53127598762512
+   },
+   {
+    "label": "turn2-codes",
+    "prompt": 4153,
+    "cached": 3456,
+    "reply": 347,
+    "ttft": 0.41997385025024414,
+    "err": null,
+    "total": 2.466210126876831
+   },
+   {
+    "label": "turn3-more",
+    "prompt": 4585,
+    "cached": 4128,
+    "reply": 2633,
+    "ttft": 0.37126731872558594,
+    "err": null,
+    "total": 25.91694664955139
+   },
+   {
+    "label": "turn4-all",
+    "prompt": 7284,
+    "cached": 6912,
+    "reply": 242,
+    "ttft": 0.35660552978515625,
+    "err": null,
+    "total": 1.3988728523254395
+   }
+  ],
+  "check2": {
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "seq_end_before": 4093,
+   "not_reused": 637
+  },
+  "codes3_count": 4,
+  "check4": {
+   "ok": 10,
+   "hall": 0,
+   "miss": 0,
+   "seq_end_before": 7218,
+   "not_reused": 306
+  },
+  "wall_s": 70.3140196800232
+ },
+ {
+  "agent": 3,
+  "turns": [
+   {
+    "label": "turn1",
+    "prompt": 130,
+    "cached": 0,
+    "reply": 3247,
+    "ttft": 0.6473486423492432,
+    "err": null,
+    "total": 31.176865577697754
+   },
+   {
+    "label": "turn2-codes",
+    "prompt": 3437,
+    "cached": 1728,
+    "reply": 289,
+    "ttft": 0.6448237895965576,
+    "err": null,
+    "total": 2.6086905002593994
+   },
+   {
+    "label": "turn3-more",
+    "prompt": 3811,
+    "cached": 3456,
+    "reply": 2317,
+    "ttft": 0.38602495193481445,
+    "err": null,
+    "total": 25.3829984664917
+   },
+   {
+    "label": "turn4-all",
+    "prompt": 6194,
+    "cached": 5184,
+    "reply": 241,
+    "ttft": 0.5394797325134277,
+    "err": null,
+    "total": 2.092524766921997
+   }
+  ],
+  "check2": {
+   "ok": 6,
+   "hall": 0,
+   "miss": 0,
+   "seq_end_before": 3377,
+   "not_reused": 1649
+  },
+  "codes3_count": 4,
+  "check4": {
+   "ok": 10,
+   "hall": 0,
+   "miss": 0,
+   "seq_end_before": 6128,
+   "not_reused": 944
+  },
+  "wall_s": 61.26188659667969
+ }
+]
