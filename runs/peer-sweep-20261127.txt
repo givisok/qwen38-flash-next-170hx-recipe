@@ -1,0 +1,56 @@
+# Peer + HF sweep 2026-11-27. One peer moved, and it moved far: g4bwy rode
+# upstream main all week and is certified on dev1156. Nothing pulled.
+
+## vLLM peers
+- g4bwy/qwen3.8-flash-next-cmp-170hx (4x CMP 170HX, PP=4, MTP-4, official
+  FP8, 74 SM cards): rebased dev498 (11-14) -> dev732 (11-17) -> dev740 ->
+  dev970 (11-19) -> dev1147 (11-23) -> dev1156 CERTIFIED 11-23 (pool holds
+  5.34x, cold bands held). 9 patches now. NEW patch 9 = "Decline a Mamba
+  checkpoint grid that grows the block" (VLLM_MAMBA_CHECKPOINT_BLOCK_PIN=1):
+  since #65186 (29c6cfc457, 11-16) the FLA GDN prefill emits checkpoints on a
+  64-token grid and _align_hybrid_block_size LCMs that grid into the block —
+  lcm(1616, 64) = 6464 doubled their block, coarsened retention and grown
+  turns (1330 recomputed tokens at 20k); with the pin: 3232, grown turns 15
+  tokens. Also from the same week: #63830 forced "serve drops
+  --mamba-cache-mode"; boot gate adds the group-sizes literal; retention
+  16160 -> 12928 (= 4 x 3232).
+  -> FOR US: our block is 1728 = 27 x 64, so the grid cannot grow it
+  (lcm = 1728) — the pin is probably not needed. VERIFY at the first post-jump
+  boot: the "kv cache group sizes" line must stay (1728, 1728, 1728, 1728, 8,
+  1728). Their week is the existence proof that the wave era is livable on
+  170HX hardware.
+  Their new prefill note: --max-num-batched-tokens 9728 (9696-row chunks,
+  aligned to their block) takes 27% off cold 1M TTFT on fp8; battery
+  outstanding, scripts do not set it. Ours is 8192 = 4.74 blocks; an aligned
+  budget (6912 = 4 x 1728 or 8640 = 5 x 1728) is a cheap A/B candidate on the
+  current base.
+  Their cards: 74 SM, x4 Gen2 link, 200 W — absolute numbers are not
+  comparable to ours post-burn (112/106/106 SM, Gen3 x16).
+- AlexBrandes/vllm: busy, but not on qwen38 — GLM-5.3-Flash Q4NX recipe pins,
+  the codebook renamed A4NX (the EXL3 loader accepts the a4nx marker, 11-23),
+  Inkling 2 Mini (11-25), a DeepSeek-V4.1 recipe. NOTE for the GLM/EXL3
+  shelf: the codebook name changed. AlexBrandes/cmp170hx-qwen38-flash-next:
+  11-11.
+- Quiet: clee (10-10 / vllm-sm80 10-04), mannydelrio (10-15), Morrowmake
+  (11-02), jianrec (11-14), 89622180 (11-14), inordic (11-05).
+- hyudryu: 11-18 bench merge only (FP8 TP2 on RTX Pro 6000 — not ours).
+- 2dameneko/vllm-Qwen3: gone (private or deleted).
+
+## HF
+- leoncca: nothing new for Qwen3.8-Flash-Next since 10-25 (11-18 is
+  Hy4-flash-AWQ-g32, another model). hyudryu HF: no models listed. incoai:
+  DFlash2 drafters for other models only.
+- The flood continues (the 100 newest Qwen3.8-Flash-Next repos were all
+  touched since 11-17); nothing replaces the leoncca uncensored AWQ. Bolt-on
+  curiosities: san-digital/Qwen3.8-Flash-Next-DFlash2 (11-25, a second
+  DFlash2 drafter), prestonlogan/Qwen3.8-Flash-Next-MTP-Draft-Head and
+  DevDock-AI/Qwen3.8-Flash-Next-Speedy-MTP (11-24 — retrained MTP heads from
+  outside, the idea inordic floated), amd/Qwen3.8-Flash-Next-Quark-TokenPLE-
+  AWQ-UINT4 (AMD's own quant).
+
+## Verdict
+Nothing to pull today. Rebase-scope additions from g4bwy's week: check the
+block-size line after the jump, take patch 9 only if the grid grows our
+block, re-derive retention against the post-jump scheduler LCM. Fuse-lane
+repos not swept this pass (out of the vLLM scope of the request). Prod
+unchanged; no tag.
