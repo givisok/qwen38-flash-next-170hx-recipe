@@ -1,0 +1,102 @@
+# Peer + HF sweep 2026-11-28. One peer moved again and it is the same one:
+# g4bwy rebased onto main (dev285) and certified dev294 - the second
+# existence proof for the main-era on 170HX silicon, plus a ready boot-watch
+# list for our own jump. Nothing pulled.
+
+## vLLM peers
+- g4bwy/qwen3.8-flash-next-cmp-170hx (4x CMP 170HX, PP=4, MTP-4, official
+  FP8): HEAD 83d73cb (11-28 00:44 UTC). Since 11-23: dev1156 -> dev285 =
+  rebase onto 6beda2a3ab (11-27 main; wheel banner 0.34.1rc1.dev285, +373
+  commits in 5 days; ONE conflict, test_ple.py import block; patch chain
+  delta zero) -> dev294 CERTIFIED under protocol v2.2 (6beda2a3ab + their 9
+  patches). Cold median-of-3: sust 207.5, acc 4.867, TTFT 67.68 s (-0.6 s vs
+  dev1156), in-rate 13.5-14.7k; needles 9/9; pool 5,340,298 unchanged;
+  groups (3232,3232,3232,3232,8,3232); 0 preempts.
+  TAKEN FOR OUR JUMP BOOK (their boot watch, all post-rc0):
+  - five bit-movers on the main-era wheel: (1) 2d08d35d4e #69135 fused GDN
+    prefill conv, gate has NO arch exclusion -> it turns ON on sm80 (they
+    ran it clean: needles 9/9); (2) 04ffa45884 rope passes the fp32 cos_sin
+    cache straight through; (3) e0aa7eeb0c #69122 HC expand repeat->cat +
+    overlap_ba_proj, ungated; (4) 87ccca3d36 #69882 M-RoPE no longer
+    stripped; (5) 7d7d8a9097 #69626 eviction order of superseded Mamba
+    states (likely beneficial).
+  - 6710264625 #69735 QSA attend split is in the UNGATED branch: sm80 hits
+    it. Decode rows in MIXED steps move from the splits=1 whole-batch Triton
+    config to splits=4/8/64 -> different reduction order, bf16-rounding
+    shifts. Pure decode / pure prefill unchanged.
+  - traps: pp-microbatch-min-tokens (249e652909) is ON by default but
+    self-disables under need_mamba_block_aligned_split; use_replayssm must
+    stay False (048e79116b grows the mamba page and kills spec blocks when
+    on; default is False); d99aa11e6b hard-raises when an explicit
+    prefix_match_unit falls back to whole-block hits (we run
+    prefix-match-unit 16 like them: expect the same pass).
+  - their patch 9 (checkpoint-grid pin) is still needed for THEM (block
+    3232; both prefill backends now carry grid 64). For us 1728 = 27 x 64:
+    unchanged, verify the groups line.
+  - protocol note: grown-mean demoted to observation (correct boots showed
+    697..1817 across bases; upstream retunes the Mamba resume math every
+    cycle). Same for us: do not gate a post-jump boot on grown-turn numbers.
+- g4bwy patches re-read, nothing new for the CURRENT base:
+  - 0002 vocab-truncated MTP draft head (their +8.7% solo, BF16 head):
+    our 10-30 verdict stands - our head is already W4A16, the draft head is
+    not our bottleneck (journal: expected ~1.3 ms/step, inside the
+    acceptance lottery), and a static list costs acceptance on RU prose.
+  - 0003 VLLM_SAFETENSORS_DROP_CACHE (fadvise DONTNEED per consumed shard at
+    load) + experiments 0012 (spare the PLE table ranges): host-RAM hygiene
+    for a page-cache-resident PLE. We warm the PLE after boot, so no gain
+    now; A/B candidate AFTER the jump, when we sit on the native
+    disk-offload PLE path (rows preadv'd from the shard files).
+  - 0004 fp8 PLE under compressed-tensors: our fork already serves the fp8
+    PLE table.
+  - 0005-0008 W8A8 int8 arms: FP8-checkpoint lane, W8A8 verdict unchanged.
+  - experiments/0009 adaptive MTP depth: their own field trial on sm_80 -
+    "no content family beat fixed-4 beyond noise; mean 2-3% below" ->
+    independent support for our fixed MTP-4.
+  - experiments/0016 QSA int8 per-token-head KV: PARKED by them - "the
+    whole sparse read is 1.3% of the decode step"; what is left is accuracy
+    for an UNCALIBRATED fp8 cache. Ours is calibrated (checkpoint scales,
+    mtp-weights-remap.diff). Closed for us too.
+  - experiments/0013 ple-gather-pipeline: measured SLOWER on their box.
+    experiments/0014 ple-mmap-gather = mmap gather of file-backed PLE rows:
+    "scatter gather on a 32k-row step ~30 ms (preadv) -> ~3 ms (mmap),
+    byte-identical" (their box, hardware trial pending). Our host is exactly
+    the case it is meant for (table fully resident in the page cache) -> the
+    second post-jump A/B candidate next to 0003.
+  - benchmark/accept_window.py: their acceptance-window probe; we have our
+    own battery (usage-based), skip.
+- AlexBrandes/vllm: 11-25 Inkling 2 Mini + DeepSeek-V4.1-Flash recipe
+  pointer pages, A4NX rename 11-24 - not our model.
+  AlexBrandes/cmp170hx-qwen38-flash-next: 11-11.
+- jianrec: account pushed 11-18, but qwen38-flash-next-tp1 commits are 11-14
+  (GB10, SGLang, NVFP4, TP1) - not our hardware, not our engine.
+- Quiet: clee (vllm-sm80 10-04 / 3x170hx 10-11), mannydelrio (10-16),
+  Morrowmake (11-02), inordic (11-05), hyudryu (11-18), 89622180 (11-14,
+  cmp170hx-check 11-15). 2dameneko still gone.
+
+## HF
+- leoncca: nothing new for Qwen3.8-Flash-Next since 10-25 (11-18 =
+  Hy4-flash-AWQ-g32). The Uncensored-AWQ-g32 stays the only checkpoint that
+  passes our rule. (Their "QSA-FP8-E4M3-KV-Scales" repos: already
+  dissected 10-30, and our stack already loads calibrated scales.)
+- The flood continues: the 45 newest Qwen3.8-Flash-Next repos were all
+  touched 11-27/28 (GGUF/MLX/"Basalt" IQ quants, a "Swift 1.5" finetune
+  family, Gyro/Heretic/Huihui abliterations). Nothing in a vLLM-on-sm80
+  format replaces ours.
+- DFlash2 drafter lane keeps growing (JohannesBertens FLARE-1M-TP2-DFlash2
+  11-27, san-digital 11-25, nchapman DFlash2-W4A16-HGPTQ 11-24, repne
+  FLARE-DFLASH2 TP1/TP2, timbuksu FP4-Local-DFlash2-FLARE). Our DFlash lane
+  is parked until a PP-capable capture design exists - unchanged.
+- MTP-head repos unchanged (prestonlogan, DevDock-AI, both 11-24).
+
+## Fuse lane (pointer only, not swept - out of the vLLM scope)
+sayhellotojungle/cmp170hx-ffcalc HEAD 8242bfef (was 94a16e5 on 11-18),
+esp32-ga100vfi 37d14e96. Our burn is done and the remaining gap is not a
+fuse problem, nothing to take from there.
+
+## Verdict
+Nothing to pull today. What this pass adds is jump material: g4bwy's
+dev294 boot watch (five bit-movers, the QSA split, the use_replayssm /
+microbatch-cap / prefix_match_unit traps) goes straight into our first
+main-era boot checklist, and two PLE page-cache ideas (drop-cache at load,
+mmap gather) become A/B candidates once we are on the native disk-offload
+path. Prod unchanged; no tag.

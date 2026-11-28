@@ -1,0 +1,145 @@
+# Sweep 2026-11-28 (1-day delta). No release: v0.34.1rc0 is still the newest
+# tag. Nothing ported. New: a merge-tree dry-run of 16 lane commits against
+# the CURRENT fork tip (3 textually clean, all of zero value) and one
+# correction to the 11-27 verdict (#68614 does nothing for a hybrid under
+# prefix caching).
+
+## Headlines
+1. RELEASE: nothing new. Newest tag = v0.34.1rc0 (f2f9edcac3, 11-24 06:01 UTC);
+   latest release object = v0.34.0 (11-16); no releases/v0.34.1 branch. Main
+   at sweep time (10:29 UTC) = 8a60de0605: 61 commits past the 11-27 sweep
+   point b9fc915ee6, 325 past rc0, 3642 past our base 7d0b4e57aa. Main's
+   version line has rolled to 0.34.1rc1 (g4bwy's wheel banner
+   0.34.1rc1.dev285 for base 6beda2a3ab) -> expect a v0.34.1rc1 tag, not a
+   v0.35, as the next drop.
+2. CORRECTION of 11-27 ("#68614 = the one item that could move our turn
+   TTFT"): the c=1 TTFT halving in #68614 comes from the PP MICROBATCH CAP
+   (closed loop c=1: main 3.25 s / admission-only 3.26 s / admission+cap
+   1.62 s), and PPMicrobatchCap.create() returns None when
+   scheduler.need_mamba_block_aligned_split - which is simply
+   `has_mamba_layers and enable_prefix_caching` (scheduler.py:449). On our
+   hybrid with prefix caching the cap never arms; g4bwy sees the same
+   (self-disables under need_mamba_block_aligned_split). What is left is
+   admission alone: multi-request prefill-heavy TTFT -8..-23% at 31-66%
+   load, c=1 unchanged. Still worth having at the jump, no longer a headline.
+3. #70349 (merged 11-28 09:53 UTC) FP8 Q FOR QSA: with --kv-cache-dtype fp8
+   the QSA attention now ALWAYS takes FP8 Q, prefill and decode, no flag.
+   Below sm_89: Q goes as raw e4m3 bytes and is upcast to fp16 in the
+   Triton kernel, K is dequantized to fp16 to match (so sm80 is handled, but
+   upstream measured B300/H200/RTX PRO 6000 only - no Ampere numbers).
+   Perf: "parity or faster (up to 1.1-1.4x at larger batches)" -> nothing for
+   solo traffic. Accuracy: per-layer output error 1.15-2.04% (fp8 cache +
+   bf16 Q) -> 1.28-2.20%; MRCR -0.011 +/- 0.007, NLL/GSM8K inside 1 SE.
+   -> FOR US: arrives by itself at the jump. There is no opt-out except a
+   BF16 cache, so it is suspect #1 if long-context quality drifts after the
+   jump; check prefill tok/s + needles on first boot.
+4. DRY-RUN onto the current fork tip (dflash2-pool f010ce5415), method
+   `git merge-tree --write-tree --merge-base=<commit>^ dflash2-pool <commit>`:
+   - CLEAN (3): #67728 QSA output.zero_() drop (one memset per QSA layer per
+     step, ~0.2% of a step; our qsa.py carries the tie-fix, not worth a
+     restart), #69500 incremental lexer linear drain (non-streaming outputs
+     only, we stream), #70214 lm_head online-quant target (textually clean,
+     but on sm80 the fp8 online head needs open #69434/#69177 - Marlin W8A16
+     for the online head - so it cannot run on Ampere yet; expected ~3% of a
+     step on HBM anyway: the target head reads 1.27 GiB once per verify step).
+   - CONFLICT (13): #67725, #67733, #69122, #69135, #69065, #68614, #69636,
+     #70349, #69735, #70187, #69882, #70068, #69626. Same picture as the
+     rebase dry-run: a cherry-pick onto 7d0b4e57aa is the wrong tool.
+5. NEW OPEN PRs IN OUR LANE (created since 11-23):
+   - #70469 DRAFT (peakcrosser7, 11-28, 45 files) + RFC #70060: internal
+     Mamba checkpoints in NON-FINAL align-mode prefill chunks (a chunk can
+     export a state at a boundary and run on to its budgeted end; today
+     earlier chunks are truncated down to full Mamba block boundaries). It
+     touches pp_utils.py, i.e. it is the piece that could let the PP
+     microbatch cap arm for hybrids = the real turn-TTFT lever for PP=3.
+     WATCH, top priority.
+   - #70439 MTP draft-input shift race: MultiModuleMTPSpeculator only
+     (multi_module_mtp/speculator.py, chosen when the draft's
+     num_nextn_predict_layers > 1). Our prod is NgramMTPSpeculator ->
+     TargetDependentARSpeculator, whose _update_draft_inputs_kernel is a
+     plain copy (hidden_states -> next_input_hidden_states), not in-place.
+     NOT OUR PATH. Re-check only if the post-jump dispatch moves Qwen4Exp to
+     multi-module MTP.
+   - #70426 DRAFT: prefill checkpoint vs speculative block column - retention
+     0 only; we run 17280. N/A.
+   - #69020 "Humming instead of per-forward dequant for WNA16, 1.1-3.4x":
+     VLLM_BATCH_INVARIANT=1 only, "no change when off". N/A.
+   - lm_head family around RFC #68711 (stecasta; --lm-head-config for draft +
+     verify heads): #70214 merged (GB10 +12.5% c=1 at 273 GB/s); open
+     #69177 W8A16 fp8 draft head on non-FP8 GPUs (we already run W4A16),
+     #69434, #69574, #70079 (_should_share guard against quantized heads =
+     upstream twin of the guard in our draft-head patch), #69287
+     reduced-vocab EAGLE-3 head (our shelved draft-vocab idea going
+     upstream). Nothing to take.
+   - #69638 OPEN: detokenizer appends each step's text once (quadratic
+     output_text += today; 1M-token output 92 s -> 22 s of CPU on the API
+     server). Rides the jump; matters only for very long outputs.
+   - #70326 Qwen4Exp prefill context parallelism (needs cards we do not
+     have), #70254 GDN Triton checkpoints inside a kernel chunk (rebase
+     scope), #70506 k8v4 KV cache (new format, nothing for sm80 today).
+6. MAIN-ONLY FACTS THE 11-27 SWEEP DID NOT LIST (all post-rc0):
+   - #70068 Mamba decode-resume caches a block that holds a later state
+     (bug from #67053, preemption path only). rc0 CARRIES the bug, main has
+     the fix -> one more reason to target main-era, not rc0. We had 0
+     preemptions in 13 days.
+   - #69882: text-only Qwen4Exp keeps the checkpoint's M-RoPE fields -> QSA
+     raw-key width 128 -> 140 elements for M-RoPE checkpoints. KV layout
+     changes at a main-era jump; g4bwy's pool did not move. Verify the pool
+     line.
+   - #70289 MambaBase checkpoint-alignment refactor, #69135 fused GDN prefill
+     conv (CUDA; its gate has NO arch exclusion, so it turns ON on sm80 -
+     g4bwy ran it: needles 9/9, cold TTFT -0.6 s of 68), #62004 ReplaySSM
+     for GDN standard decode (cache_config.use_replayssm, default False -
+     keep it False: g4bwy - enabling grows the mamba page and kills spec
+     blocks), #69626 eviction order of superseded Mamba states.
+   - Parser end-of-request stall series (vMaroon, tracking #69643): #69500 +
+   #69636 merged 11-24 (non-streaming parse quadratic; "streaming is
+   unaffected"), #69637 glm47 argument scan, #69638 detokenizer.
+7. CHEAP EXPERIMENT ON THE CURRENT BASE (config only, unmeasured): a turn
+   prefill <= max-num-batched-tokens (8192) is ONE scheduler step = ONE
+   microbatch that crosses the 3 stages one at a time (2/3 of the stages idle
+   - the bubble #68614's cap removes upstream). Journal already has the
+   number: "one chunk's PP=3 traversal ~1.5 s" for a 3456-token chunk vs
+   4.3-4.5k tok/s cold. A/B max-num-batched-tokens 8192 vs 3456 (= 2 x block
+   1728) or 4096: expect turn TTFT down for 3.5-8k-token grown tails (2+
+   microbatches in flight), cold long prefill ~flat (10368 vs 8192 was +2%,
+   noise), KV pool slightly up (smaller activations). Measure: TTFT at
+   2k/4k/6k/8k new tails, cold 32k/120k, pool line. Needs 2 restarts.
+   RESULT (same day, runs/mnbt-ab-20261128.txt): TESTED, NO GAIN, reverted.
+   The hypothesis was wrong: the fork's _mamba_block_aligned_split floors
+   every non-final chunk end to the block (prod's 8192 is really 6912 =
+   4 x 1728 per step), long-prefill-token-threshold is ignored for a lone
+   request, and TTFT is "0.43 s floor + 0.19 ms/token" in both arms. 3456:
+   turn TTFT -0.6..-3.5% (= boot-to-boot noise), cold prefill -2%.
+
+## Tracked (no motion, every "updated" <= 11-26)
+#67590 RecoverSSM OPEN; #67547 fine-grained SWA prefix hits OPEN; #67198
+OPEN; #52244 OPEN stale since 11-12 (we carry the port); #67594 draft, no
+motion since 11-17; #56295 (DFlash/DSpark drafters for qwen4_exp, five
+blockers) stale since 11-09; #60615 ngram_lookup draft stale since 10-16;
+#67164 hermes JSON OPEN; #67427 skip parsing without tools OPEN.
+
+## Method (additions)
+- `git merge-tree --write-tree --merge-base=<commit>^ <fork-tip> <commit>`
+  in the blobless clone answers "does upstream commit X sit on OUR tree"
+  without a worktree (blobs lazy-fetch on demand, 16 commits ~1 min).
+- GitHub search API: at most five AND/OR/NOT operators per query (a 7-term OR
+  is rejected with 422) and its own budget (10/min), separate from the 60/h
+  core budget. PR search by creation date, 3-4 narrow queries, beats paging
+  the main log for OPEN work.
+- zsh trap: a function that reads its script from a heredoc (`python3 - <<EOF`)
+  steals stdin from the pipe feeding it -> curl "(23) Failure writing
+  output". Put the reader in a file.
+- `git -C <relative path>` inside a shell function after `cd` did not resolve
+  (cwd reset between tool calls): use absolute paths for -C.
+
+## Verdict
+No release, nothing to pull onto the current base today: the three commits
+that apply cleanly are worth nothing, the thirteen that matter do not apply.
+The jump stays the plan, and it should target MAIN-ERA, not rc0 (rc0 has the
+#67053 resume bug, lacks #70068/#69882/#69135/#68614). Two watch items
+carry the lane: #70469 (non-final prefill chunks with internal checkpoints
+-> PP microbatch cap for hybrids) and the first-boot check of FP8 Q on sm80.
+On the current base no config lever is left: the max-num-batched-tokens A/B
+came back flat the same day (runs/mnbt-ab-20261128.txt). Prod unchanged; no
+tag.
