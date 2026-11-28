@@ -1,0 +1,134 @@
+# max-num-batched-tokens A/B 2026-11-28: 8192 (prod) vs 3456 (= 2 x block 1728).
+# Verdict: NO GAIN, reverted to 8192. The chunk size is a dead knob for turn
+# TTFT - TTFT is "floor + 0.19 ms/token" whatever the chunking - and smaller
+# chunks cost ~2% on cold prefill. Baseline measured first, both arms through
+# the identical battery (5 ladder reps, cold 13k-445k + 1M, concurrency,
+# contention, std_battery, sd_bench, needles 18/18, a logprob gate with its
+# own noise floor). Prod config untouched (sha256 92cbd2fe... before and after).
+
+## Hypothesis and why it failed
+- Hypothesis (11-28 sweep): a turn prefill <= max-num-batched-tokens is ONE
+  scheduler step = one microbatch crossing the 3 PP stages one at a time, so
+  a smaller budget would put 2+ microbatches in flight and cut turn TTFT.
+- What the fork's scheduler actually does (_mamba_block_aligned_split):
+  a non-final chunk end is FLOORED to the block, so prod's 8192 is really
+  6912 = 4 x 1728 per step; 3456 gives 3456 = 2 x 1728. long-prefill-token-
+  threshold (2048) is ignored when the request is alone (num_eligible_reqs
+  == 1 -> 0) and with decodes running both arms chunk identically (one block
+  per step, FN12 caps further) - so only solo prefills differ.
+- Result: the per-token slope is the same (0.193 vs 0.195 ms/token) and the
+  per-extra-step coefficient is zero within noise (-43 / -38 ms). There is no
+  "one microbatch = serial stages" bubble to recover: steps already overlap,
+  or the per-token cost simply does not depend on the chunk. TTFT = 0.43 s
+  (fully cached resend, 0.19 s of it tokenizing a 76.8k-token prompt) + 0.19
+  ms x (new tokens).
+
+## Numbers (base 8192 -> test 3456; medians, 5 reps)
+- Boot: max_num_batched_tokens 8192 -> 3456; "PLE staged gather" 8192 -> 3456
+  tokens x 16 heads; KV pool 8,141,786 (7.76x) -> 8,415,112 (8.03x), +3.4%
+  (Available KV cache memory 44.38 -> 44.64 GiB); groups (1728, 1728, 1728,
+  1728, 8, 1728) unchanged; 0 errors. New benign warning at 3456:
+  "max_num_scheduled_tokens is set to 3456 based on the speculative decoding
+  settings ... may lead to suboptimal performance" (decode batches are <= 80
+  tokens). Boot to HTTP 200: 4 min both.
+- Ladder (cached 74.6k-token prefix, grown tail; "new" includes ~2,070
+  replayed tokens, see below): 2.4k 1.016 -> 0.980 s; 4.2k 1.355 -> 1.325;
+  6.2k 1.787 -> 1.754; 8.3k 2.245 -> 2.182; 10.5k 2.698 -> 2.663; 12.0k
+  2.950 -> 2.882; 14.7k 3.435 -> 3.361; 18.7k 4.227 -> 4.201; 27.3k 5.899 ->
+  5.860; resend (17 new) 0.426 -> 0.400 s. Turn TTFT -0.6..-3.5%, every point
+  the same sign, but the same size as the resend floor's own shift between
+  boots (-26 ms with no prefill at all) -> boot-to-boot noise, not the knob.
+  Fits: base 0.595 s + 0.193 ms/tok (rms 55 ms), test 0.538 s + 0.195 ms/tok
+  (rms 57 ms).
+- Parallel turns (distinct 26k prefixes, ~7.5k new each): N=4 all-served 6.490
+  -> 6.486 s, 4,633 -> 4,621 tok/s; N=8 12.445 -> 12.222 s, 4,832 -> 4,879.
+  Equal - expected, mixed steps chunk identically.
+- Cold prefill (fresh prompts): 13,659 tok 4.65k -> 4.56k tok/s; 55,328:
+  5.20k -> 5.10k; 208,682: 5.24k -> 5.14k; 445,388: 5.22k -> 5.13k (85.4 ->
+  86.8 s). Consistent -1.7..-2.8%: bigger chunks are slightly more efficient
+  per token. Cold plateau with the PLE fully resident = 5.2k tok/s.
+- 1M needle (needle_1m.py): 18/18 PASS both, negative control clean; cold
+  1.01M-token prefill 198.0 -> 200.9 s (5.10k -> 5.03k tok/s); follow-up
+  queries 4.4-4.6 s both.
+- Decode (sd_bench, usage-based): code c1 188.7 -> 202.4, c4 496 -> 518 agg;
+  prose c1 163.9 -> 166.3, c4 368 -> 357; structured c1 252.4 -> 251.6, c4 537
+  -> 546 tok/s. std_battery solo py/rust/edit/sql 169/185/200/287 -> 163/185/
+  193/289, N=6 aggregate 598 -> 605, MTP acceptance 64.8% -> 64.2%. Equal
+  inside the acceptance lottery.
+- Contention (decode A 500 tok + 200k cold prefill B): A total 49.8 -> 50.7 s,
+  109 -> 104 deltas during B's prefill, max gap 0.63 -> 0.85 s, no stall > 1 s;
+  B TTFT 47.5 -> 47.9 s. Equal.
+- Logprob gate (teacher-forced prompt logprobs, same texts both arms):
+  cross-arm mean |dlogprob| 0.204 / 0.129 (7.5k / 29k positions), top-1 flips
+  17.6% / 14.4%. Noise floor measured ON THE TEST SERVER: an identical resend
+  of the same text gives 0.181 / 0.094 and 16.5% / 12.9% flips; a one-token
+  shift of the same text (chunk boundaries move) gives 0.408 / 0.180 and
+  25.1% / 18.3%. The two configs are numerically indistinguishable.
+- Quality gates equal: needle 64k found both; "GREEDY x2 byte-identical"
+  False in BOTH arms (1265 vs 1277 chars; 1160 vs 1271) - see finding 3.
+
+## Why not 4096 or 8640
+- 4096: non-final chunks floor to the same 3456; only the final chunk differs
+  (<= 4096 vs <= 3456). Cannot behave differently; not run.
+- 8640 (5 blocks; the only other "aligned" point) would trade ~-1.3% KV pool
+  for perhaps +1-2% cold prefill (10-27: 10368 gave +2%, noise, pool -2.6%).
+  Cold prefill is a once-per-session event; not worth a restart.
+
+## Findings that matter more than the knob
+1. PLE IS COLD AFTER EVERY REBOOT. 2 h after the 12:43 MSK boot the table was
+   13.35 / 47.68 GiB resident (28%): model loading touches every weight page
+   twice (mmap fault + CPU copy) and promotes ~24-39 GiB of weight shards to
+   the active file LRU; a plain `cat` warm then plateaus at 57% (kernel
+   reclaims the once-read PLE pages, keeps the weights). Fix, verified twice:
+   posix_fadvise(DONTNEED) on the 56 non-PLE shards (85.2 GiB, nothing reads
+   them again) + read the PLE files = 100% in ~31 s, HTTP 200 unaffected.
+   Tool: ple_resident.py --drop-weights --warm. Nothing in the boot chain
+   did this (gen3-boot reboots CT101 on every host boot) -> prod had been
+   running in the documented "post-wash 58-67 tok/s" class after each reboot.
+   FIXED the same day: ple-autowarm.service, see runs/ple-autowarm-20261128.txt.
+2. WHERE A TURN'S TTFT GOES (74.6k context): 0.43 s floor (0.19 s tokenize +
+   template of the prompt, ~0.24 s pipeline latency of a 17-token step) +
+   0.19 ms x (true tail + ~2,070 replayed tokens). The replay is structural:
+   a grown request resumes at (full blocks - 1) x 1728 - cached=72,576 on a
+   74.6k-token common prefix - because use_eagle_block_drop backs the resume
+   point off one block under MTP, plus the partial last block. ~0.4 s per
+   agent turn. Upstream removed the block drop (#66234, in rc0): the win is
+   at the jump, not in this base's config.
+3. PREFILL IS NOT RUN-TO-RUN DETERMINISTIC: identical resend of the same
+   prompt on the same server moves prompt logprobs by mean |d| 0.18 (7.5k
+   positions). That is why std_battery's "greedy x2" gate is False on a
+   healthy stack. An atomics/split-K class source; unlocated.
+4. AT 1M CONTEXT a follow-up turn costs 4.4-4.6 s for ~2.9k re-prefilled
+   tokens (same as the 11-02 number) vs ~1.0 s at 74.6k: ~3.5 s of
+   context-dependent fixed cost per request. Unexplained; worth its own probe.
+5. Ladder trap for the next A/B: the resend prompt equals measured rep 0's
+   ladder[1] prompt, so that one record is a full cache hit (drop new < 500);
+   and a smoke run leaves its prompts cached for the next run on the same
+   server (base arm lost rep 0 at two sizes this way). The compare script
+   filters both.
+
+## Method (reusable)
+- Tools now in CT101 /root/qwen38fn/tools and in this repo's scripts/:
+  ab_batt.py (all sections, seeded prompts, usage-based tokens),
+  ple_resident.py, ab_run.sh <tag> <yml> (one arm: PLE state -> ab_batt ->
+  std_battery -> sd_bench 1 4 -> needle_1m; log + .done in runs/mnbt-ab/),
+  ab_compare.py, steps_fit.py (replays the fork's chunking + fits floor /
+  per-token / per-step), ab_logprob_control.py + lp_cmp.py, ab_idle.py,
+  ab_peek.sh.
+- One arm = ~20 min; a restart = 4 min to HTTP 200. Raw JSON lives on the
+  CT (runs/mnbt-ab/<tag>.json, 2.3 MB each); logs + compare.txt in
+  runs/mnbt-ab/ here.
+- Launcher takes the config by env: CONFIG=/root/qwen38fn/configs/<x>.yml
+  ./run-qwen38fn.sh (cwd /root/qwen38fn). The container keeps that file
+  mounted across reboots (unless-stopped) - never leave an experiment config
+  mounted. Rollback = plain ./run-qwen38fn.sh.
+- lxc-attach holds the ssh pipe open for a nohup'd child even with setsid +
+  redirects: launch with `timeout 20 ssh ...` and poll for the .done marker.
+- Wait for a condition with a background until-loop (foreground sleeps > 25 s
+  are blocked in this harness).
+
+## Verdict
+Tested as asked, baseline first: 3456 does not improve the rig (turn TTFT
+-2% = boot noise, cold prefill -2%, KV pool +3.4% that nobody needs at 18%
+usage). Reverted to 8192 at 12:38:57 UTC, PLE re-warmed to 100%. The budget
+line stays 8192. Prod unchanged; no tag.

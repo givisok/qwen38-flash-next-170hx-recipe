@@ -1,0 +1,15 @@
+2026-11-28T12:52:52Z watching container 'qwen-intel' at http://127.0.0.1:8080 (check every 60s, min 98%)
+2026-11-28T12:53:11Z warm (new server instance e17bf65384db); before: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=64.0 MemAvailable=52.7 Cached=49.9 Shmem=1.0 GiB
+2026-11-28T12:53:11Z already resident - nothing to do
+2026-11-28T12:54:17Z warm (periodic check); before: PLE files=33 resident=0.00/47.68GiB (0.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 0% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=64.0 MemAvailable=52.7 Cached=2.2 Shmem=1.0 GiB
+fadvise DONTNEED on 56 non-PLE shards (85.2 GiB)
+warm: read 47.68 GiB of PLE in 34.6s
+PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=64.0 MemAvailable=52.7 Cached=49.9 Shmem=1.0 GiB
+2026-11-28T12:55:00Z after: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=64.0 MemAvailable=52.7 Cached=49.9 Shmem=1.0 GiB (rc=0)
+2026-11-28T12:55:00Z server 200 after the warm
+2026-11-28T12:55:29Z watching container 'qwen-intel' at http://127.0.0.1:8080 (check every 900s, min 98%)
+2026-11-28T12:55:48Z warm (new server instance e17bf65384db); before: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=64.0 MemAvailable=52.7 Cached=49.9 Shmem=1.0 GiB
+2026-11-28T12:55:48Z already resident - nothing to do
+2026-11-28T12:56:08Z watching container 'qwen-intel' at http://127.0.0.1:8080 (check every 900s, min 98%)
+2026-11-28T12:56:28Z warm (new server instance e17bf65384db); before: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=64.0 MemAvailable=52.7 Cached=49.9 Shmem=1.0 GiB
+2026-11-28T12:56:28Z already resident - nothing to do

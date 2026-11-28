@@ -1,0 +1,23 @@
+(APIServer pid=1) INFO 11-28 09:39:31 [api_utils.py:286] non-default args: {'chat_template': '/opt/chat_template.jinja', 'trust_request_chat_template': True, 'default_chat_template_kwargs': {'enable_thinking': True, 'preserve_thinking': True, 'reasoning_effort': 'xhigh'}, 'enable_auto_tool_choice': 
+(APIServer pid=1) INFO 11-28 09:39:35 [scheduler.py:307] Chunked prefill is enabled with max_num_batched_tokens=8192.
+(APIServer pid=1) INFO 11-28 09:39:35 [vllm.py:1412] Resolved Engram configuration: EngramConfig(cpu_offload=True, embedding_across_dp=False, dp_shared_memory=False, use_thp=False)
+(EngineCore pid=185) INFO 11-28 09:39:58 [core.py:130] Initializing a V1 LLM engine (v0.31.1rc1.dev253+g7d0b4e57a) with config: model='/models/qwen38fn-awq-g32', speculative_config=SpeculativeConfig(method='mtp', model='/models/qwen38fn-awq-g32/mtp-fp8', num_spec_tokens=4), tokenizer='/models/qwen38
+(APIServer pid=1) INFO 11-28 09:40:30 [api_utils.py:286] non-default args: {'chat_template': '/opt/chat_template.jinja', 'trust_request_chat_template': True, 'default_chat_template_kwargs': {'enable_thinking': True, 'preserve_thinking': True, 'reasoning_effort': 'xhigh'}, 'enable_auto_tool_choice': 
+(APIServer pid=1) INFO 11-28 09:40:34 [scheduler.py:307] Chunked prefill is enabled with max_num_batched_tokens=8192.
+(APIServer pid=1) INFO 11-28 09:40:34 [vllm.py:1412] Resolved Engram configuration: EngramConfig(cpu_offload=True, embedding_across_dp=False, dp_shared_memory=False, use_thp=False)
+(EngineCore pid=185) INFO 11-28 09:40:56 [core.py:130] Initializing a V1 LLM engine (v0.31.1rc1.dev253+g7d0b4e57a) with config: model='/models/qwen38fn-awq-g32', speculative_config=SpeculativeConfig(method='mtp', model='/models/qwen38fn-awq-g32/mtp-fp8', num_spec_tokens=4), tokenizer='/models/qwen38
+(Worker_PP0 pid=333) INFO 11-28 09:41:31 [model.py:423] Qwen4Exp PP int8 handoff ACTIVE (hop bytes halved; every pipeline stage must set VLLM_QWEN4EXP_PP_INT8_HOP=1)
+(Worker_PP0 pid=333) INFO 11-28 09:41:31 [int_wna16.py:356] Using 'MARLIN' WNA16 MoE backend.
+(Worker_PP0 pid=333) INFO 11-28 09:41:31 [ngram_embedding.py:233] Initialized PLE embedding language_model.model.layers.1.ple.ple_embedding.ngram_embedding: quantization_method=Qwen4ExpPLEFp8EmbeddingMethod, weight_dtype=torch.float8_e4m3fn, weight_device=cpu, pinned=False
+(Worker_PP0 pid=333) WARNING 11-28 09:42:39 [utils.py:325] Attempted to load weight ngram_embedding.weight_scale with dtype torch.bfloat16 into parameter with dtype torch.float32
+(Worker_PP0 pid=333) INFO 11-28 09:42:39 [default_loader.py:498] Loading weights took 66.50 seconds
+(Worker_PP0 pid=333) INFO 11-28 09:43:03 [ngram_embedding.py:400] PLE staged gather: staging 8192 tokens x 16 heads = 131072 rows (row dtype torch.float8_e4m3fn, 160 B/row) on cuda:0
+(Worker_PP2 pid=418) INFO 11-28 09:43:13 [mtp.py:485] MTP draft lm_head built as W4A16 GPTQ-Marlin head; packed weights will be loaded from /models/qwen38fn-awq-g32/draft-lm-head-w4a16-g128.safetensors
+(Worker_PP0 pid=333) INFO 11-28 09:43:34 [breakable_cudagraph.py:294] Breakable CUDA graph enabled
+(Worker_PP0 pid=333) INFO 11-28 09:43:37 [gpu_worker.py:726] Available KV cache memory: 44.38 GiB
+(EngineCore pid=185) INFO 11-28 09:43:37 [kv_cache_utils.py:2362] GPU KV cache size: 8,141,786 tokens, Maximum concurrency for 1,048,576 tokens per request: 7.76x
+(EngineCore pid=185) INFO 11-28 09:43:37 [kv_cache_utils.py:853] kv cache group sizes (1728, 1728, 1728, 1728, 8, 1728)
+(EngineCore pid=185) INFO 11-28 09:43:45 [core.py:397] init engine (profile, create kv cache, warmup model) took 27.43 s
+(EngineCore pid=185) INFO 11-28 09:43:54 [vllm.py:1412] Resolved Engram configuration: EngramConfig(cpu_offload=True, embedding_across_dp=False, dp_shared_memory=False, use_thp=False)
+(APIServer pid=1) WARNING 11-28 09:43:55 [serving.py:258] The chat template requires system-first ordering, so inline system messages in /v1/messages requests (e.g. Claude Code's per-turn reminders) are merged into the leading system prompt. Each new one changes the prompt prefix, so the rest of the
+INFO:     Application startup complete.

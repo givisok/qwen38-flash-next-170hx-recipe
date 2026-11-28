@@ -1,0 +1,29 @@
+2026-11-28T12:11:01.727575476Z unless-stopped
+template parsing error: template: :1: unexpected "\\" in command
+(APIServer pid=1) INFO 11-28 12:11:41 [scheduler.py:307] Chunked prefill is enabled with max_num_batched_tokens=3456.
+(EngineCore pid=467) INFO 11-28 12:12:03 [core.py:130] Initializing a V1 LLM engine (v0.31.1rc1.dev253+g7d0b4e57a) with config: model='/models/qwen38fn-awq-g32', speculative_config=SpeculativeConfig(method='mtp', model='/models/qwen38fn-awq-g32/mtp-f
+(Worker_PP0 pid=615) INFO 11-28 12:12:39 [model.py:423] Qwen4Exp PP int8 handoff ACTIVE (hop bytes halved; every pipeline stage must set VLLM_QWEN4EXP_PP_INT8_HOP=1)
+(Worker_PP0 pid=615) INFO 11-28 12:12:39 [int_wna16.py:356] Using 'MARLIN' WNA16 MoE backend.
+(Worker_PP0 pid=615) INFO 11-28 12:13:48 [default_loader.py:498] Loading weights took 68.48 seconds
+(Worker_PP0 pid=615) INFO 11-28 12:14:13 [ngram_embedding.py:400] PLE staged gather: staging 3456 tokens x 16 heads = 55296 rows (row dtype torch.float8_e4m3fn, 160 B/row) on cuda:0
+(Worker_PP2 pid=700) INFO 11-28 12:14:17 [mtp.py:485] MTP draft lm_head built as W4A16 GPTQ-Marlin head; packed weights will be loaded from /models/qwen38fn-awq-g32/draft-lm-head-w4a16-g128.safetensors
+(Worker_PP0 pid=615) INFO 11-28 12:14:38 [breakable_cudagraph.py:294] Breakable CUDA graph enabled
+(Worker_PP0 pid=615) INFO 11-28 12:14:41 [gpu_worker.py:726] Available KV cache memory: 44.64 GiB
+(EngineCore pid=467) INFO 11-28 12:14:41 [kv_cache_utils.py:2362] GPU KV cache size: 8,415,112 tokens, Maximum concurrency for 1,048,576 tokens per request: 8.03x
+(EngineCore pid=467) INFO 11-28 12:14:41 [kv_cache_utils.py:853] kv cache group sizes (1728, 1728, 1728, 1728, 8, 1728)
+(EngineCore pid=467) INFO 11-28 12:14:48 [core.py:397] init engine (profile, create kv cache, warmup model) took 26.66 s
+INFO:     Application startup complete.
+--- error/warning scan ---
+0
+      1 WARNING 11-28 12:14:58 [serving.py:258] The chat template requires system-first ordering, so inline system messages in /v1/messages requests (e.g. Claude Code's per-turn reminders) are merged into the
+      1 WARNING 11-28 12:14:58 [model.py:1882] Default vLLM sampling parameters have been overridden by the model's `generation_config.json`: `{'temperature': 1.0, 'top_k': 20, 'top_p': 0.95}`. If this is not
+      1 WARNING 11-28 12:14:57 [vllm.py:2301] max_num_scheduled_tokens is set to 3456 based on the speculative decoding settings. This may lead to suboptimal performance. Consider increasing max_num_batched_t
+      1 WARNING 11-28 12:12:03 [cuda.py:988] Detected different devices in the system: NVIDIA CMP 170HX, NVIDIA CMP 170HX, NVIDIA A100 80GB PCIe. Please make sure to set `CUDA_DEVICE_ORDER=PCI_BUS_ID` to avoi
+      1 WARNING 11-28 12:11:41 [vllm.py:2301] max_num_scheduled_tokens is set to 3456 based on the speculative decoding settings. This may lead to suboptimal performance. Consider increasing max_num_batched_t
+      1 WARNING 11-28 12:11:41 [speculative.py:1363] Enabling num_speculative_tokens > 1 will run multiple times of forward on same MTP layer,which may result in lower acceptance rate
+      1 WARNING 11-28 12:11:41 [config.py:871] Qwen3.5 model specifies mamba_ssm_dtype='float32' in its config, but --mamba-ssm-cache-dtype='bfloat16' was passed. Using the user-specified value.
+      1 WARNING 11-28 12:11:27 [model.py:2649] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None in model's config.jso
+      1 WARNING 11-28 12:11:14 [interface.py:1518] Unknown vLLM environment variable detected: VLLM_SWA_NO_PREFIX_CACHE
+      1 WARNING 11-28 12:11:14 [interface.py:1518] Unknown vLLM environment variable detected: VLLM_SWA_BLOCK_CAP
+      1 WARNING 11-28 12:11:14 [interface.py:1518] Unknown vLLM environment variable detected: VLLM_QWEN_QSA_TOPK_SORTED
+      1 WARNING 11-28 12:11:14 [interface.py:1518] Unknown vLLM environment variable detected: VLLM_QWEN4_ROUTER_FP32
