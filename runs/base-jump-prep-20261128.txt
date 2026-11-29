@@ -113,7 +113,7 @@ with lookup 12..16 and speculator NgramMTPSpeculatorConfig.
   scripts/jump-test-suites.sh <tree> <tag>     # 8 suites, logs/<tag>-summary.txt
   scripts/jump-lint.sh <tree> [base-ref]       # ruff check + format --check (FIX=1 rewrites)
   scripts/jump-config-check.py <yml> [--drop KEY]   # inside the image, models mounted
-  Projects/vllm/jump/build-develop.sh <worktree>    # scratch: rebuild jump/develop fail-fast
+  scripts/jump-build-develop.sh <worktree>       # rebuild jump/develop from the branches, fail-fast
 
 ## The GPU half
 scripts/jump-trial.sh runs it unattended in a night window (the user, 11-29:
