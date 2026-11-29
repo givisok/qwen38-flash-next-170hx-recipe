@@ -704,9 +704,17 @@ that morning's baseline arm on the same kit, `trial-base-20261129T075944Z`;
 | Decode beside a 200k cold prefill | no stall over 1 s (max gap 0.65 s); the 500 tokens took 50.0 s; the prefill's TTFT 47.4 s | no stall over 1 s (max gap 0.30 s); 25.9 s; 23.2 s |
 | Needle 1M (`scripts/needle_1m.py`) | 18/18 | 18/18 (follow-ups on the cache 2.5–2.6 s, was 4.3 s) |
 | 6-turn conversation, 59k first message | turn 1 11.6 s; turns 2–6 0.75–1.13 s; turn 2 re-prefills 3,532 tokens | turn 1 **3.68 s**; turns 2–6 **0.50–0.59 s**; turn 2 re-prefills 1,324 tokens |
-| Recall-your-own-reply, 6 conversations | resumed 24/30 codes (one conversation lost all six), cold 30/30, 0 hallucinated | **36/36 and 36/36**, 0 hallucinated, every turn 2 on a block boundary |
+| Recall-your-own-reply gate, 6 conversations (turn 2 asked twice: resumed on the cache, and cold = a full re-read) | pass: resumed 24/30 codes, cold 30/30, 0 hallucinated — one report carried no codes in the asked format, and one resumed turn came back with none | pass: 36/36 and 36/36, 0 hallucinated, every turn 2 on a block boundary (the same stack's morning run: 35/36 resumed, 30/36 cold) |
 | Greedy ×2 byte-identical | false | **true** |
 | GPU KV pool | 8,141,786 tokens / 7.76× | 8,499,071 tokens / 8.11× |
+
+The recall row is a quality gate, not a gain. Each run writes new reports,
+and its single whole-conversation miss (the model lists no codes at all)
+lands on a different side each time: old base 07:59Z — the resumed turn;
+new base 08:34Z — the cold turn; new base 12:48Z — none. One run per point
+cannot compare miss rates; what the gate shows is that the resumed turn,
+which re-prefills only the tail, loses nothing against the full re-read —
+on both bases.
 
 Solo decode is stable; concurrent decode swings with the acceptance lottery
 on both bases (code at 4: 404–526 across both) — read a single concurrent

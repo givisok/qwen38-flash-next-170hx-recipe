@@ -56,6 +56,17 @@ Recall-your-own-reply, 6 conversations
   resumed TTFT               0.34-0.48 s           0.31-0.37 s
 GPU KV pool                  8,141,786 / 7.76x     8,499,071 / 8.11x
 
+## The recall row is a gate, not a gain
+Each run writes new reports, and its single whole-conversation miss (the
+model lists no codes at all) lands on a different side each time:
+  old base  07:59Z trial-base  resumed 24/30 (conv 0: none), cold 30/30
+  new base  08:34Z trial-new   resumed 35/36 (conv 1: one missing), cold
+                               30/36 (conv 3: none)
+  new base  12:48Z prod-jump   resumed 36/36, cold 36/36
+One run per point cannot compare miss rates. What the gate shows: the
+resumed turn, which re-prefills only the tail, loses nothing against the
+full re-read - on both bases.
+
 ## Run-to-run spread on the new base today (six arms since 07:59Z)
   sd_bench c1    code 222-226, prose 166-183, structured 255-257 tok/s
   sd_bench c4    code 404-485, prose 371-565, structured 542-867 tok/s
