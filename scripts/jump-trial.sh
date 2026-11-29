@@ -22,6 +22,8 @@
 #                 and the old stack is restored
 #   BOOT_TIMEOUT  seconds to wait for a serving stack (default 1500)
 #   KEEP_NEW      1 = no restore when the new stack finished its arm
+#   BASE_TAG      an earlier baseline arm to reuse (its tag in runs/mnbt-ab):
+#                 phase 1 is skipped, for a retry of the boot after a failure
 # Logs (in /root/qwen38fn/runs/jump/): trial.log (the narrative),
 # trial.status (one line per mark; the last line is the verdict:
 # RESTORED 200 … | KEPT … | DOWN …), trial-<stamp>.* (launch outputs, boot
@@ -41,6 +43,8 @@ DRY=${DRY:-0}
 DEADLINE_MIN=${DEADLINE_MIN:-210}
 BOOT_TIMEOUT=${BOOT_TIMEOUT:-1500}
 KEEP_NEW=${KEEP_NEW:-0}
+BASE_TAG=${BASE_TAG:-}
+BASE=trial-base-$STAMP
 YML_OLD=$RUN/configs/awq-1m-fp8-ssmbf16-mtp4-ngram.yml
 YML_NEW=$RUN/configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml
 # shellcheck disable=SC1091
@@ -160,9 +164,16 @@ if [ "$DRY" = 1 ]; then
 fi
 
 # ------------------------------------------------------- 1. baseline (old)
-say "phase 1: baseline arm on the running stack"; mark "PHASE baseline"
-arm "trial-base-$STAMP" "$YML_OLD" "ladder,conc,cold,logprob,contention" 5 || {
-  say "baseline arm not done: no trial without its baseline"; mark "ABORT baseline"; exit 1; }
+if [ -n "$BASE_TAG" ]; then
+  BASE=$BASE_TAG
+  [ -f "$OUT/$BASE.json" ] || fail "no baseline arm $OUT/$BASE.json to reuse"
+  say "phase 1 skipped: reusing the baseline arm $BASE"
+  mark "PHASE baseline skipped (reusing $BASE)"
+else
+  say "phase 1: baseline arm on the running stack"; mark "PHASE baseline"
+  arm "$BASE" "$YML_OLD" "ladder,conc,cold,logprob,contention" 5 || {
+    say "baseline arm not done: no trial without its baseline"; mark "ABORT baseline"; exit 1; }
+fi
 docker logs qwen-intel > "$J/trial-old-$STAMP.dockerlog" 2>&1
 
 # ------------------------------------------------------------ 2. new boot
@@ -191,12 +202,12 @@ fi
 
 # --------------------------------------------------------------- 4. compare
 say "phase 4: compare"; mark "PHASE compare"
-python3 -I "$T/ab_compare.py" "$OUT/trial-base-$STAMP.json" "$OUT/trial-new-$STAMP.json" \
+python3 -I "$T/ab_compare.py" "$OUT/$BASE.json" "$OUT/trial-new-$STAMP.json" \
   > "$J/trial-compare-$STAMP.txt" 2>&1
 say "compare rc=$? -> $J/trial-compare-$STAMP.txt"; head -n 45 "$J/trial-compare-$STAMP.txt" | cut -c1-200
 for k in turns recall; do
   say "-- $k (base then new)"
-  tail -n 12 "$J/trial-base-$STAMP-$k.out" 2>/dev/null | cut -c1-200
+  tail -n 12 "$J/$BASE-$k.out" 2>/dev/null | cut -c1-200
   tail -n 12 "$J/trial-new-$STAMP-$k.out" 2>/dev/null | cut -c1-200
 done
 
