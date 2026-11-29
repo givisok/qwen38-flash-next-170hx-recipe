@@ -66,7 +66,7 @@ only proven in someone else's SGLang fork.
 
 ## 2. Hardware and container
 
-- Proxmox VE host (kernel `7.0.14-29-z2p-pve`), 96 GB RAM, NVMe, with 3× NVIDIA CMP
+- Proxmox VE host (kernel `7.0.14-31-z2p-pve`), 96 GB RAM, NVMe, with 3× NVIDIA CMP
   170HX after the OTP fuse burn: **80 GiB of HBM2e per card (79 GiB usable),
   106–112 SM, PCIe Gen3, full SM throughput**. Two cards stay strapped as CMP 170HX
   (Gen3 x16), the third is burned/re-strapped as an A100 PCIe 80GB (Gen3 x8 on
@@ -569,7 +569,7 @@ as ±15 %.
 | 11-20 | first OTP fuse burn: 64 → 80 GiB per card |
 | 11-26/27 | commercial burn + rebuild: 106–112 SM, PCIe Gen3, the A100 re-strap ([cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx-driver-fuse)) |
 | 11-28 | `decode-boundary-states` shipped (turn re-prefill 3,447 → 178 tokens); PLE autowarm; hourly tripwire; the fork published as `fork-increment-20261128.diff`; the base-jump prep (11 branches, CPU-verified) |
-| 11-29 | GPU trial → **prod switched to `main@70b67cf805`** (tag `prod-mtp4-ngram-jump-20261129`); performance recorded (`runs/perf-20261129.txt`); CT 101 → 72 GiB |
+| 11-29 | GPU trial → **prod switched to `main@70b67cf805`** (tag `prod-mtp4-ngram-jump-20261129`); performance recorded (`runs/perf-20261129.txt`); CT 101 → 72 GiB; host updated to PVE 9.3.1 + kernel `7.0.14-31-z2p-pve` ([`runs/host-update-20261129.txt`](runs/host-update-20261129.txt)) |
 
 Prod tags of this repo (`prod-<lane>-<date>`, annotated) mark what served
 when. The 2026-11-28 production (the rollback stack) has no tag of its own;

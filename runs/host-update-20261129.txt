@@ -1,0 +1,72 @@
+# host-update 2026-11-29: PVE host 9.2.28 -> 9.3.1, kernel 7.0.14-29-z2p-pve -> 7.0.14-31-z2p-pve
+# (user: "обнови ... тут ядро и все такое. Смотри у нас там cmpunlocker чтоб не сломалось.
+# Проверь после рестарта что все заработало и что скорости те же (потому что там есть хак
+# для ss0 и ss1").
+# The host side (procedure, traps, update kit, driver tables) is in
+# https://github.com/givisok/cmp-170hx-driver-fuse (docs/host-update-20261129.md,
+# host/HOST-README.md, host/update/). This record is the serving side only: the vLLM stack
+# did not change (same image, config, launcher), only what it runs on.
+#
+# Timeline (MSK): 22:38-22:40 dist-upgrade (82 upgraded, 10 new, 0 removed, pve-manager
+# 9.3.1; containers not restarted; GPU panel re-applied by its apt hook); 22:45-23:15
+# kernel 7.0.14-31-z2p-pve built (30 min); 23:15-23:18 installed + cmpunlocker modules
+# under 31-z2p and under the stock 31; 23:20:20 reboot; 23:21:28 new kernel up; 23:22:52
+# gen3-boot finished (3 cards, Gen3 x16/x16/x8); 23:26:14 vLLM HTTP 200 -> downtime
+# 5 min 54 s. A100 power limit: 300 W after the boot, back to 250 W by hand at 23:23
+# (does not survive a reboot). ple-autowarm warmed by itself after the CT boot
+# (PLE 1.1 % -> 100 %, warm at 20:26:26Z): the CT-boot path of the watcher, unconfirmed
+# until now.
+#
+# After the boot against before: nvidia 615.71.09, cmpunlocker modules with vermagic
+# 7.0.14-31-z2p-pve, cmp_a100_ss=1 cmp_lmr=0x28b; SS0/SS1/LMR registers of all three cards
+# identical (0x88888888 / 0x00000008 / 0x28b); the driver's key boot lines identical line
+# for line; KV pool 8,499,071 tokens / 8.11x as before. gpubench fp16 8192^2 matmul, best
+# of two: 211 / 216 / 206 -> 214 / 216 / 209 TFLOPS (GPU0 CMP 112 SM / GPU1 CMP / GPU2 A100).
+#
+# Arms: ab_run.sh <tag> configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml ladder,cold,contention 3
+# (+ std_battery, sd_bench 1 4, needle_1m), PLE 100 % in both.
+#   before: kern31-base-20261129T1932Z (29-z2p, server up 8 h)
+#   after:  kern31-new-20261129T2030Z  (31-z2p, server up 4 min)
+#
+# turn TTFT, new tokens 250/1728/3456/6912/13824/20736, s
+#   before  0.462 / 0.618 / 0.856 / 1.395 / 1.993 / 2.501   resend 0.240
+#   after   0.462 / 0.605 / 0.855 / 1.424 / 1.954 / 2.494   resend 0.212
+# cold prefill 13.7k / 55k / 209k / 445k tokens, tok/s
+#   before  10442 / 15894 / 17813 / 17541
+#   after   10483 / 15893 / 17720 / 17399
+# contention: 500-token decode A during a 200k prefill B
+#   before  A 24.3 s, max gap 0.29 s | B TTFT 21.84 s (9176 tok/s)
+#   after   A 24.6 s, max gap 0.32 s | B TTFT 22.20 s (9028 tok/s)
+# sd_bench solo / N=4 aggregate, tok/s (code / prose / structured)
+#   before  solo 224.4 / 167.2 / 257.1   N4 599.4 / 519.2 / 831.1
+#   after   solo 219.5 / 180.9 / 256.8   N4 397.8 / 381.8 / 562.5
+#   + two sd_bench-only runs on 31-z2p:
+#           solo 219.0 / 182.2 / 257.1   N4 411.5 / 381.6 / 565.9
+#           solo 219.4 / 173.5 / 254.4   N4 453.7 / 374.6 / 853.1
+# std_battery: py / rust / edit / sql  before 168.5 / 200.0 / 203.3 / 328.3,
+#                                        after  179.1 / 204.1 / 199.0 / 232.2
+#              N=6 aggregate before 577, after 653 tok/s; acceptance 68.7 % / 67.8 %
+# gates: needle_1m 18/18 both; greedy x2 byte-identical both; needle 64k found both.
+#
+# sd_bench N=4 has the stack's own wide spread - the BEFORE arm was the outlier, not the
+# new kernel. N=4 aggregate (code / prose / structured) of every arm:
+#   11-28 11:50Z old base, 29-z2p   496 / 368 / 537
+#   11-28 12:15Z old base, 29-z2p   518 / 357 / 546
+#   11-28 14:36Z old base, 29-z2p   450 / 353 / 557
+#   11-29 07:59Z old base, 29-z2p   446 / 362 / 555     (trial-base)
+#   11-29 08:34Z new base, 29-z2p   404 / 380 / 553     (trial-new)
+#   11-29 12:48Z new base, 29-z2p   411 / 565 / 542     (prod-jump)
+#   11-29 19:28Z new base, 29-z2p   599 / 519 / 831     (kern31-base: the baseline)
+#   11-29 20:27Z new base, 31-z2p   398 / 382 / 563     (kern31-new) + 412 / 382 / 566
+#                                                       + 454 / 375 / 853
+# The same server instance gave 411 at 12:48Z and 599 at 19:28Z on the old kernel; both
+# modes reproduce on the new kernel. NOT done: a measurement on the old kernel after the
+# update (two more reboots) - offer, not done.
+#
+# Notes:
+# - tripwire 20:38:07Z "tb=1 ... ALERT": the single Traceback in the container log is the
+#   first vLLM start that gen3-boot's CT 101 restart interrupts at every host boot (the
+#   second start is clean). The next line's err=1 is the agent's own diagnostic request
+#   with a wrong model name (20:44:06Z; the alias is qwen3.8).
+# - 20:39:11Z: the serving container was restarted by hand from the CT 101 console in the
+#   web UI (vncproxy:101; exit 0, same container id) - not part of the update.
