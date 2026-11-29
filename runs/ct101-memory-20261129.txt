@@ -1,0 +1,87 @@
+# ct101-memory 2026-11-29: CT 101 memory limit 64 -> 72 GiB, applied live.
+# User: "посмотри ноду проксмокс ..я довыделил hermes доп память для работы
+# аудио распознования. Не повлияет ли это на наш конейтнер. и сколько реально
+# осталось свобоной ram" -> then "давай увеличим до 72? мне нужен будет еще 1
+# контейнера для дев сервера где то 4гб рам или около того".
+# DONE 2026-11-29 21:40:55 MSK (18:40:55Z): `pct set 101 --memory 73728` on the
+# PVE host (pve-manager 9.2.28). No restart: CT init pid 4471 unchanged (up
+# since 2026-11-28 12:40 MSK), `qwen-intel` "Up 7 hours" before and after,
+# API alive (HTTP 401 without the key). Only the limit changed; swap stays 0.
+
+## Why
+With a 64 GiB limit CT 101 sat at its ceiling - by design, since the 47.7 GiB
+fp8 PLE table lives in the page cache (README section 5 "PLE autowarm"):
+
+  memory.current 63.58 GiB of 64 (memory.high = max - 128 MiB)
+    anon   12.43 GiB   vLLM host processes
+    file   49.69 GiB   of which PLE 47.68, other file cache ~2.0
+    kernel  1.45 GiB
+  memory.events since the container started (33 h):
+    high 229,490   max 0   oom_kill 0
+  memory.stat: pgsteal 323,220,104 pages = 1.20 TiB reclaimed,
+    workingset_refault_file 120,348,028 pages = 459 GiB re-read after eviction
+
+So the kernel was recycling the page cache at the watermark: PLE residency
+held 99.1-99.6 % between checks, dipped to 96.3 % at 15:26Z and autowarm
+re-read the table (ple-autowarm.log). Not an OOM risk - the cache is
+reclaimable and `max` never fired - only slower prefill on cold rows, and any
+new resident memory inside CT 101 would first evict PLE pages.
+
+## The question: does hermes affect CT 101?
+No. Each LXC has its own hard cgroup limit, so a neighbour cannot take memory
+out of CT 101's accounting, and the node is not overcommitted:
+
+  host       94.2 GiB visible (6x16 GB), swap 8 GiB (15 MiB used),
+             MemFree 18.7 GiB, buff/cache 54.8 GiB, MemAvailable 70.9 GiB
+             (available counts the PLE cache - it is not really free)
+  CT 101     limit 64 GiB (now 72), swap 0, current 63.58 GiB
+  CT 102     `hermes`, limit 8 GiB, swap 512 MiB, current 4.39 GiB
+             (anon 2.1 + file 2.0; the ASR python process ~1.9 GiB RSS)
+
+Even with both at their limits 22 GiB (now 14 GiB) stayed for the host, and
+hermes can grow at most another 3.6 GiB - far below the host's free memory,
+so no host-level reclaim touches CT 101's cache. CPU sets are disjoint:
+CT 101 cores 4-35, hermes cores 0-3 (36 threads, Xeon E5-2697 v4). Hermes has
+no NVIDIA devices passed through.
+Hermes history: its config was edited 2026-11-29 21:21:22 MSK and the new
+limit is live on the un-restarted container (CT up since 2026-11-28 12:39
+MSK) - PVE applies a memory change to a running container. The previous value
+could not be recovered: a CLI `pct set` leaves no task log and this node has
+no /var/lib/pve-cluster/config-backups.
+
+## After (18:41:10Z, re-read 18:42:38Z - same numbers)
+  CT 101 memory.max = 77,309,411,328 (72 GiB), memory.high 71.87 GiB,
+         memory.current 63.59 GiB -> 8.3 GiB of headroom for the page cache
+         (`free` inside the CT: total 72 GiB, free 8.4 GiB)
+         high 229,490 (unchanged) max 0 oom_kill 0
+         PLE 47.27 / 47.68 GiB resident (99.1 %), MemTotal inside 72.0
+         ple-autowarm.service and tripwire-log.timer active
+  CT 102 untouched: limit 8 GiB, current 4.39 GiB
+  host: MemFree 18.9 GiB (nothing changed at host level - the limit was not
+         reached by real pages)
+
+## Budget for the planned dev container (~4 GiB)
+72 + 8 + 4 = 84 GiB of 94.2 -> ~10 GiB for the host itself. Fits; there is no
+room for a fourth container of that size without rebalancing. CPU: the two
+existing cpusets already cover all 36 threads, so a new container gets an
+overlapping set by default; give it an explicit `cpuset` (e.g. 0-3, sharing
+hermes' cores) so CT 101 keeps its 32 cores alone.
+
+## Not shown
+- Whether the churn is gone: that needs hours. Read the `PLE=` column of
+  /root/qwen38fn/runs/tripwire.log (should hold ~100 % between checks) and
+  count re-warm lines in ple-autowarm.log over the following days.
+- No speed A/B was run: nothing is expected to get faster, only fewer cold
+  PLE rows; the next A/B arm can use this state as its baseline.
+- A limit change on the live CT has been seen to work twice on this node
+  (hermes, CT 101); what a CT reboot does with the new value is not observed
+  yet - the config file is what PVE reads at start.
+
+## How to read these numbers
+The real limits live in the host's cgroups, not in `pct status` (its `mem`
+is anon + kernel, without file cache) and not in the view through
+`pct exec` (shows `memory.max=max` in the nested cgroup):
+  /sys/fs/cgroup/lxc/<vmid>/memory.{max,high,current,events,pressure,stat}
+PLE residency: `pct exec 101 -- python3 /root/qwen38fn/tools/ple_resident.py`
+(summary only = read-only).
+Rollback: `pct set 101 --memory 65536` (also live).

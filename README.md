@@ -16,8 +16,9 @@ serving recipe, MTP-4 + n-gram lookup, in
 launcher [`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh);
 `scripts/switch-stack.sh jump|old` moves between this base and the old stack
 (3.5–4 min). KV pool **8,499,071 tokens / 8.11×** (45.16 GiB). Host 96 GB RAM,
-CT 64 GiB: the 47.7 GiB fp8 PLE table stays in the page cache and is re-warmed
-automatically after every server start (§5). Measured on 2026-11-29 against
+CT 72 GiB (64 GiB until 2026-11-29 21:40 MSK, §2): the 47.7 GiB fp8 PLE table
+stays in the page cache and is re-warmed automatically after every server
+start (§5). Measured on 2026-11-29 against
 the old stack (§4, [`runs/base-jump-switch-20261129.txt`](runs/base-jump-switch-20261129.txt)):
 a follow-up turn's TTFT −46…−58 %, cold prefill 5.2k → 14–18k tok/s, the 1M
 wall 199.6 → 67.9 s, solo decode 189 / 164 / 251 → 224 / 182 / 256 tok/s
@@ -91,13 +92,23 @@ only proven in someone else's SGLang fork.
   the A100 re-strap after the commercial burn and rebuild of 2026-11-26/27 —
   every number dated before 2026-11-27 was taken on 64 GB cards with 74 SM.
 - LXC container **CT 101** (Debian, unprivileged, `nesting=1 keyctl=1`):
-  - memory 65536 (64 GiB; 26000 until 2026-11-14 — the fp8 PLE table is 47.7 GiB
-    and only stays in the page cache with RAM to spare, see §5 "PLE autowarm"),
+  - memory 73728 (72 GiB since 2026-11-29 21:40 MSK, applied to the running
+    container with `pct set 101 --memory 73728` — no restart; 65536 / 64 GiB
+    until then, 26000 until 2026-11-14 — the fp8 PLE table is 47.7 GiB and only
+    stays in the page cache with RAM to spare, see §5 "PLE autowarm"; why 72:
+    §6, item 12),
     **swap: 0** (swapping only hurts inference: the tmpfs/KV tier starts
     spilling to disk; see §6 "swap"),
   - 32 cores, passthrough of `/dev/nvidia0-2`, `nvidiactl`, `nvidia-uvm*`,
     `lxc.prlimit.memlock: unlimited`,
   - `onboot: 1`, 1.4 TB disk.
+- The node's RAM budget (2026-11-29): 94.2 GiB visible (6×16 GB). Container
+  limits: CT 101 72 GiB + CT 102 (`hermes`) 8 GiB = 80 GiB, so ~14 GiB stay for
+  the host even when both run to their limits — no overcommit, and a neighbour
+  container cannot squeeze the PLE cache out of CT 101. A limit change applies
+  to a running container (`pct set <vmid> --memory <MiB>`), and the real numbers
+  live in the host's cgroups, not in `pct status`:
+  `/sys/fs/cgroup/lxc/<vmid>/memory.{max,current,events,stat}`.
 - Inside: docker, image `vllm-sm80:q38fn` (built from the clee repo's Dockerfile on
   top of the pinned nightly), the fork tree in `/root/src/vllm-sm80`, models in
   `/home/models` (mounted into the container read-only as `/models`).
@@ -611,6 +622,17 @@ python3 /root/qwen38fn/tools/ple_resident.py                                  # 
     fork published a reusable Mamba state only at the prompt tail. Fixed by
     item 11 of §4; what remains is the reply's last partial block (< 1728
     tokens per turn).
+12. **CT 101 ran at its memory ceiling** (measured 2026-11-29,
+    [`runs/ct101-memory-20261129.txt`](runs/ct101-memory-20261129.txt)): with
+    a 64 GiB limit it held 63.6 GiB — anon ≈ 12.4 GiB (vLLM host processes) +
+    the 47.7 GiB PLE page cache + kernel ≈ 1.5 GiB — so the kernel kept
+    recycling the page cache at the watermark (1.2 TiB reclaimed in 33 h; PLE
+    dipped to 96 % and autowarm re-read the table). No OOM risk (`max` and
+    `oom_kill` were 0 — the cache is reclaimable), only slower prefill. Fix:
+    the limit raised to 72 GiB on the live container — ~8 GiB of headroom for
+    the cache. Rule: anything new that lives in RAM inside CT 101 beyond that
+    headroom evicts PLE pages first; check PLE residency (`tripwire.log`,
+    `ple_resident.py`) before judging speed.
 
 ## 7. Measurements
 
