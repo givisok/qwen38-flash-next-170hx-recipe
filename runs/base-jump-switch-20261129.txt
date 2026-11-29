@@ -137,6 +137,12 @@ CT 101 runs/jump/switch-<stamp>.status.
 - Rollback: scripts/switch-stack.sh old (≈ 4 min): the pinned base with the
   fork branch decode-boundary-states @ 7ef71fbc98, untouched in
   /root/src/vllm-sm80, config and launcher as before.
+- Tag: prod-mtp4-ngram-jump-20261129, on this repository's commit that
+  switched production (7d1ba8b), asked for by the user the same day ("сделай
+  тег прода текущего"). The prod tags live in this repo (prod-<lane>-<date>,
+  16 of them; the fork repo carries none). The prod of 2026-11-28 - the
+  rollback stack - has no tag of its own; its content is
+  patches/fork-increment-20261128.diff + patches/decode-boundary-states.diff.
 
 ## Files
 scripts/jump-deepcheck.py, scripts/jump-deepcheck.sh  the deep check and the kit's probes around it

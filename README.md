@@ -388,7 +388,12 @@ of that commit plus the tests' own imports; no other version differs).
 Nothing is rebuilt. The branch exists in CT 101's fork repo and in the
 workstation mirror; its content on GitHub is `patches/jump-increment-20261129.diff`.
 Switch and rollback: `scripts/switch-stack.sh jump|old` (≈ 3.5–4 min; it
-falls back to the other stack if the asked-for one does not serve).
+falls back to the other stack if the asked-for one does not serve). The prod
+tags of this repo (`prod-<lane>-<date>`) mark what served when; this state is
+`prod-mtp4-ngram-jump-20261129`. The prod of 2026-11-28 (the rollback stack,
+`decode-boundary-states` on the pinned base) has no tag of its own; its
+content is `patches/fork-increment-20261128.diff` +
+`patches/decode-boundary-states.diff`.
 
 **Production state (2026-11-28, until 2026-11-29).** Fork branch `decode-boundary-states` @
 `7ef71fbc98` in CT 101's `/root/src/vllm-sm80` = `dflash2-pool` @ `f010ce5415`
