@@ -27,7 +27,8 @@
 # Logs (in /root/qwen38fn/runs/jump/): trial.log (the narrative),
 # trial.status (one line per mark; the last line is the verdict:
 # RESTORED 200 … | KEPT … | DOWN …), trial-<stamp>.* (launch outputs, boot
-# logs, compare), and the arms themselves in runs/mnbt-ab/trial-*-{base,new}-*
+# logs, compare, and copies of that run's trial.log / trial.status), and the
+# arms themselves in runs/mnbt-ab/trial-*-{base,new}-*
 set -u
 RUN=/root/qwen38fn
 J=$RUN/runs/jump
@@ -106,8 +107,9 @@ boot_log() {  # $1 = where to keep the whole log
   local pat
   for pat in 'PP int8 handoff ACTIVE' 'router logits: FP32' 'canonical top-k active' \
     'FN12 mixed-step prefill cap' 'lm_head built as a W4A16' 'MTP draft head: loaded' \
-    'NgramMTP' 'ngram' 'DiskOffload|disk_offload|disk offload' 'kv cache group' \
-    'GPU KV cache size|GPU KV cache' 'Traceback' 'ERROR'; do
+    "ngram_lookup': True" 'DiskOffload|disk_offload|disk offload' 'kv cache group' \
+    'GPU KV cache size|GPU KV cache' 'Unknown vLLM environment variable' \
+    'JIT compilation during inference' 'Traceback' 'ERROR'; do
     say "  boot log: $(grep -cE "$pat" "$1") x /$pat/"
   done
   grep -E 'kv cache group|KV cache size|Maximum concurrency|block size|Traceback' "$1" \
@@ -142,6 +144,8 @@ restore() {
 # ------------------------------------------------------------------ preflight
 echo "trial $STAMP: deadline ${DEADLINE_MIN} min, boot timeout ${BOOT_TIMEOUT}s, keep_new=$KEEP_NEW dry=$DRY" > "$STATUS"
 : > "$LOG"
+# trial.status / trial.log describe the latest run; a copy per stamp survives the next one
+trap 'cp -f "$STATUS" "$J/trial-$STAMP.status"; cp -f "$LOG" "$J/trial-$STAMP.log"' EXIT
 say "preflight"
 fail() { say "abort: $*"; mark "ABORT $*"; exit 1; }
 [ -f "$YML_NEW" ] || fail "missing $YML_NEW"
@@ -149,6 +153,9 @@ fail() { say "abort: $*"; mark "ABORT $*"; exit 1; }
 [ -f "$RUN/run-qwen38fn.sh" ] || fail "missing $RUN/run-qwen38fn.sh"
 docker image inspect "$IMAGE" > /dev/null 2>&1 || fail "image $IMAGE missing"
 docker image inspect vllm-sm80:q38fn > /dev/null 2>&1 || fail "rollback image missing"
+for f in ab_run.sh ab_turns.py ab_recall.py ab_compare.py; do
+  [ -f "$T/$f" ] || fail "missing $T/$f (the A/B kit of the recipe repo's scripts/)"
+done
 [ -z "$(git -C "$FORK" status --porcelain)" ] || fail "$FORK is dirty"
 git -C "$FORK" merge-base --is-ancestor jump/base HEAD || fail "$FORK does not descend from jump/base"
 say "fork tree: $(git -C "$FORK" rev-parse --short=10 HEAD) ($(git -C "$FORK" branch --show-current))"
@@ -207,8 +214,10 @@ python3 -I "$T/ab_compare.py" "$OUT/$BASE.json" "$OUT/trial-new-$STAMP.json" \
 say "compare rc=$? -> $J/trial-compare-$STAMP.txt"; head -n 45 "$J/trial-compare-$STAMP.txt" | cut -c1-200
 for k in turns recall; do
   say "-- $k (base then new)"
-  tail -n 12 "$J/$BASE-$k.out" 2>/dev/null | cut -c1-200
-  tail -n 12 "$J/trial-new-$STAMP-$k.out" 2>/dev/null | cut -c1-200
+  for f in "$J/$BASE-$k.out" "$J/trial-new-$STAMP-$k.out"; do
+    [ -f "$f" ] || { say "  missing $f"; continue; }
+    tail -n 12 "$f" | cut -c1-200 | while read -r l; do say "  $l"; done
+  done
 done
 
 # --------------------------------------------------------------- 5. restore

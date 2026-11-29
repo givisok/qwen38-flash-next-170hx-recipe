@@ -1,0 +1,155 @@
+# Base-jump trial 2026-11-29: the re-ported fork (jump/develop 80e6dc034e on
+# main@70b67cf805) against the production stack, on the rig's own GPUs.
+# One unattended run of scripts/jump-trial.sh, 07:59:44Z - 08:58:35Z (58 min).
+# Verdict: the new base boots, serves, and is faster on everything measured;
+# the old stack was restored (RESTORED 200, PLE 100 %) and is what serves
+# now. Switching is the user's call - nothing here switched it.
+# Arms: base = trial-base-20261129T075944Z (prod: decode-boundary-states @
+# 7ef71fbc98 on the pinned base 7d0b4e57, up since 11-28 14:07Z, PLE
+# 99.7 %); new = trial-new-20261129T075944Z (image vllm-jump-test:70b67cf8
+# + the 19 bound files of jump/develop, first boot). Same battery, seeded
+# byte-identical prompts, token counts from usage. Prep: runs/base-jump-prep-
+# 20261128.txt.
+
+## Timeline (UTC)
+07:59:44 start, baseline arm on the running prod (19 min), turns, recall
+08:28:10 prod stopped; new stack HTTP 200 at 08:34:42 (6 min)
+08:34:42 the same arm on the new stack (10 min), turns, recall
+08:53:22 back to prod: HTTP 200 at 08:57:24 (4 min), PLE 100 % at 08:58:35
+Verdict lines: NEW healthy in 6 min / NEW arm done / RESTORED 200 /
+WARM resident=47.68/47.68GiB (100.0%) / trial over in 58 min.
+
+## Prefill - the big change
+                                         base                  new
+Ladder, grown tail on one cached prefix (10 rungs, 2.4k-27k new tokens)
+  TTFT, medians                      -46 .. -58 % at every rung
+  fit                        0.559 s + 0.193 ms/tok   0.529 s + 0.080 ms/tok
+  8,192-tail / 20,736-tail      2.90 s / 5.84 s        1.45 s / 2.45 s
+Parallel turns (~4k new each)
+  N=4, all served             6.46 s, 4,614 tok/s     2.76 s, 8,249 tok/s
+  N=8, all served            12.31 s, 4,904 tok/s     4.73 s, 9,966 tok/s
+Cold prefill (fresh prompt)
+  13,659 tok                  2.98 s   4.57k tok/s    1.27 s  10.7k tok/s
+  55,328                    10.71 s   5.16k           3.47 s  15.9k
+  208,682                   39.60 s   5.27k          11.78 s  17.7k
+  445,388                   84.68 s   5.26k          25.49 s  17.5k
+  1.01M (the needle wall)  199.60 s   5.06k          67.86 s  14.9k
+Contention: 500-token decode beside a 200k cold prefill
+  decode total / max gap    50.0 s / 0.65 s          25.0 s / 0.29 s
+                             (no stall over 1 s in either)
+  prefill's TTFT            47.4 s                   22.4 s
+6-turn conversation, 59k first message
+  turn 1 TTFT               11.57 s                  3.70 s
+  turns 2-6 TTFT            1.13 / 0.86 / 0.89 /     0.48 / 0.58 / 0.56 /
+                             0.75 / 0.88 s           0.59 / 0.55 s
+Needle 1M on the cache       4.3 s                    2.6 s
+
+## Decode (sd_bench, medians of 3 passes; std_battery), tok/s
+                                base     new
+code             c1            189.2   225.9   (+19 %)
+                 c4            445.7   404.3   (-9 %)
+prose            c1            162.2   181.6   (+12 %)
+                 c4            362.2   379.8   (+5 %)
+structured       c1            252.7   255.2   (+1 %)
+                 c4            554.7   553.2   (0)
+solo py / rust / edit / sql   159 / 189 /   166 / 190 /
+                              191 / 293     192 / 317
+N=6 aggregate                  593     565     (-5 %)
+acceptance, emitted per step   62.1 %, 3.48   66.4 %, 3.66
+
+## Boot (the new image's first boot)
+- 6 min to HTTP 200 (prod: 3.5 min on its 11-28 boot). Weights 96-104 s as
+  before (prod 93-104 s). "init engine" 204 s vs 27 s: ~110 s sit in the
+  memory profile, most likely the first compile for the image's Triton 3.8.0
+  (2,744 files / 139 MiB were written into runs/triton-cache during the
+  boot; the cache persists, so a second boot should be shorter - not
+  measured), plus about a minute of JIT, kernel and dummy-run warmup passes
+  that prod does not do at boot and pays at first use instead (kernels
+  compiled during inference: prod 8, new 5).
+- Every switch of the port is visible in the log: PP int8 handoff ACTIVE,
+  router logits FP32, canonical top-k (3 ranks), FN12 cap 864, the W4A16
+  draft head loaded (qweight (320, 248320), scales (20, 248320)), engine
+  args ngram_lookup: True with the window 12..16, Engram disk_offload
+  resolved. 0 Traceback, 0 ERROR.
+- KV cache: groups (1728, 1728, 1728, 1728, 8, 1728), lcm 1728, as prod;
+  8,101,733 tokens vs 8,141,786 (-0.5 %; 42.9 vs 44.38 GiB); concurrency at
+  1M 7.73x vs 7.76x.
+- "Unknown vLLM environment variable": 5 (prod: 13). The same names, read
+  straight from the environment as the fork does. Cosmetic.
+- PLE: the new base reads the table from the checkpoint files on the host
+  (upstream's disk_offload), the same 33 files; residency at the arm 99.7 %.
+  ple_resident.py and the autowarm apply unchanged.
+- 303 requests in 28 min, all 200.
+
+## Quality gates
+- Needle 1M: 18/18 both, the same six codes, negative control clean; needle
+  64k found both.
+- Recall-your-own-reply (6 conversations; turn 2 twice on identical tokens).
+  prod: resumed 24/30 codes, one conversation lost all six on the resumed
+  turn, cold 30/30. New: resumed 35/36, cold 30/36, one conversation lost all
+  six on the cold turn. 0 hallucinated anywhere. FIRST/LAST both correct:
+  resumed 5/6 -> 6/6, cold 5/6 both. Exact sentence quotation 4/5/6 of 8 ->
+  9/8/8 of 11. Every turn 2 landed on a block boundary (6/6 both). One total
+  miss in 12 questions on each stack, on different modes: equal as a band,
+  and the resumed turn - what every agent turn uses - is 35/36 on the new
+  base. Resumed TTFT 0.34-0.48 -> 0.31-0.39 s, cold 1.22-1.34 -> 0.70-0.93 s.
+- Logprob gate (the same text in both arms, teacher-forced): mean |dlogprob|
+  0.228 / 0.103 (7.5k / 29k positions), top-1 flips 17.7 % / 15.4 %.
+  Prod's own noise floor (runs/mnbt-ab-20261128.txt: an identical resend on
+  the same server): 0.181 / 0.094 and 16.5 % / 12.9 %; a one-token shift of
+  the same text: 0.408 / 0.180 and 25.1 % / 18.3 %. Mean logprob -2.8756 ->
+  -2.8893 and -2.5716 -> -2.5508: opposite directions, +-0.02.
+- "GREEDY x2 byte-identical": False on prod (1291 vs 1255 chars), True on the
+  new base (1202 vs 1202).
+
+## What the trial does not show
+1. Why prefill is 2.4-3.4x faster. Not profiled. Candidates: upstream's PLE
+   path (the disk-offload reader, prefill checkpoints without the fork's
+   conv kernels), prefill CUDA graphs (breakable), the new FLA / QSA prefill
+   kernels, and #66234 (no block drop: the ladder's replayed tokens fell
+   too, 4,155 -> 2,427 at the 1728 rung). At 17.7k tok/s one request's
+   prefill is at the compute bound of a serial PP pipeline over 6B active
+   parameters in bf16; prod is the one leaving time on the table.
+2. Decode at N=4-6: two of five aggregate numbers are 5-9 % lower (code c4,
+   N=6), one run each. On 11-28 the same stack gave 496 -> 518 for code c4
+   between two arms, so this is near the noise. Unresolved; a second
+   measurement is worth it, it is not a blocker.
+3. Stability: 28 minutes, 303 requests, no soak. Prod's crashes were in the
+   fork's own machinery; the one upstream assert of that family is guarded
+   (jump/feat/block-pool-promotion-guard).
+4. Quality on real work (coding-agent conversations, Russian prose) was not
+   judged by anyone; the gates above are proxies.
+5. The boot time of a second boot (warm Triton cache).
+
+## Driver fixes after the run
+scripts/jump-trial.sh, installed on CT 101, DRY=1 clean at 09:00:28Z:
+- ab_compare.py was not in CT 101's tools/ (the compare step returned 2; it
+  was run by hand, and the script is installed now). The preflight checks
+  the A/B kit's four files.
+- The compare step's tails of the turns and recall outputs went to the
+  driver's stdout, not trial.log (they were captured in trial.run.out, so
+  nothing was lost); they go through say now.
+- "NgramMTP" was a marker no line carries; the engine args line is counted
+  now (ngram_lookup': True), with the unknown-environment and
+  JIT-during-inference lines.
+- trial.log / trial.status described the latest run only; a copy per stamp
+  is kept at exit (trial-<stamp>.log, trial-<stamp>.status).
+
+## How to rerun
+  pct exec 101 -- bash -c 'setsid nohup bash /root/qwen38fn/runs/jump/scripts/jump-trial.sh >/dev/null 2>&1 &'
+  BASE_TAG=trial-base-20261129T075944Z skips the baseline arm (prod was
+  rebooted at 08:53Z since it was taken; boot-to-boot noise is a few percent
+  on TTFT).
+Artifacts on CT 101: runs/jump/trial-20261129T075944Z.{log,status},
+trial-new-20261129T075944Z.{bootlog,dockerlog}, trial-compare-20261129T075944Z.txt,
+trial-*-20261129T075944Z-{turns,recall}.out; the arms in runs/mnbt-ab/.
+
+## Cutover list (when the user says so)
+- `docker stop -t 30 qwen-intel; cd /root/qwen38fn && ./run-qwen38fn-jump.sh`
+  (about 6 min; the rollback is ./run-qwen38fn.sh, about 4 min). Both
+  launchers remove the old container and start with --restart unless-stopped,
+  so the boot chain follows whichever container exists.
+- ple-autowarm fires on the new container's start by itself; the tripwire
+  logger reads the same log.
+- v0.34.1 when tagged: rebase jump/develop, scripts/jump-test-suites.sh,
+  a second trial (BASE_TAG=trial-new-20261129T075944Z is the arm to beat).

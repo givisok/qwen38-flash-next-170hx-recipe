@@ -19,7 +19,9 @@ server start (§5). Measured on 2026-11-28 (§7): cold prefill ≈ 5.2k tok/s fr
 tok/s, needle 1M 18/18, a follow-up turn costs ≈ 0.19 ms per new token — and no
 longer re-prefills the previous reply (§4, item 11). Everything dated
 2026-11-02 below is history from the 64 GB cards; what changed since is in §2–§7
-under 2026-11-03…28.
+under 2026-11-03…28. The next base — the fork re-ported onto `main@70b67cf805`
+— is ready and measured on the rig (§4: prefill 2.4–3.4× faster, quality gates
+equal); production was not switched.
 
 Working point (2026-11-02 night): **production = MTP-4** (k=4 + bf16
 mamba state @ `gpu-memory-utilization: 0.95`, KV pool **5,282,636 / 5.04×**).
@@ -368,9 +370,11 @@ lane — `SPEC_MODE=dflash`.
 
 ### The next base: the fork re-ported onto main (2026-11-28/29, not in production)
 
-Prepared and verified without a GPU; production still runs the pinned base
-`7d0b4e57` with the fork branch `decode-boundary-states`. Record:
-[`runs/base-jump-prep-20261128.txt`](runs/base-jump-prep-20261128.txt).
+Prepared without a GPU and tried on the rig on 11-29; production still runs
+the pinned base `7d0b4e57` with the fork branch `decode-boundary-states`.
+Records: the prep in
+[`runs/base-jump-prep-20261128.txt`](runs/base-jump-prep-20261128.txt), the
+trial in [`runs/base-jump-trial-20261129.txt`](runs/base-jump-trial-20261129.txt).
 
 **Why.** The pinned base is seven weeks and three minor versions old (3,317
 commits to the newest wave), and nothing from upstream can be cherry-picked
@@ -417,16 +421,29 @@ by default and on in the new launcher. The int8 PP handoff had been missed by
 the dry-run (it lives in the DFlash commit); the audit here went by the
 launcher's knobs instead.
 
-**The GPU half** is one night on CT 101, `scripts/jump-trial.sh`: baseline arm
-on the running stack → stop, boot `jump/develop` with
+**The GPU half (11-29, [`runs/base-jump-trial-20261129.txt`](runs/base-jump-trial-20261129.txt)).**
+One unattended run of `scripts/jump-trial.sh`, 58 minutes: baseline arm on
+the running stack → stop, boot `jump/develop` with
 [`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) and
 [`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml)
 (the production config minus `mamba-cache-mode`, plus the disk-offload
-switch) → the same arm → back to `run-qwen38fn.sh` until it serves (HTTP
-200), under a deadline that cuts every phase short. Not run yet.
+switch) → the same arm → back to `run-qwen38fn.sh` until it serves. The new
+base came up in 6 minutes (a first boot: the image's Triton compiles into
+`runs/triton-cache`), with every switch of the port in its log, 0 Traceback,
+the same block-1728 KV groups and a pool 0.5 % smaller. Against production:
+**prefill 2.4–3.4× faster** (turn TTFT −46…−58 % at every rung of the ladder;
+a cold 200k prefill 39.6 → 11.8 s; the 1M wall 199.6 → 67.9 s; parallel
+turns twice as fast), decode solo +1…+19 %, decode at N=4–6 within noise
+(two of five numbers 5–9 % lower, one run each). Quality gates equal:
+needles 18/18 with the same codes; the recall gate has one total miss in 12
+questions on each stack (the new one on the cold turn; 35/36 codes on the
+resumed turn); the logprob gate sits inside production's own resend noise;
+greedy ×2 is byte-identical (true; production: false). Production was
+restored (HTTP 200, PLE 100 %) and is what serves; the switch is one command
+when you want it.
 
 **When the tag comes:** rebase `jump/develop` onto it, run
-`scripts/jump-test-suites.sh` again, the night trial, then the switch.
+`scripts/jump-test-suites.sh` again, the trial again, then the switch.
 
 ## 5. Running and operations
 

@@ -31,7 +31,7 @@ first, on the running server.
 | Script | What it does |
 |---|---|
 | `ab_batt.py` | The battery: grown-tail TTFT ladder on one cached prefix, parallel turns, cold prefill, teacher-forced prompt logprobs, decode-beside-prefill contention. Prompts are seeded by size/index/rep only, so two arms send byte-identical requests; token counts come from `usage`. `--smoke` runs tiny sizes. |
-| `ab_compare.py` | Side by side of two arms' JSON (medians, deltas, floor/per-token fit, logprob gate). Run it where the JSONs are. |
+| `ab_compare.py` | Side by side of two arms' JSON (medians, deltas, floor/per-token fit, logprob gate). Run it where the JSONs are; installed in CT 101's `tools/` since 11-29, where `jump-trial.sh` expects it. |
 | `ple_resident.py` | Page-cache residency of the PLE table. `--drop-weights --warm` drops the stale weight-shard pages and reads the table in: the only way to get the PLE back to 100% after a reboot. |
 | `ab_logprob_control.py` + `lp_cmp.py` | The logprob noise floor: same text resent, and shifted by one token. Read the cross-arm number next to these. |
 | `steps_fit.py` | Replays the fork scheduler's chunking on the ladder records and fits floor / per-token / per-step. |
@@ -70,7 +70,7 @@ first, on the running server.
 | `tripwire-log.service`, `tripwire-log.timer` | The unit files (`/etc/systemd/system/` in CT 101; first run 15 min after boot, then hourly). Rollback: `systemctl disable --now tripwire-log.timer`. |
 | `tripwire-log-test.sh` | Unit test of the counter on a synthetic log, no rig needed: interval and total accounting, re-created container, a line still being written, and the docker path through a fake `docker` (no log, uptime parsing, a tripwire line on the container's stderr). |
 
-## Base jump: the fork re-ported onto main (2026-11-28/29, `runs/base-jump-prep-20261128.txt`)
+## Base jump: the fork re-ported onto main (2026-11-28/29, `runs/base-jump-prep-20261128.txt`, `runs/base-jump-trial-20261129.txt`)
 
 The branches live in the fork repo on CT 101 (`jump/base`, `jump/develop`, `jump/feat/*`), mirrored in the workstation's `Projects/vllm/rebase-rc0`. These scripts run the tests and the trial.
 
@@ -83,6 +83,6 @@ The branches live in the fork repo on CT 101 (`jump/base`, `jump/develop`, `jump
 | `jump-config-check.py <yml> [--drop KEY]` | A serving config against the tree's argument parser and config classes, as far as one can without a GPU or weights (the rig's production config on the new base). Run it inside the image with the model directory mounted and `PYTHONPATH=/work`. |
 | `run-qwen38fn-jump.sh` | The launcher for the new base: the nightly image, the `jump/develop` worktree's 19 changed files bound one by one, the python3.14 package path, the env knobs that survived. Rolls back with the old `run-qwen38fn.sh`. Not in production. |
 | `jump-build-develop.sh`, `jump-resolve.py` | Rebuilds `jump/develop` from `jump/base` as a chain of `--no-ff` merges of the feature branches, fail-fast: an unexpected conflict stops the build, the two expected ones (the imports of the Qwen4Exp model module, the env declarations) are resolved keeping both sides, and every merged Python file must byte-compile and pass ruff before the merge is committed. |
-| `jump-trial.sh` | One unattended night on CT 101: baseline arm on the running stack, stop, boot the new one, the same arm, compare, back to the old stack until it serves. A deadline cuts every phase short; `DRY=1` is the preflight plus a tiny arm; `KEEP_NEW=1` leaves the new stack up after a healthy arm (the user's call). Verdict in `runs/jump/trial.status`. Not run yet. |
+| `jump-trial.sh` | One unattended run on CT 101: baseline arm on the running stack, stop, boot the new one, the same arm, compare, back to the old stack until it serves. A deadline cuts every phase short; `DRY=1` is the preflight plus a tiny arm; `KEEP_NEW=1` leaves the new stack up after a healthy arm (the user's call); `BASE_TAG=<arm>` reuses an earlier baseline arm. Expects the A/B kit's four files in CT 101's `tools/` (`ab_run.sh`, `ab_turns.py`, `ab_recall.py`, `ab_compare.py`). Verdict in `runs/jump/trial.status`, a copy per run in `runs/jump/trial-<stamp>.{log,status}`. Ran 2026-11-29 in 58 minutes (`runs/base-jump-trial-20261129.txt`): the new base healthy in 6 minutes, production restored, PLE 100 %. |
 
 The config for the new base is `configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`: the production one minus `mamba-cache-mode` (removed upstream), plus `engram-config: {disk_offload: true}` (upstream's replacement for the fork's PLE staging).

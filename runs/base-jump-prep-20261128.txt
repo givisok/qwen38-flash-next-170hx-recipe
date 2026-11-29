@@ -1,6 +1,8 @@
 # Base-jump prep 2026-11-28: the fork's increment re-ported onto main@70b67cf805,
 # one branch per feature, tests on each. jump/develop = base + 11 branches.
 # Nothing deployed: prod still runs decode-boundary-states @ 7ef71fbc98.
+# The GPU half ran on 11-29: runs/base-jump-trial-20261129.txt (new base
+# boots and is faster; prod restored; still not deployed).
 # User: "го. Только давай работать по гит флоу. Т.е. в ветках. А так можно. Но
 # объязательно тесты гонять." (after the advice to migrate, but not onto rc0).
 
@@ -116,26 +118,25 @@ with lookup 12..16 and speculator NgramMTPSpeculatorConfig.
   scripts/jump-build-develop.sh <worktree>       # rebuild jump/develop from the branches, fail-fast
 
 ## The GPU half
-scripts/jump-trial.sh runs it unattended in a night window (the user, 11-29:
-"если что можно на ct101 тестить т.к. ночью он не работает"): baseline arm on
-the running stack (ab_run.sh + ab_turns + ab_recall), stop, boot jump/develop
-with scripts/run-qwen38fn-jump.sh and configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml
-(made on the server from the production config, key included), the same arm,
-ab_compare, back to run-qwen38fn.sh until HTTP 200, PLE warm. DEADLINE_MIN
-(default 210) cuts every phase short; the last line of runs/jump/trial.status
-is the verdict (RESTORED 200 | KEPT | DOWN). Installed on CT 101; DRY=1 ran
-clean on 11-29 07:46Z (preflight, a 1-minute arm, server untouched, PLE 99.9%).
+Ran on 11-29 (the user, 11-29: "На самом деле можешь и сейчас тестировать"),
+58 minutes unattended: runs/base-jump-trial-20261129.txt. The new base came
+up in 6 minutes with every switch of the port visible in its log, 0
+Traceback, and beat prod on every prefill number (turn TTFT -46..-58 %,
+cold 200k prefill 39.6 -> 11.8 s, 1M 199.6 -> 67.9 s) with the quality gates
+equal; prod was restored (HTTP 200, PLE 100 %). scripts/jump-trial.sh is
+the driver: baseline arm on the running stack, stop, boot jump/develop with
+scripts/run-qwen38fn-jump.sh and configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml,
+the same arm, ab_compare, back to run-qwen38fn.sh until HTTP 200, PLE warm.
+DEADLINE_MIN (default 210) cuts every phase short; the last line of
+runs/jump/trial.status is the verdict (RESTORED 200 | KEPT | DOWN).
 
 ## Not done / the cutover list
-- Nothing ran on a GPU: the int8 hop, the W4A16 head, ngram's e2e correctness,
-  the tie-fix kernels on device, and the boot itself (block 1728 and the
-  "kv cache group sizes" line, the log lines of each switch) wait for the
-  cutover window; so does the whole battery against the baseline arm.
+- After the trial: the source of the prefill gain is not profiled; decode at
+  N=4-6 is 5-9 % lower on two of five aggregate numbers, near the noise, one
+  run each; no soak; the second boot's time (warm Triton cache) is unmeasured.
 - The serving config for the new base: drop mamba-cache-mode, add
   engram-config: {disk_offload: true} (the PLE staging replacement; its
-  validation needs the CUDA platform: on the CPU platform the build stops at
-  "disk_offload requires a Qwen4Exp model on CUDA", which is the check
-  working), turn on VLLM_PARSER_SKIP_WITHOUT_TOOLS. Both files are on CT 101
-  and have not run.
+  validation needs the CUDA platform), turn on VLLM_PARSER_SKIP_WITHOUT_TOOLS.
+  Both files are on CT 101 and ran in the trial.
 - The target will be v0.34.1 when tagged: rebase jump/develop, rerun.
 - The upstream block-pool assert is worth an issue or PR upstream.
