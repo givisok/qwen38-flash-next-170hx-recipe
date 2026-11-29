@@ -1,0 +1,156 @@
+# Base-jump switch 2026-11-29: a second look, then production moved to the
+# fork re-ported onto main (jump/develop 80e6dc034e on 70b67cf805).
+# User: "Посмотри повнимательнее если нет никаких проблем то переклбчаем прод
+# на новую версию". Nothing that makes the new base worse for this rig turned
+# up. Prod was switched at 10:43:47Z (HTTP 200 at 10:47:19Z); two short
+# visits to the old stack followed for reference measurements; the new base
+# is what serves since 11:45:12Z.
+# Before this: runs/base-jump-prep-20261128.txt (the port, CPU tests) and
+# runs/base-jump-trial-20261129.txt (the first GPU run, speed).
+
+## What was looked at, and what came out
+| What | How | Result |
+|---|---|---|
+| Launchers | both `docker run` lines, flag by flag | the same: restart unless-stopped, gpus, ipc, ulimits, port, model and cache mounts, NCCL and allocator env. Gone: the fork's PLE/SWA knobs. New: VLLM_PARSER_SKIP_WITHOUT_TOOLS |
+| The image | `pip list` of the nightly vs `vllm-jump-test:70b67cf8` | the nightly plus 9 test packages; 273 packages in common, not one version changed (torch 2.14.0, transformers 5.24.1, triton 3.8.0) |
+| Weight loading | the first trial's whole log | no "not loaded / unexpected / missing"; the PLE rows come from the checkpoint shards (the loader checks the shards cover every row) |
+| The port's math | fork vs port, function by function | int8 hop quantize/dequantize, router FP32, the tie-fix kernel module (formatting only), the draft's KV-scale remap and its W4A16 head: identical. Several requests in a batch: the n-gram lookup is skipped and nothing else is added |
+| The tool parser | 25 outputs x non-stream/stream x thinking on/off; the old image with the fork tree, the new image with develop | identical on every row: hermes JSON bodies, "a tool the request did not offer is dropped", examples in code fences, Cyrillic in arguments |
+| The prompt | 3 conversations rendered by transformers 5.19.0 and 5.24.1; the server's /tokenize ids on both | identical text and ids; default sampling read the same on both (temperature 1.0, top_k 20, top_p 0.95) |
+| Logprobs, long | 673k tokens of code in 50k bands, 68k of English prose, 16k of Russian; two runs per stack for the noise | prod -> new stays inside each stack's own run-to-run band: per position mean abs 0.045-0.129 (own 0.037-0.116), top-1 flips 1.7-4.8 % (own 1.4-4.2 %), band means within 0.041 (own up to 0.056); no trend past 262k; prose and Russian means within 0.004, top-1 accuracy within 0.1 pp |
+| Agent loops | scripts/agent_loop.py: fix-the-bug and run-the-tests loops, EN and RU, thinking on and off, temperature 0 | new 6/8, old 5/8; the two failures are the same two on both (below) |
+| In-context imitation | 12 point probes | the new base continues an example's keys with 0.75-1.00 (json, yaml, Russian; `{"name"` after a hermes example 1.00) |
+
+## Live deep check, prod -> new (scripts/jump-deepcheck.py, then the kit's probes)
+- api: thinking comes under message.reasoning / delta.reasoning on both;
+  usage.completion_tokens_details.reasoning_tokens on both.
+- tools: auto, streamed and tool_choice=required all come back as one parsed
+  call, Paris/celsius, on both. At temperature 0 on plain asks (search the
+  docs; Berlin in fahrenheit; Tokyo and Lima; a Russian city; an umbrella
+  question): 5/5 on the new base.
+- notools: tool markup asked for verbatim stays text on both.
+- messages: /v1/messages answers with a thinking block and a text block on
+  both, stream events in the same order.
+- n-gram lookup, live: a verbatim copy of 80 list lines decodes at 286 tok/s
+  against 115 for free text on prod (2.49x), 289 against 120 on the new base
+  (2.41x); accepted tokens per draft 3.99 vs 4.00 on the copy.
+- depth (prompt tokens / TTFT / decode tok/s / accepted per draft):
+  64k   12.63 s / 116.5 / 1.39  ->  4.32 s / 143.1 / 1.88
+  256k  50.49 s / 132.9 / 1.69  -> 16.48 s / 115.7 / 1.40
+  1.04M 206.6 s / 111.8 / 1.26  -> 71.54 s / 112.4 / 1.45
+  GPU utilisation during those prefills: prod [26, 52, 72] % with Worker_PP0
+  at 162 % CPU; the new base [77, 97, 97] %. Prod's prefill starves the
+  GPUs; the new base keeps two of the three saturated (stage 0 still has
+  the host-side PLE reads). That is where the first trial's speed-up comes
+  from: nothing is skipped, the GPUs are fed.
+- prefix cache at 45k tokens: an identical resend is 100 % cached on both
+  (TTFT 0.25 -> 0.22 s); a 3k tail re-prefills 6.7k tokens on prod (1.81 s),
+  5.0k on the new base (0.81 s).
+- needle 120k found on both. resume-decode: every turn 2 landed on a
+  boundary (4/4 both); decode tok/s resume / cold / cold2 124 / 124 / 127
+  -> 121 / 129 / 125. Stress, 4 agents: turn-2 codes 24/24 and turn-4 40/40,
+  0 hallucinated, 0 errors, on both. Re-tokenization: thinking 11/16 and
+  tool calls 14/16 identical on both.
+- decode, per-request medians (code / prose / structured):
+  solo   prod 189-192 / 164-165 / 251  ->  new 224 / 182 / 256 (four runs,
+         within 0.5 tok/s of each other)
+  c4 aggregate  prod 446-526 / 355-361 / 539-555  ->  new 407-485 / 371-505
+         / 553-867
+  N=6 aggregate prod 588-605  ->  new 565-758 (four runs)
+  The "N=4-6 a little lower" hint of the first trial was single-run noise:
+  concurrent decode is equal or better, with a wide spread.
+
+## Three things that looked wrong and were not
+1. Empty answers. On a prompt whose history carries a hermes-style JSON
+   tool call (written by hand, no tool answer, then a new question), both
+   stacks sometimes answer with nothing: finish "stop", no tool call, empty
+   content. 40 raw generations through each stack's own parser: prod 8
+   empty, the new base 7 on its first boot and 33 on its second. The model
+   emits a call to a tool the request did not offer (`call_abc123`,
+   `convert_temperature`) or a malformed body (`{"get_weather": {...}}`);
+   the parser drops both by the fork's rule, and the port keeps that rule
+   (the parser rows above). The same in the agent loops: after "3 failed,
+   12 passed" with thinking off, the model wants to grep for the failing
+   function and calls `grep_files` / `grep_code`, which the loop had not
+   offered: 48 of 48 sampled generations on prod, 46 of 48 on the new base.
+   Not the jump's. It is the model plus the drop rule; with a full tool set
+   or with thinking on it does not happen (the fix-the-bug loops pass on
+   both). If empty answers ever matter, the rule is the place to look.
+2. Rome instead of Paris, JSON instead of XML. On the same prompt the two
+   stacks came out differently: prod's greedy answer was the hermes call
+   for Paris, the new base's an XML call for Rome; sampled, prod chose JSON
+   70 %, the new base 0 % on one boot and 85 % on the next. Six cold
+   recomputations of the prompt (cache_salt) on each stack settle it: the
+   choice depends on the particular computation of the prefix, which the
+   prefix cache then keeps for the life of the entry - the style choice
+   swung from JSON 1.00 to XML 0.87 within one stack, the greedy answer
+   from a well-formed Paris call to an XML Rome call. It is the tail of
+   "prefill is not run-to-run deterministic" (runs/mnbt-ab-20261128.txt),
+   on both stacks. With the history in the template's own XML format - what
+   every real agent session has - both stacks pick XML with probability 1.00
+   and the probes on natural text (a copied line, a list, Russian prose,
+   Python) agree within 0.05-0.3 nats.
+3. The PLE table cold after the last switch (13.5 %). The autowarm watcher
+   was warming the previous container while the new one started, then
+   marked the new one as seen; it would have stayed cold until the
+   15-minute re-check. Fixed in scripts/ple-autowarm.sh (the watcher
+   remembers the instance it handled, not whatever runs now);
+   scripts/ple-autowarm-unit.sh reproduces the sequence offline with a
+   fake docker/curl/python: 2 failures on the old logic, none on the new.
+   Installed, the service restarted; warmed by hand in the meantime.
+
+## What is still not shown
+- No soak: the new base has served since 11:45:12Z. The tripwire logger and
+  the autowarm are on it (the logger's lines after the switch: OK).
+- The DFlash lane (`SPEC_MODE=dflash`) exists on the old stack only; it was
+  left out of the port on purpose (runs/rebase-dryrun-rc0-20261127.txt).
+- The first boot of a new image compiles Triton inside the memory profile:
+  6 min to HTTP 200 and a KV pool 4.6 % smaller (8,101,733 tokens). From
+  the second boot on: 3.5 min (211-221 s, init engine 24-34 s) and
+  8,499,071 tokens / 8.11x (45.16 GiB) on both later boots whose log was
+  read.
+- The source of the prefill gain is narrowed, not profiled: prod's GPUs
+  idle at 26-72 % during a long prefill while a worker burns 160 % CPU.
+
+## The day's switches (downtime 3.5-4 min each)
+10:43:47Z stop -> 10:47:19Z new base (first switch, 212 s)
+11:18:57Z -> 11:23:00Z old stack (reference: the hermes prompt)
+11:26:15Z -> 11:29:47Z new base
+11:36:13Z -> 11:40:2xZ old stack (reference: agent loops, salts)
+11:41:30Z -> 11:45:12Z new base (serving since)
+Scripts: scripts/switch-stack.sh jump|old (stops the serving container, runs
+the launcher, polls /v1/models with the key until 200, falls back to the
+other stack if the asked-for one does not serve); verdict lines in
+CT 101 runs/jump/switch-<stamp>.status.
+
+## Production state
+- Container qwen-intel: image vllm-jump-test:70b67cf8, config
+  configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml, launcher
+  /root/qwen38fn/run-qwen38fn-jump.sh: the 19 changed files of
+  /root/src/vllm-jump/develop (jump/develop @ 80e6dc034e, tree 56c576133624)
+  bound over the image. On GitHub the same content is
+  patches/jump-increment-20261129.diff (git diff 70b67cf805..jump/develop,
+  identical from CT 101 and the workstation).
+- Every switch of the port visible in the boot log, 0 Traceback, 0 ERROR;
+  restart policy unless-stopped, nothing on the host or in the CT re-creates
+  the container at boot, so the new one survives reboots.
+- Rollback: scripts/switch-stack.sh old (≈ 4 min): the pinned base with the
+  fork branch decode-boundary-states @ 7ef71fbc98, untouched in
+  /root/src/vllm-sm80, config and launcher as before.
+
+## Files
+scripts/jump-deepcheck.py, scripts/jump-deepcheck.sh  the deep check and the kit's probes around it
+scripts/deep_logprob.py, scripts/deep-logprob.sh      logprobs by band
+scripts/deep-corpora.py                              the three texts: 193 Python files of the ported tree
+                                                     in path order (673k tokens), runs/*.txt (68k), README.ru.md
+                                                     (16k); on CT 101 in tools/corpora/
+scripts/switch-stack.sh                               the switch with a fallback
+scripts/agent_loop.py                                 the tool loops
+scripts/jump-diag/                                    the point probes of the second look (hermes_ref,
+                                                     salt_probe, logit_probes, imitation_probes,
+                                                     empty_step, style_probe), run inside the container
+scripts/ple-autowarm-unit.sh                          the watcher's unit test
+On CT 101: runs/jump/deep/prod-20261129T101718Z/ (the baseline),
+runs/jump/deep/new3-20261129T105942Z/ (the new base, clean run),
+runs/jump/deep/new2-20261129T105519Z* (its logprobs), and the
+reference files of the old stack in the new3 directory.

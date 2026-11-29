@@ -7,7 +7,25 @@ pipeline parallelism across 3 **CMP 170HX cards (fuse-unlocked to 80 GiB each,
 sm80/Ampere — see [cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx-driver-fuse))**,
 1M-token context, MTP-4 + n-gram speculative decoding, fp8 KV cache.
 
-**Working point (2026-11-28).** Production = **MTP-4 + n-gram lookup**
+**Working point (2026-11-29).** Production = **the fork re-ported onto
+`main@70b67cf805`** (vLLM `0.34.1rc1.dev319+g70b67cf805`): the nightly image
+with the 11 feature branches of `jump/develop` @ `80e6dc034e` bound over it,
+published as one diff — `patches/jump-increment-20261129.diff`. The same
+serving recipe, MTP-4 + n-gram lookup, in
+[`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml);
+launcher [`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh);
+`scripts/switch-stack.sh jump|old` moves between this base and the old stack
+(3.5–4 min). KV pool **8,499,071 tokens / 8.11×** (45.16 GiB). Host 96 GB RAM,
+CT 64 GiB: the 47.7 GiB fp8 PLE table stays in the page cache and is re-warmed
+automatically after every server start (§5). Measured on 2026-11-29 against
+the old stack (§4, [`runs/base-jump-switch-20261129.txt`](runs/base-jump-switch-20261129.txt)):
+a follow-up turn's TTFT −46…−58 %, cold prefill 5.2k → 14–18k tok/s, the 1M
+wall 199.6 → 67.9 s, solo decode 189 / 164 / 251 → 224 / 182 / 256 tok/s
+(code / prose / structured), concurrent decode equal or better; needles 18/18,
+and logprobs over 673k tokens inside the old stack's own run-to-run noise.
+Rollback is one command. The DFlash lane lives on the old stack only.
+
+**Working point (2026-11-28, until 2026-11-29).** Production = **MTP-4 + n-gram lookup**
 ([`configs/awq-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/awq-1m-fp8-ssmbf16-mtp4-ngram.yml),
 the launcher's default since 2026-11-11) on fork branch
 `decode-boundary-states` @ `7ef71fbc98`: pinned upstream `7d0b4e57` + 32 fork
@@ -19,9 +37,7 @@ server start (§5). Measured on 2026-11-28 (§7): cold prefill ≈ 5.2k tok/s fr
 tok/s, needle 1M 18/18, a follow-up turn costs ≈ 0.19 ms per new token — and no
 longer re-prefills the previous reply (§4, item 11). Everything dated
 2026-11-02 below is history from the 64 GB cards; what changed since is in §2–§7
-under 2026-11-03…28. The next base — the fork re-ported onto `main@70b67cf805`
-— is ready and measured on the rig (§4: prefill 2.4–3.4× faster, quality gates
-equal); production was not switched.
+under 2026-11-03…29.
 
 Working point (2026-11-02 night): **production = MTP-4** (k=4 + bf16
 mamba state @ `gpu-memory-utilization: 0.95`, KV pool **5,282,636 / 5.04×**).
@@ -35,7 +51,9 @@ RU-analysis-heavy, so MTP-4 came back. The DFlash k5 lane is now full-1M
 (rope-table fix, §4) with a k-schedule — one command away
 (`SPEC_MODE=dflash`) for code-heavy sessions.
 
-The lane ladder: MTP-4 + n-gram (prod, `awq-1m-fp8-ssmbf16-mtp4-ngram.yml`) →
+The new base serves one lane, MTP-4 + n-gram. On the old stack, still one
+command away (`scripts/switch-stack.sh old`), the ladder was: MTP-4 + n-gram
+(what it served, `awq-1m-fp8-ssmbf16-mtp4-ngram.yml`) →
 MTP-4 without n-gram (`CONFIG=$PWD/configs/awq-1m-fp8-ssmbf16-mtp4.yml`, the
 rollback lane: one launcher variable) → dflash k5 full-1M
 (`awq-1m-fp8-ssmbf16-dflash.yml`, `SPEC_MODE=dflash`; the better lane for
@@ -85,10 +103,14 @@ only proven in someone else's SGLang fork.
 
 ## 3. Key configuration decisions
 
-Final serve config:
+Serve config:
+[`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml)
+— **production since 2026-11-29**, on the new base: the decisions below,
+minus `mamba-cache-mode` (gone upstream) plus `engram-config: {disk_offload:
+true}` (upstream's way of reading the PLE table from the checkpoint files);
+the launcher is `./run-qwen38fn-jump.sh`. On the old stack the same recipe is
 [`configs/awq-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/awq-1m-fp8-ssmbf16-mtp4-ngram.yml)
-— **production since 2026-11-11**: MTP-4 + n-gram lookup (window 12–16 tokens,
-checked before the draft); the launcher's plain `./run-qwen38fn.sh` defaults to it.
+— production from 2026-11-11 to 11-29, `./run-qwen38fn.sh` defaults to it:
 [`configs/awq-1m-fp8-ssmbf16-mtp4.yml`](configs/awq-1m-fp8-ssmbf16-mtp4.yml)
 (MTP-4 without n-gram — prod from 2026-11-02 to 11-11, now the rollback lane:
 `CONFIG=$PWD/configs/awq-1m-fp8-ssmbf16-mtp4.yml ./run-qwen38fn.sh`),
@@ -357,7 +379,18 @@ every M we run), vllm#65470 QSA compact grid (in noise on our 864-token chunks),
 port-gdn-61952 breakable GDN CUDA graphs (solo decode −6…−11%, reverted same day).
 Upstream sweep records: `runs/upstream-sweep-*.txt`.
 
-**Production state (2026-11-28).** Fork branch `decode-boundary-states` @
+**Production state (2026-11-29).** CT 101's `/root/src/vllm-jump/develop` =
+`jump/develop` @ `80e6dc034e` (upstream `main@70b67cf805` + 11 feature
+branches, tree `56c576133624`). The launcher
+[`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) binds the 19
+changed `vllm/` files over the image `vllm-jump-test:70b67cf8` (the nightly
+of that commit plus the tests' own imports; no other version differs).
+Nothing is rebuilt. The branch exists in CT 101's fork repo and in the
+workstation mirror; its content on GitHub is `patches/jump-increment-20261129.diff`.
+Switch and rollback: `scripts/switch-stack.sh jump|old` (≈ 3.5–4 min; it
+falls back to the other stack if the asked-for one does not serve).
+
+**Production state (2026-11-28, until 2026-11-29).** Fork branch `decode-boundary-states` @
 `7ef71fbc98` in CT 101's `/root/src/vllm-sm80` = `dflash2-pool` @ `f010ce5415`
 (pinned upstream `7d0b4e57` + 31 commits) + item 11. The launcher
 (`scripts/run-qwen38fn.sh`, byte-identical to the rig's) bind-mounts the fork
@@ -368,13 +401,14 @@ dflash2-pool && cd /root/qwen38fn && ./run-qwen38fn.sh` (≈ 4 min); n-gram off 
 `CONFIG=$PWD/configs/awq-1m-fp8-ssmbf16-mtp4.yml ./run-qwen38fn.sh`; the dflash
 lane — `SPEC_MODE=dflash`.
 
-### The next base: the fork re-ported onto main (2026-11-28/29, not in production)
+### The new base: the fork re-ported onto main (2026-11-28/29, in production since 2026-11-29)
 
-Prepared without a GPU and tried on the rig on 11-29; production still runs
-the pinned base `7d0b4e57` with the fork branch `decode-boundary-states`.
-Records: the prep in
+Prepared without a GPU on 11-28, tried on the rig and put into production
+on 11-29. Records: the prep in
 [`runs/base-jump-prep-20261128.txt`](runs/base-jump-prep-20261128.txt), the
-trial in [`runs/base-jump-trial-20261129.txt`](runs/base-jump-trial-20261129.txt).
+first run in [`runs/base-jump-trial-20261129.txt`](runs/base-jump-trial-20261129.txt),
+the second look and the switch in
+[`runs/base-jump-switch-20261129.txt`](runs/base-jump-switch-20261129.txt).
 
 **Why.** The pinned base is seven weeks and three minor versions old (3,317
 commits to the newest wave), and nothing from upstream can be cherry-picked
@@ -438,18 +472,39 @@ turns twice as fast), decode solo +1…+19 %, decode at N=4–6 within noise
 needles 18/18 with the same codes; the recall gate has one total miss in 12
 questions on each stack (the new one on the cold turn; 35/36 codes on the
 resumed turn); the logprob gate sits inside production's own resend noise;
-greedy ×2 is byte-identical (true; production: false). Production was
-restored (HTTP 200, PLE 100 %) and is what serves; the switch is one command
-when you want it.
+greedy ×2 is byte-identical (true; production: false).
+
+**The second look and the switch (11-29, [`runs/base-jump-switch-20261129.txt`](runs/base-jump-switch-20261129.txt)).**
+Before switching, the same deep check on both stacks (`scripts/jump-deepcheck.py`:
+tool calls plain, streamed, required and at temperature 0; the tools-less
+guard; `/v1/messages`; the n-gram copy test; speculation at 64k / 256k / 1M
+with CPU and GPU sampling; the cache turnaround; then the kit's resume,
+stress, decode and re-tokenization probes) and teacher-forced logprobs by
+band (`scripts/deep_logprob.py`: 673k tokens of code, 68k of prose, 16k of
+Russian, each stack run twice for its own noise). The port's math and the
+tool parser were diffed against the fork function by function and output by
+output: identical. Prod → new stays inside each stack's own run-to-run band
+on every count. Three things that looked wrong were not: empty answers come
+from the model calling a tool the request did not offer (dropped by the
+fork's rule on both stacks), the "Rome instead of Paris" difference sits at
+positions whose outcome depends on the particular computation of the prefix
+(shown with six cold recomputations per stack), and the cold PLE after the
+last switch was a race in the autowarm watcher (fixed, with an offline unit
+test). Switched at 10:43:47Z. Where the prefill speed-up comes from: during a
+long prefill the old stack's GPUs sit at 26–72 % busy while a worker burns
+160 % CPU; the new base keeps two of three at 97–100 %.
 
 **When the tag comes:** rebase `jump/develop` onto it, run
-`scripts/jump-test-suites.sh` again, the trial again, then the switch.
+`scripts/jump-test-suites.sh` again, the trial and the deep check again, then
+`scripts/switch-stack.sh jump`.
 
 ## 5. Running and operations
 
 ```bash
 # on CT 101, from /root/qwen38fn
-cd /root/qwen38fn && IMAGE=vllm-sm80:q38fn FORK=/root/src/vllm-sm80 ./run-qwen38fn.sh   # start
+cd /root/qwen38fn && ./run-qwen38fn-jump.sh        # start the new base (prod since 2026-11-29)
+cd /root/qwen38fn && ./switch-stack.sh old|jump    # stop, start the other stack, wait for 200; falls back if it does not serve
+cd /root/qwen38fn && IMAGE=vllm-sm80:q38fn FORK=/root/src/vllm-sm80 ./run-qwen38fn.sh   # the old stack by hand (prod until 2026-11-29)
 ./switch-to-awq.sh    # model switch: rm container, clean /dev/shm + kv-disk, start, restart-policy
 ./clean-kv.sh         # the KV-corruption remedy (before tiering was disabled): wipe kv-disk + restart
 docker logs qwen-intel 2>&1 | grep -cE "partial-cow|hash-promote|Traceback"   # health of the prefix-cache code: must stay 0
@@ -636,17 +691,28 @@ the tuning-series battery: `scripts/bench_draft_ab.py`, `scripts/bench_conc.py`,
 ## 8. Reproducing from scratch (short version)
 
 1. Proxmox: create the CT (§2), pass the cards through, `swap 0`, install docker.
-2. Take the clee repo (Dockerfile), build `vllm-sm80:q38fn` on the pinned
-   nightly `7d0b4e57`, and put the production fork tree into
-   `/root/src/vllm-sm80`: a checkout of that upstream commit +
+2. The production base since 2026-11-29: the Docker Hub nightly
+   `vllm/vllm-openai:nightly-70b67cf80585b671b57ea748232ff6c68e7ba4d7`, loaded
+   as `vllm-jump-test:70b67cf8` with the tests' own imports (pytest plugins,
+   httpx, cohere, ruff — [`docker/jump-test.Dockerfile`](docker/jump-test.Dockerfile);
+   CT 101 cannot pull from Docker Hub, so build elsewhere, `docker save`,
+   and `docker load` there), and
+   a checkout of `main@70b67cf805` + `git apply
+   patches/jump-increment-20261129.diff` in `/root/src/vllm-jump/develop`
+   (the same tree as `jump/develop` @ `80e6dc034e`, verified from CT 101 and
+   the workstation on 2026-11-29). The old stack stays available: the clee
+   repo (Dockerfile) built as `vllm-sm80:q38fn` on the pinned nightly
+   `7d0b4e57`, and `/root/src/vllm-sm80` = a checkout of that commit +
    `git apply patches/fork-increment-20261128.diff` (verified on 2026-11-28:
    applies to a pristine export of the base and reproduces all 48 production
    files).
 3. Download the leoncca AWQ-g32 checkpoint (137 GB, verify SHA256SUMS) into
    `/home/models/qwen38fn-awq-g32`; chat_template → into the launcher configs.
-4. Drop in `configs/` and `scripts/` from this repo: `run-qwen38fn.sh` is the
-   launcher, `awq-1m-fp8-ssmbf16-mtp4-ngram.yml` the production config (set the
-   real API key on the server — the repo copies carry `<set-on-server>`).
+4. Drop in `configs/` and `scripts/` from this repo: `run-qwen38fn-jump.sh`
+   is the launcher and `jump-1m-fp8-ssmbf16-mtp4-ngram.yml` the production
+   config (set the real API key on the server — the repo copies carry
+   `<set-on-server>`); `run-qwen38fn.sh` + `awq-1m-fp8-ssmbf16-mtp4-ngram.yml`
+   start the old stack; `switch-stack.sh` moves between the two.
 5. `docker update --restart unless-stopped` after the first start; install the
    PLE autowarm (`scripts/ple-autowarm.sh` → `/root/qwen38fn/tools/`,
    `scripts/ple-autowarm.service` → `/etc/systemd/system/`,

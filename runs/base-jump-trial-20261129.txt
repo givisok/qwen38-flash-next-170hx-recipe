@@ -2,8 +2,8 @@
 # main@70b67cf805) against the production stack, on the rig's own GPUs.
 # One unattended run of scripts/jump-trial.sh, 07:59:44Z - 08:58:35Z (58 min).
 # Verdict: the new base boots, serves, and is faster on everything measured;
-# the old stack was restored (RESTORED 200, PLE 100 %) and is what serves
-# now. Switching is the user's call - nothing here switched it.
+# the old stack was restored (RESTORED 200, PLE 100 %). The second look and
+# the switch itself, later the same day: runs/base-jump-switch-20261129.txt.
 # Arms: base = trial-base-20261129T075944Z (prod: decode-boundary-states @
 # 7ef71fbc98 on the pinned base 7d0b4e57, up since 11-28 14:07Z, PLE
 # 99.7 %); new = trial-new-20261129T075944Z (image vllm-jump-test:70b67cf8

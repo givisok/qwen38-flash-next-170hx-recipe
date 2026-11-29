@@ -1,0 +1,4464 @@
+diff --git a/tests/models/qwen4_exp/test_draft_head.py b/tests/models/qwen4_exp/test_draft_head.py
+new file mode 100644
+index 0000000000..50a200396e
+--- /dev/null
++++ b/tests/models/qwen4_exp/test_draft_head.py
+@@ -0,0 +1,196 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""The MTP draft's own W4A16 lm_head (``VLLM_MTP_DRAFT_HEAD_PATH``).
++
++CPU only: the quantization the head is built with, the packed file it is
++filled from, the draft's weight stream around it, and the speculator's
++head-sharing rule it relies on. The Marlin kernels themselves need a GPU.
++"""
++
++from types import SimpleNamespace
++
++import pytest
++import torch
++from safetensors.torch import save_file
++from torch import nn
++
++import vllm.envs as envs
++import vllm.models.qwen4_exp.nvidia.mtp as mtp_module
++from vllm.model_executor.layers.quantization.auto_gptq import AutoGPTQLinearMethod
++from vllm.models.qwen4_exp.nvidia.draft_head import (
++    QuantDraftHeadConfig,
++    expected_shapes,
++    load_quant_draft_head,
++)
++from vllm.models.qwen4_exp.nvidia.mtp import Qwen4ExpMTP
++from vllm.v1.worker.gpu.spec_decode.eagle.utils import share_target_lm_head
++
++pytestmark = pytest.mark.cpu_test
++
++HIDDEN, VOCAB = 256, 512  # a multiple of the group (128) and of the pack (8)
++
++
++class _Head(nn.Module):
++    """Stands in for the quantized lm_head: its three packed parameters."""
++
++    tp_size = 1
++
++    def __init__(self, shapes=None) -> None:
++        super().__init__()
++        for name, shape in (shapes or expected_shapes(HIDDEN, VOCAB)).items():
++            dtype = torch.bfloat16 if name == "scales" else torch.int32
++            self.register_parameter(
++                name, nn.Parameter(torch.zeros(shape, dtype=dtype), requires_grad=False)
++            )
++
++
++def _packed_file(tmp_path, shapes=None, drop=None):
++    tensors = {
++        f"lm_head.{name}": (
++            torch.rand(shape, dtype=torch.bfloat16)
++            if name == "scales"
++            else torch.randint(-1000, 1000, shape, dtype=torch.int32)
++        )
++        for name, shape in (shapes or expected_shapes(HIDDEN, VOCAB)).items()
++        if name != drop
++    }
++    path = tmp_path / "draft-lm-head-w4a16-g128.safetensors"
++    save_file(tensors, str(path))
++    return path, tensors
++
++
++def _set_path(monkeypatch, path):
++    if path is None:
++        monkeypatch.delenv("VLLM_MTP_DRAFT_HEAD_PATH", raising=False)
++    else:
++        monkeypatch.setenv("VLLM_MTP_DRAFT_HEAD_PATH", str(path))
++    if hasattr(envs.__getattr__, "cache_clear"):
++        envs.__getattr__.cache_clear()
++
++
++class _FakeLoader:
++    """AutoWeightsLoader as far as the draft's head is concerned: records the
++    names it is given."""
++
++    names: list[str] = []
++
++    def __init__(self, module, ignore_unexpected_suffixes=None) -> None:
++        pass
++
++    def load_weights(self, weights, mapper=None) -> set[str]:
++        type(self).names = [name for name, _ in weights]
++        return set()
++
++
++def test_the_head_is_built_as_w4a16_marlin():
++    config = QuantDraftHeadConfig()
++    assert config.get_name() == "auto_gptq"
++    assert config.get_min_capability() == 75
++    assert config.get_supported_act_dtypes() == [torch.half, torch.bfloat16]
++    method = config.get_quant_method(None, "lm_head")
++    assert isinstance(method, AutoGPTQLinearMethod)
++    inner = method.quant_config
++    assert (inner.weight_bits, inner.group_size, inner.is_sym) == (4, 128, True)
++    assert not inner.desc_act
++    assert inner.lm_head_quantized
++
++
++def test_packed_file_fills_the_head(tmp_path):
++    path, tensors = _packed_file(tmp_path)
++    head = _Head()
++    load_quant_draft_head(str(path), head, HIDDEN, VOCAB)
++    for name in expected_shapes(HIDDEN, VOCAB):
++        assert torch.equal(getattr(head, name).data, tensors[f"lm_head.{name}"])
++
++
++def test_wrong_shape_is_rejected(tmp_path):
++    shapes = expected_shapes(HIDDEN, VOCAB) | {"qweight": (HIDDEN // 8, VOCAB + 8)}
++    path, _ = _packed_file(tmp_path, shapes=shapes)
++    with pytest.raises(ValueError, match="lm_head.qweight has shape"):
++        load_quant_draft_head(str(path), _Head(), HIDDEN, VOCAB)
++
++
++def test_missing_tensor_is_rejected(tmp_path):
++    path, _ = _packed_file(tmp_path, drop="qzeros")
++    with pytest.raises(ValueError, match="missing tensor 'lm_head.qzeros'"):
++        load_quant_draft_head(str(path), _Head(), HIDDEN, VOCAB)
++
++
++def test_tp_other_than_one_is_rejected(tmp_path):
++    path, _ = _packed_file(tmp_path)
++    head = _Head()
++    head.tp_size = 2
++    with pytest.raises(NotImplementedError, match="TP=1 only"):
++        load_quant_draft_head(str(path), head, HIDDEN, VOCAB)
++
++
++def _draft(quantized: bool) -> Qwen4ExpMTP:
++    """The draft module with only what its load_weights touches."""
++    draft = object.__new__(Qwen4ExpMTP)
++    nn.Module.__init__(draft)  # lm_head is a module: it needs the registries
++    draft.config = SimpleNamespace(hidden_size=HIDDEN, vocab_size=VOCAB)
++    draft.draft_head_quantized = quantized
++    draft.lm_head = _Head()
++    return draft
++
++
++def _checkpoint_weights():
++    return [
++        ("lm_head.weight", torch.zeros(VOCAB, HIDDEN)),
++        ("mtp.layers.0.input_layernorm.weight", torch.zeros(HIDDEN)),
++        ("mtp.layers.0.self_attn.k_scale", torch.zeros(())),
++    ]
++
++
++def test_the_quantized_head_takes_the_file_not_the_checkpoint(monkeypatch, tmp_path):
++    path, tensors = _packed_file(tmp_path)
++    _set_path(monkeypatch, path)
++    monkeypatch.setattr(mtp_module, "AutoWeightsLoader", _FakeLoader)
++    draft = _draft(quantized=True)
++
++    Qwen4ExpMTP.load_weights(draft, iter(_checkpoint_weights()))
++
++    assert _FakeLoader.names == [
++        "model.layers.0.input_layernorm.weight",
++        "model.layers.0.self_attn._k_scale",
++    ]
++    for name in expected_shapes(HIDDEN, VOCAB):
++        assert torch.equal(
++            getattr(draft.lm_head, name).data, tensors[f"lm_head.{name}"]
++        )
++
++
++def test_the_plain_head_takes_the_checkpoint(monkeypatch, tmp_path):
++    _set_path(monkeypatch, None)
++    monkeypatch.setattr(mtp_module, "AutoWeightsLoader", _FakeLoader)
++    draft = _draft(quantized=False)
++
++    Qwen4ExpMTP.load_weights(draft, iter(_checkpoint_weights()))
++
++    assert _FakeLoader.names == [
++        "lm_head.weight",
++        "model.layers.0.input_layernorm.weight",
++        "model.layers.0.self_attn._k_scale",
++    ]
++    assert all((p == 0).all() for p in draft.lm_head.parameters())
++
++
++def test_the_speculator_keeps_a_quantized_head_the_draft_declares_its_own():
++    """share_target_lm_head cannot compare a quantized head with the target's
++    and leaves it in place."""
++    draft = SimpleNamespace(has_own_lm_head=True, lm_head=_Head())
++    target_lm_head = nn.Linear(HIDDEN, VOCAB, bias=False)
++    own = draft.lm_head
++    assert share_target_lm_head(draft, target_lm_head, None) is None
++    assert draft.lm_head is own
++
++
++def test_the_speculator_still_shares_an_equal_plain_head():
++    target_lm_head = nn.Linear(HIDDEN, VOCAB, bias=False)
++    draft = SimpleNamespace(
++        has_own_lm_head=True,
++        lm_head=nn.Linear(HIDDEN, VOCAB, bias=False),
++    )
++    draft.lm_head.weight.data.copy_(target_lm_head.weight.data)
++    assert share_target_lm_head(draft, target_lm_head, None) is target_lm_head
++    assert draft.lm_head is target_lm_head
+diff --git a/tests/models/qwen4_exp/test_mtp_draft_weight_names.py b/tests/models/qwen4_exp/test_mtp_draft_weight_names.py
+new file mode 100644
+index 0000000000..91680f8224
+--- /dev/null
++++ b/tests/models/qwen4_exp/test_mtp_draft_weight_names.py
+@@ -0,0 +1,69 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Checkpoint names of the Qwen4Exp MTP draft, and its QSA cache scales.
++
++The draft checkpoint names its KV-cache scales `mtp.layers.0.self_attn.k_scale`.
++The weight loader rewrites any `.<q|k|v>_scale` to `.attn.<q|k|v>_scale`, the
++layout of regular attention; the QSA layer keeps them in `_k_scale`/`_v_scale`.
++"""
++
++import pytest
++import torch
++
++from vllm.model_executor.layers.quantization import QuantizationConfig
++from vllm.models.qwen4_exp.nvidia.mtp import _remap_mtp_weight_name
++
++pytestmark = pytest.mark.cpu_test
++
++
++@pytest.mark.parametrize(
++    ("name", "expected"),
++    [
++        ("mtp.layers.0.self_attn.k_scale", "model.layers.0.self_attn._k_scale"),
++        ("mtp.layers.0.self_attn.v_scale", "model.layers.0.self_attn._v_scale"),
++        ("mtp.layers.0.self_attn._k_scale", "model.layers.0.self_attn._k_scale"),
++        # Input scales are never cached: there is no buffer to load them into.
++        ("mtp.layers.0.self_attn.q_scale", None),
++        ("mtp.layers.3.self_attn.k_scale", "model.layers.3.self_attn._k_scale"),
++        # Everything else keeps its mapping.
++        (
++            "mtp.layers.0.input_layernorm.weight",
++            "model.layers.0.input_layernorm.weight",
++        ),
++        ("mtp.fc.weight", "model.fc.weight"),
++        ("mtp.shared_head.head.weight", "lm_head.weight"),
++        ("lm_head.weight", "lm_head.weight"),
++        ("model.embed_tokens.weight", "model.embed_tokens.weight"),
++        ("some.other_tensor", None),
++    ],
++)
++def test_draft_weight_names(name, expected):
++    assert _remap_mtp_weight_name(name) == expected
++
++
++def test_the_scales_survive_the_loader_s_cache_scale_mapper():
++    """The loader applies the quant config's mapper after the model's own
++    remapping: the scales must not be rewritten to the regular layout."""
++    mapper = QuantizationConfig.get_cache_scale_mapper()
++    untouched = torch.zeros(())
++
++    def through_loader(name: str) -> list[str]:
++        remapped = _remap_mtp_weight_name(name)
++        if remapped is None:
++            return []
++        return [n for n, _ in mapper.apply([(remapped, untouched)])]
++
++    # What a bare `k_scale` turns into: the regular-attention layout, which
++    # the QSA layer does not have.
++    stock = [
++        n for n, _ in mapper.apply([("model.layers.0.self_attn.k_scale", untouched)])
++    ]
++    assert stock == ["model.layers.0.self_attn.attn.k_scale"], stock
++    # The draft path.
++    assert through_loader("mtp.layers.0.self_attn.k_scale") == [
++        "model.layers.0.self_attn._k_scale"
++    ]
++    assert through_loader("mtp.layers.0.self_attn.v_scale") == [
++        "model.layers.0.self_attn._v_scale"
++    ]
++    assert through_loader("mtp.layers.0.self_attn.q_scale") == []
+diff --git a/tests/models/qwen4_exp/test_pp_hop.py b/tests/models/qwen4_exp/test_pp_hop.py
+new file mode 100644
+index 0000000000..5e69152c78
+--- /dev/null
++++ b/tests/models/qwen4_exp/test_pp_hop.py
+@@ -0,0 +1,146 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Int8 pipeline-parallel handoff of the Qwen4Exp hidden states.
++
++CPU only: the scaling, the handoff buffers, and a stage that receives and
++forwards the handoff (a middle stage without layers).
++"""
++
++from types import SimpleNamespace
++
++import pytest
++import torch
++
++import vllm.envs as envs
++import vllm.models.qwen4_exp.nvidia.model as model_module
++from vllm.models.qwen4_exp.nvidia.model import Qwen4ExpModel
++from vllm.models.qwen4_exp.nvidia.pp_hop import (
++    HIDDEN_SCALE,
++    HIDDEN_STATES,
++    dequantize,
++    quantize,
++)
++from vllm.sequence import IntermediateTensors
++
++pytestmark = pytest.mark.cpu_test
++
++HIDDEN, HC = 64, 4
++
++
++def _set_hop(monkeypatch, value: str | None):
++    if value is None:
++        monkeypatch.delenv("VLLM_QWEN4EXP_PP_INT8_HOP", raising=False)
++    else:
++        monkeypatch.setenv("VLLM_QWEN4EXP_PP_INT8_HOP", value)
++    if hasattr(envs.__getattr__, "cache_clear"):
++        envs.__getattr__.cache_clear()
++
++
++@pytest.mark.parametrize(
++    ("value", "expected"), [("1", True), ("true", True), ("0", False), (None, False)]
++)
++def test_switch_reads_the_environment(monkeypatch, value, expected):
++    _set_hop(monkeypatch, value)
++    from vllm.models.qwen4_exp.nvidia import pp_hop
++
++    assert pp_hop.enabled() is expected
++
++
++def test_round_trip_is_off_by_at_most_half_a_quantum():
++    torch.manual_seed(0)
++    x = torch.randn(37, HC * HIDDEN, dtype=torch.float32)
++    q, scale = quantize(x, HC)
++    assert q.dtype == torch.int8 and q.shape == x.shape
++    assert scale.dtype == torch.float32 and scale.shape == (37, HC)
++    back = dequantize(q, scale, torch.float32)
++    assert back.shape == x.shape
++    quantum = scale.repeat_interleave(HIDDEN, dim=1)
++    assert torch.all((back - x).abs() <= quantum / 2 + 1e-6)
++
++
++def test_streams_are_scaled_independently():
++    """One outlier stream must not flatten the others."""
++    torch.manual_seed(0)
++    x = torch.randn(5, HC * HIDDEN, dtype=torch.float32)
++    x[:, HIDDEN : 2 * HIDDEN] *= 1000.0
++    q, scale = quantize(x, HC)
++    err = (dequantize(q, scale, torch.float32) - x).abs().reshape(5, HC, HIDDEN)
++    view = x.reshape(5, HC, HIDDEN)
++    # Every stream keeps a relative error of about one quantum.
++    assert (err.max(dim=-1).values / view.abs().amax(dim=-1)).max() <= 1 / 127 + 1e-6
++    # One scale per row would round the small streams to whole units.
++    row_scale = x.abs().amax(dim=-1, keepdim=True) / 127
++    flat = ((x / row_scale).round() * row_scale).reshape(5, HC, HIDDEN)
++    small = [s for s in range(HC) if s != 1]
++    assert (flat - view).abs()[:, small].max() > 1.0
++
++
++def test_all_zero_input_gets_a_finite_scale():
++    q, scale = quantize(torch.zeros(3, HC * HIDDEN), HC)
++    assert torch.isfinite(scale).all()
++    assert (q == 0).all()
++
++
++def test_handoff_buffers():
++    model = object.__new__(Qwen4ExpModel)
++    model.config = SimpleNamespace(hidden_size=HIDDEN, hc_count=HC)
++    tensors = model._make_int8_intermediate_tensors(
++        7, torch.bfloat16, torch.device("cpu")
++    )
++    assert set(tensors.tensors) == {HIDDEN_STATES, HIDDEN_SCALE}
++    assert tensors[HIDDEN_STATES].dtype == torch.int8
++    assert tensors[HIDDEN_STATES].shape == (7, HC * HIDDEN)
++    assert tensors[HIDDEN_SCALE].dtype == torch.float32
++    assert tensors[HIDDEN_SCALE].shape == (7, HC)
++
++
++def _middle_stage(monkeypatch, hop: bool) -> Qwen4ExpModel:
++    """A stage with no layers that receives a handoff and passes it on."""
++    monkeypatch.setattr(
++        model_module,
++        "get_pp_group",
++        lambda: SimpleNamespace(is_first_rank=False, is_last_rank=False),
++    )
++    model = object.__new__(Qwen4ExpModel)
++    model.config = SimpleNamespace(hidden_size=HIDDEN, hc_count=HC)
++    model.layers = []
++    model.start_layer = model.end_layer = 0
++    model.use_hc_sequence_parallel = False
++    model._pp_int8_hop = hop
++    model._pp_hop_dtype = torch.float32
++    return model
++
++
++def test_middle_stage_passes_an_int8_handoff_on(monkeypatch):
++    torch.manual_seed(0)
++    x = torch.randn(9, HC * HIDDEN, dtype=torch.float32)
++    q, scale = quantize(x, HC)
++    stage = _middle_stage(monkeypatch, hop=True)
++    out = stage.forward(
++        None,
++        torch.zeros(9),
++        IntermediateTensors({HIDDEN_STATES: q, HIDDEN_SCALE: scale}),
++    )
++    assert set(out.tensors) == {HIDDEN_STATES, HIDDEN_SCALE}
++    assert out[HIDDEN_STATES].dtype == torch.int8
++    # Quantized twice at most: the second pass adds under one quantum.
++    back = dequantize(out[HIDDEN_STATES], out[HIDDEN_SCALE], torch.float32)
++    assert torch.all((back - x).abs() <= scale.repeat_interleave(HIDDEN, dim=1) + 1e-6)
++
++
++def test_middle_stage_refuses_a_bf16_handoff_under_the_switch(monkeypatch):
++    stage = _middle_stage(monkeypatch, hop=True)
++    with pytest.raises(RuntimeError, match="EVERY pipeline stage"):
++        stage.forward(
++            None,
++            torch.zeros(9),
++            IntermediateTensors({"hidden_states": torch.zeros(9, HC * HIDDEN)}),
++        )
++
++
++def test_middle_stage_forwards_bf16_untouched_without_the_switch(monkeypatch):
++    stage = _middle_stage(monkeypatch, hop=False)
++    x = torch.randn(9, HC * HIDDEN)
++    out = stage.forward(None, torch.zeros(9), IntermediateTensors({"hidden_states": x}))
++    assert set(out.tensors) == {"hidden_states"}
++    assert out["hidden_states"] is x
+diff --git a/tests/models/qwen4_exp/test_precision.py b/tests/models/qwen4_exp/test_precision.py
+new file mode 100644
+index 0000000000..3afa4ea602
+--- /dev/null
++++ b/tests/models/qwen4_exp/test_precision.py
+@@ -0,0 +1,152 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Qwen4Exp precision switches (CPU): FP32 router logits and the per-stream
++MTP hidden norm."""
++
++from unittest import mock
++
++import pytest
++import torch
++
++from vllm.model_executor.layers.fused_moe.router.gate_linear import GateLinear
++from vllm.model_executor.layers.layernorm import GemmaRMSNorm
++from vllm.models.qwen4_exp.nvidia.precision import (
++    PerStreamGemmaRMSNorm,
++    apply_router_precision,
++    mtp_hidden_norm,
++)
++
++pytestmark = pytest.mark.cpu_test
++
++
++def _switch(monkeypatch, router: str | None, per_stream: str | None = None):
++    for name, value in (
++        ("VLLM_QWEN4_ROUTER_FP32", router),
++        ("VLLM_QWEN4_MTP_PER_STREAM_NORM", per_stream),
++    ):
++        if value is None:
++            monkeypatch.delenv(name, raising=False)
++        else:
++            monkeypatch.setenv(name, value)
++
++
++def test_router_logits_are_fp32_under_the_switch(
++    monkeypatch, dist_init, default_vllm_config
++):
++    _switch(monkeypatch, "1")
++    gate = GateLinear(32, 8, params_dtype=torch.bfloat16, prefix="gate")
++    apply_router_precision(gate)
++    # The GEMM tiers behind the dtype need a GPU; here only the choice is seen.
++    assert gate.out_dtype == torch.float32
++
++
++def test_router_logits_keep_the_model_dtype_by_default(
++    monkeypatch, dist_init, default_vllm_config
++):
++    _switch(monkeypatch, None)
++    gate = GateLinear(32, 8, params_dtype=torch.bfloat16, prefix="gate")
++    apply_router_precision(gate)
++    assert gate.out_dtype is None
++
++
++def test_a_dtype_fixed_earlier_is_left_alone(
++    monkeypatch, dist_init, default_vllm_config
++):
++    """set_out_dtype takes one call; a different earlier choice stays."""
++    _switch(monkeypatch, "1")
++    gate = GateLinear(32, 8, params_dtype=torch.bfloat16, prefix="gate")
++    gate.set_out_dtype(torch.bfloat16)
++    with mock.patch.object(gate, "set_out_dtype") as set_out_dtype:
++        apply_router_precision(gate)
++    set_out_dtype.assert_not_called()
++    assert gate.out_dtype == torch.bfloat16
++
++
++def test_fp32_fixed_earlier_is_not_set_again(
++    monkeypatch, dist_init, default_vllm_config
++):
++    _switch(monkeypatch, "1")
++    gate = GateLinear(32, 8, params_dtype=torch.bfloat16, prefix="gate")
++    gate.set_out_dtype(torch.float32)
++    with mock.patch.object(gate, "set_out_dtype") as set_out_dtype:
++        apply_router_precision(gate)
++    set_out_dtype.assert_not_called()
++
++
++def _reference(x: torch.Tensor, weight: torch.Tensor, eps: float) -> torch.Tensor:
++    """GemmaRMSNorm over the last dimension, computed in fp32."""
++    xf = x.float()
++    variance = xf.square().mean(dim=-1, keepdim=True)
++    return (xf * torch.rsqrt(variance + eps) * (1.0 + weight.float())).to(x.dtype)
++
++
++@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])
++def test_per_stream_norm_normalizes_each_stream_on_its_own(
++    dtype, dist_init, default_vllm_config
++):
++    torch.manual_seed(0)
++    hidden, hc, eps = 16, 4, 1e-5
++    norm = PerStreamGemmaRMSNorm(hidden, hc, eps=eps)
++    with torch.no_grad():
++        norm.weight.copy_(torch.randn(hc * hidden) * 0.1)
++    x = torch.randn(7, hc * hidden, dtype=dtype)
++    out = norm(x)
++    assert out.dtype == dtype and out.shape == x.shape
++    expected = torch.cat(
++        [
++            _reference(
++                x[:, s * hidden : (s + 1) * hidden],
++                norm.weight[s * hidden : (s + 1) * hidden],
++                eps,
++            )
++            for s in range(hc)
++        ],
++        dim=1,
++    )
++    torch.testing.assert_close(out, expected)
++
++
++def test_per_stream_norm_equals_the_flat_norm_for_one_stream(
++    dist_init, default_vllm_config
++):
++    torch.manual_seed(0)
++    hidden, eps = 16, 1e-5
++    per_stream = PerStreamGemmaRMSNorm(hidden, 1, eps=eps)
++    flat = GemmaRMSNorm(hidden, eps=eps)
++    with torch.no_grad():
++        per_stream.weight.copy_(torch.randn(hidden) * 0.1)
++        flat.weight.copy_(per_stream.weight)
++    x = torch.randn(5, hidden, dtype=torch.bfloat16)
++    torch.testing.assert_close(per_stream(x), flat(x))
++
++
++def test_a_stream_with_an_outlier_keeps_the_others_exact(
++    dist_init, default_vllm_config
++):
++    torch.manual_seed(0)
++    hidden, hc = 16, 4
++    per_stream = PerStreamGemmaRMSNorm(hidden, hc, eps=1e-5)
++    flat = GemmaRMSNorm(hidden * hc, eps=1e-5)
++    x = torch.randn(3, hc * hidden)
++    x[:, hidden : 2 * hidden] *= 1000.0
++    per_stream_out = per_stream(x).reshape(3, hc, hidden)
++    flat_out = flat(x).reshape(3, hc, hidden)
++    # The small streams are unit-scale under the per-stream norm...
++    small = [s for s in range(hc) if s != 1]
++    assert per_stream_out[:, small].std() > 0.5
++    # ...and nearly zero under one scale for the whole row.
++    assert flat_out[:, small].std() < 0.01
++
++
++def test_mtp_hidden_norm_picks_the_flat_norm_by_default(
++    monkeypatch, dist_init, default_vllm_config
++):
++    _switch(monkeypatch, None, None)
++    assert type(mtp_hidden_norm(16, 4, 1e-5)) is GemmaRMSNorm
++
++
++def test_mtp_hidden_norm_picks_the_per_stream_norm_under_the_switch(
++    monkeypatch, dist_init, default_vllm_config
++):
++    _switch(monkeypatch, None, "1")
++    assert type(mtp_hidden_norm(16, 4, 1e-5)) is PerStreamGemmaRMSNorm
+diff --git a/tests/models/qwen4_exp/test_qsa_topk_tiefix.py b/tests/models/qwen4_exp/test_qsa_topk_tiefix.py
+new file mode 100644
+index 0000000000..5baffd7c42
+--- /dev/null
++++ b/tests/models/qwen4_exp/test_qsa_topk_tiefix.py
+@@ -0,0 +1,161 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Canonical QSA top-k on exact ties (``ops/qsa_topk_tiefix``).
++
++The stock top-k is exact by score but orders the entries tied with the k-th
++score by arrival. The repair makes the selected SET a function of the scores
++alone: ties go to the lowest indices; with ``sort`` each row ends ascending,
++-1 last.
++
++The kernels run on CPU tensors through Triton's interpreter
++(TRITON_INTERPRET=1), so these tests need no GPU.
++"""
++
++import os
++
++import pytest
++import torch
++
++import vllm.models.qwen4_exp.nvidia.ops.qsa_topk_tiefix as tiefix
++from vllm.models.qwen4_exp.nvidia.ops.qsa_topk_tiefix import topk_tiefix_
++from vllm.platforms import current_platform
++
++_INTERPRET = os.environ.get("TRITON_INTERPRET") == "1"
++if not (current_platform.is_cuda_alike() or _INTERPRET):
++    pytest.skip(
++        "CUDA, or TRITON_INTERPRET=1, required for the top-k tests",
++        allow_module_level=True,
++    )
++
++DEVICE = torch.device("cpu" if _INTERPRET else current_platform.device_type)
++K = 8
++
++
++def _reference(scores: torch.Tensor, k: int) -> list[int]:
++    """Columns of the canonical selection, score descending and, on a tie,
++    the lowest column first."""
++    keys = scores.tolist()
++    order = sorted(range(len(keys)), key=lambda c: (-keys[c], c))
++    return order[:k]
++
++
++def _arrived(scores: torch.Tensor, k: int) -> list[int]:
++    """The same selection as an arriving top-k could return it: on a tie the
++    highest column first."""
++    keys = scores.tolist()
++    order = sorted(range(len(keys)), key=lambda c: (-keys[c], -c))
++    return order[:k]
++
++
++def _repair(logits, indices, ends, *, starts=None, relative=False, sort=False, **kw):
++    return topk_tiefix_(
++        logits,
++        indices.to(torch.int32),
++        row_ends=torch.tensor(ends, dtype=torch.int32, device=DEVICE),
++        row_starts=None if starts is None else torch.tensor(starts, dtype=torch.int32),
++        relative=relative,
++        sort=sort,
++        **kw,
++    )
++
++
++def _rows(rows: list[list[float]], k: int = K):
++    """Logits and an arriving top-k of every row, -1 past the row."""
++    width = max(len(r) for r in rows)
++    logits = torch.zeros(len(rows), width, dtype=torch.float32, device=DEVICE)
++    indices = torch.full((len(rows), k), -1, dtype=torch.int32, device=DEVICE)
++    ends = []
++    for i, row in enumerate(rows):
++        logits[i, : len(row)] = torch.tensor(row, device=DEVICE)
++        picks = _arrived(logits[i, : len(row)], k)
++        indices[i, : len(picks)] = torch.tensor(picks, dtype=torch.int32, device=DEVICE)
++        ends.append(len(row))
++    return logits, indices, ends
++
++
++def test_rows_without_a_contested_boundary_are_untouched():
++    logits, indices, ends = _rows([[9, 1, 7, 3, 5, 2], [0.5, 0.25, 1.0]])
++    before = indices.clone()
++    _repair(logits, indices, ends)
++    assert torch.equal(indices, before)
++
++
++def test_boundary_ties_go_to_the_lowest_columns():
++    # Nine columns tie at 5.0 for the seven places left: columns 2..8 win.
++    logits, indices, ends = _rows([[9] + [5] * 9 + [1]])
++    assert indices[0].tolist() == [0, 9, 8, 7, 6, 5, 4, 3]
++    _repair(logits, indices, ends)
++    selected = sorted(i for i in indices[0].tolist() if i >= 0)
++    assert selected == _reference(logits[0], K)
++    assert selected == [0, 1, 2, 3, 4, 5, 6, 7]
++
++
++def test_sorted_rows_end_ascending_with_the_fill_last():
++    logits, indices, ends = _rows([[9, 5, 5, 5, 5, 5, 5, 1, 8, 2, 4, 6]])
++    _repair(logits, indices, ends, sort=True)
++    expected = sorted(_reference(logits[0], K))
++    assert indices[0].tolist() == expected + [-1] * (K - len(expected))
++
++
++def test_a_row_shorter_than_k_keeps_its_fill():
++    logits, indices, ends = _rows([[3, 1, 2]])
++    _repair(logits, indices, ends)
++    assert sorted(i for i in indices[0].tolist() if i >= 0) == [0, 1, 2]
++    assert (indices[0, 3:] == -1).all()
++    _repair(logits, indices, ends, sort=True)
++    assert indices[0].tolist() == [0, 1, 2, -1, -1, -1, -1, -1]
++
++
++def test_window_and_relative_indices():
++    """Only the window [start, end) is scored; the indices count from start.
++    Inside the window nine columns tie at 3.0 for the seven places left."""
++    row = [9, 9, 1] + [3] * 9 + [9, 9]
++    logits = torch.tensor([row], dtype=torch.float32, device=DEVICE)
++    window = logits[0, 2:12]
++    picks = _arrived(window, K)
++    indices = torch.full((1, K), -1, dtype=torch.int32, device=DEVICE)
++    indices[0, : len(picks)] = torch.tensor(picks, dtype=torch.int32, device=DEVICE)
++    assert picks[:2] == [9, 8], "the arriving order puts the highest ties first"
++    _repair(logits, indices, [12], starts=[2], relative=True)
++    expected = sorted(_reference(window, K))
++    assert sorted(i for i in indices[0].tolist() if i >= 0) == expected
++    assert expected == [1, 2, 3, 4, 5, 6, 7, 8]
++    _repair(logits, indices, [12], starts=[2], relative=True, sort=True)
++    assert indices[0].tolist() == expected
++
++
++def test_negative_zero_ties_with_positive_zero():
++    """-0.0 ranks with +0.0: the three zeros tie for one place, and the
++    lowest column wins."""
++    logits = torch.tensor([[1.0, -0.0, 0.0, 0.0, -1.0, 2.0]], device=DEVICE)
++    indices = torch.tensor([[5, 0, 3]], dtype=torch.int32, device=DEVICE)
++    _repair(logits, indices, [6])
++    assert sorted(indices[0].tolist()) == [0, 1, 5]
++    indices = torch.tensor([[5, 0, 3]], dtype=torch.int32, device=DEVICE)
++    _repair(logits, indices, [6], sort=True)
++    assert indices[0].tolist() == [0, 1, 5]
++
++
++def test_split_path_gives_the_same_bytes(monkeypatch):
++    """The two-launch (row, chunk) path is only for wide rows; shrink its
++    thresholds so it runs here, and compare with the one-launch path."""
++    torch.manual_seed(0)
++    logits = torch.randn(3, 96).round_()  # many ties
++    logits[:, 40:50] = logits[:, 10:20]  # and a second tied group
++    indices = torch.tensor(
++        [_arrived(logits[i], K) for i in range(3)], dtype=torch.int32
++    ).to(DEVICE)
++    ends = [96, 90, 97]
++    logits = torch.cat([logits, torch.zeros(3, 1)], dim=1)
++    one = indices.clone()
++    _repair(logits, one, ends, sort=True)
++    monkeypatch.setattr(tiefix, "SPLIT_MIN_COLS", 0)
++    monkeypatch.setattr(tiefix, "SPLIT_CHUNK_MIN", 8)
++    assert tiefix.use_split(3, 97, split_rows=4)
++    two = indices.clone()
++    _repair(logits, two, ends, sort=True, split=True)
++    assert torch.equal(one, two)
++    for i in range(3):
++        expected = sorted(_reference(logits[i, : ends[i]], K))
++        assert one[i, : len(expected)].tolist() == expected
++        assert (one[i, len(expected) :] == -1).all()
+diff --git a/tests/parser/test_parser_canaries.py b/tests/parser/test_parser_canaries.py
+new file mode 100644
+index 0000000000..6e813133c0
+--- /dev/null
++++ b/tests/parser/test_parser_canaries.py
+@@ -0,0 +1,124 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Canaries of the qwen3 tool parser: real calls, and markup that must stay
++text.
++
++Each case is parsed in one piece and in 7-character streaming deltas. The
++tokenizer is the one of the served Qwen3.8-Flash-Next checkpoint, read from
++`QWEN38FN_MODEL_DIR` (default /models/qwen38fn-awq-g32); without it the
++module is skipped.
++"""
++
++import os
++from types import SimpleNamespace
++
++import pytest
++from transformers import AutoTokenizer
++
++from vllm.entrypoints.generate.base.protocol import FunctionDefinition
++from vllm.entrypoints.openai.chat_completion.protocol import ChatCompletionToolsParam
++from vllm.parser.qwen3 import Qwen3Parser
++
++pytestmark = pytest.mark.cpu_test
++
++MODEL_DIR = os.environ.get("QWEN38FN_MODEL_DIR", "/models/qwen38fn-awq-g32")
++if not os.path.isdir(MODEL_DIR):
++    pytest.skip(f"model directory {MODEL_DIR} is not present", allow_module_level=True)
++
++TOOLS = [
++    ChatCompletionToolsParam(
++        type="function",
++        function=FunctionDefinition(
++            name="calc",
++            description="calculate",
++            parameters={
++                "type": "object",
++                "properties": {"x": {"type": "number"}},
++            },
++        ),
++    )
++]
++REQ = SimpleNamespace(tools=TOOLS, tool_choice="auto", include_reasoning=True)
++TOK = AutoTokenizer.from_pretrained(MODEL_DIR)
++
++REAL = (
++    "<tool_call>\n<function=calc>\n<parameter=x>1</parameter>\n"
++    "</function>\n</tool_call>"
++)
++BARE = "<function=calc>\n<parameter=x>2</parameter>\n</function>"
++FENCED = "Here is how it looks:\n```xml\n" + REAL + "\n```\nDone."
++NOT_OFFERED = (
++    "<tool_call>\n<function=nukes>\n<parameter=x>3</parameter>\n"
++    "</function>\n</tool_call>"
++)
++FENCE_THEN_REAL = "Example:\n```\n" + BARE + "\n```\nNow really call it:\n" + REAL
++TWO = REAL + "\n" + REAL
++PLAIN = "Обычный текст без разметки, 2+2=4."
++
++# Hermes-style JSON bodies inside <tool_call> (base models and drifted
++# finetunes emit them instead of the XML parameter form).
++HERMES = '<tool_call>\n{"name": "calc", "arguments": {"x": 1}}\n</tool_call>'
++HERMES_TEXT = "Сделаю расчёт.\n" + HERMES
++HERMES_NOT_OFFERED = (
++    '<tool_call>\n{"name": "nukes", "arguments": {"x": 1}}\n</tool_call>'
++)
++HERMES_FENCED = "Пример:\n```json\n" + HERMES + "\n```\nКонец."
++# arguments first, top-level name last: the nested-"name" guard path
++HERMES_NESTED = (
++    '<tool_call>\n{"arguments": {"name": "Иван"}, "name": "calc"}\n</tool_call>'
++)
++
++# (name, model output, number of tool calls it must produce)
++CASES = [
++    ("real-call", REAL, 1),
++    ("plain-text", PLAIN, 0),
++    # A bare <function= without the <tool_call> wrapper is text.
++    ("phantom-bare-function", BARE, 0),
++    # A real call quoted in a code fence is an example, not a call.
++    ("phantom-fenced", FENCED, 0),
++    # A call to a tool the request did not offer is dropped.
++    ("phantom-not-offered-name", NOT_OFFERED, 0),
++    ("fence-then-real-call", FENCE_THEN_REAL, 1),
++    ("two-real-calls", TWO, 2),
++    ("hermes-json-body", HERMES, 1),
++    ("hermes-with-text", HERMES_TEXT, 1),
++    ("hermes-not-offered-name", HERMES_NOT_OFFERED, 0),
++    ("hermes-fenced", HERMES_FENCED, 0),
++    ("hermes-nested-name-key", HERMES_NESTED, 1),
++]
++
++
++def _parser() -> Qwen3Parser:
++    # thinking off => CONTENT start: the lane where the CONTENT-side
++    # fallback and fence phantoms live (same as the API canaries)
++    return Qwen3Parser(
++        tokenizer=TOK,
++        tools=TOOLS,
++        chat_template_kwargs={"enable_thinking": False},
++    )
++
++
++def _nonstream(text: str):
++    result = _parser().extract_tool_calls(text, REQ)
++    return list(result.tool_calls)
++
++
++def _stream(text: str):
++    """Streaming emits a call as several deltas (its name, then its
++    arguments); one delta carries the name."""
++    parser = _parser()
++    chunks = [text[i : i + 7] for i in range(0, len(text), 7)]
++    calls = []
++    for i, chunk in enumerate(chunks):
++        delta = parser.parse_delta(chunk, [], REQ, None, finished=i == len(chunks) - 1)
++        if delta is None or not delta.tool_calls:
++            continue
++        calls.extend(tc for tc in delta.tool_calls if tc.function and tc.function.name)
++    return calls
++
++
++@pytest.mark.parametrize(("name", "text", "expected"), CASES, ids=[c[0] for c in CASES])
++@pytest.mark.parametrize("streaming", [False, True], ids=["nonstream", "stream"])
++def test_canary(name: str, text: str, expected: int, streaming: bool):
++    calls = _stream(text) if streaming else _nonstream(text)
++    assert len(calls) == expected, [c.function.name for c in calls]
+diff --git a/tests/parser/test_tools_less_request.py b/tests/parser/test_tools_less_request.py
+new file mode 100644
+index 0000000000..ab75e296bf
+--- /dev/null
++++ b/tests/parser/test_tools_less_request.py
+@@ -0,0 +1,168 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""A request that declares no tools does not run the tool parser
++(VLLM_PARSER_SKIP_WITHOUT_TOOLS; vllm#67427).
++
++`tool_choice` defaults to "none" when it is omitted. Without the switch an
++engine-based parser still consumes tool-call-shaped text, which the response
++builder then drops, the request having declared no tools: the client gets
++content=null. Upstream parses regardless of the request's tools, so the
++switch is off by default; the serving rig turns it on.
++"""
++
++import pytest
++
++import vllm.envs as envs
++from vllm.entrypoints.generate.base.protocol import FunctionDefinition
++from vllm.entrypoints.openai.chat_completion.protocol import (
++    ChatCompletionRequest,
++    ChatCompletionToolsParam,
++)
++from vllm.parser.abstract_parser import DelegatingParser
++from vllm.tokenizers import get_tokenizer
++from vllm.tool_parsers.hermes_tool_parser import Hermes2ProToolParser
++from vllm.tool_parsers.qwen3_engine_tool_parser import Qwen3EngineToolParser
++
++pytestmark = pytest.mark.cpu_test
++
++TOKENIZER = get_tokenizer("Qwen/Qwen3-32B")
++QWEN_CALL = (
++    "<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n"
++    "</parameter>\n</function>\n</tool_call>"
++)
++HERMES_CALL = (
++    '<tool_call>\n{"name": "get_weather", "arguments": {"city": "Paris"}}\n</tool_call>'
++)
++
++
++def _switch(monkeypatch, on: bool) -> None:
++    monkeypatch.setenv("VLLM_PARSER_SKIP_WITHOUT_TOOLS", "1" if on else "0")
++    if hasattr(envs.__getattr__, "cache_clear"):
++        envs.__getattr__.cache_clear()
++
++
++def _tools() -> list[ChatCompletionToolsParam]:
++    return [
++        ChatCompletionToolsParam(
++            type="function",
++            function=FunctionDefinition(
++                name="get_weather",
++                parameters={
++                    "type": "object",
++                    "properties": {"city": {"type": "string"}},
++                },
++            ),
++        )
++    ]
++
++
++def _request(**kwargs) -> ChatCompletionRequest:
++    kwargs.setdefault("messages", [])
++    kwargs.setdefault("model", "m")
++    return ChatCompletionRequest(**kwargs)
++
++
++def _parser(tool_parser_cls, tools):
++    class Parser(DelegatingParser):
++        pass
++
++    Parser.tool_parser_cls = tool_parser_cls
++    return Parser(TOKENIZER, tools=tools)
++
++
++def _stream(parser, request, text: str):
++    """Feed `text` token by token, as the server does; the content and the
++    calls (by name)."""
++    token_ids = TOKENIZER.encode(text, add_special_tokens=False)
++    prompt_token_ids: list[int] | None = []
++    parts, calls = [], []
++    for tid in token_ids:
++        delta = parser.parse_delta(
++            TOKENIZER.decode([tid]),
++            [tid],
++            request,
++            prompt_token_ids=prompt_token_ids,
++            finished=False,
++        )
++        prompt_token_ids = None
++        if delta is None:
++            continue
++        if delta.content:
++            parts.append(delta.content)
++        # A call streams as several deltas; the one carrying its name counts.
++        calls.extend(
++            tc.function.name
++            for tc in delta.tool_calls or []
++            if tc.function and tc.function.name
++        )
++    return "".join(parts), calls
++
++
++@pytest.mark.parametrize(
++    ("tool_parser_cls", "text"),
++    [
++        pytest.param(Qwen3EngineToolParser, QWEN_CALL, id="qwen3-engine"),
++        pytest.param(Hermes2ProToolParser, HERMES_CALL, id="hermes"),
++    ],
++)
++class TestToolsLessRequest:
++    """The switch is on: a tools-less request gets its text back unchanged."""
++
++    def test_tool_call_text_comes_back_as_content(
++        self, monkeypatch, tool_parser_cls, text
++    ):
++        _switch(monkeypatch, on=True)
++        parser = _parser(tool_parser_cls, None)
++        _, content, tool_calls = parser.parse(text, _request())
++        assert tool_calls == []
++        assert content == text
++
++    def test_streaming_returns_the_text_unchanged(
++        self, monkeypatch, tool_parser_cls, text
++    ):
++        _switch(monkeypatch, on=True)
++        parser = _parser(tool_parser_cls, None)
++        assert _stream(parser, _request(), text) == (text, [])
++
++
++@pytest.mark.parametrize(
++    ("tool_parser_cls", "text"),
++    [
++        pytest.param(Qwen3EngineToolParser, QWEN_CALL, id="qwen3-engine"),
++        pytest.param(Hermes2ProToolParser, HERMES_CALL, id="hermes"),
++    ],
++)
++class TestRequestWithTools:
++    """The guard keys on the request: with tools offered the call is a call.
++    The server parses under enable_auto_tools."""
++
++    def test_the_call_is_extracted(self, monkeypatch, tool_parser_cls, text):
++        _switch(monkeypatch, on=True)
++        parser = _parser(tool_parser_cls, _tools())
++        _, content, tool_calls = parser.parse(
++            text,
++            _request(tools=_tools(), tool_choice="required"),
++            enable_auto_tools=True,
++        )
++        assert [call.name for call in tool_calls] == ["get_weather"]
++        assert not content
++
++    def test_the_call_is_streamed(self, monkeypatch, tool_parser_cls, text):
++        _switch(monkeypatch, on=True)
++        parser = _parser(tool_parser_cls, _tools())
++        assert _stream(parser, _request(tools=_tools(), tool_choice="required"), text)[
++            1
++        ] == ["get_weather"]
++
++
++def test_off_by_default_the_engine_parser_still_consumes_the_markup(monkeypatch):
++    """Upstream's behaviour: without the switch the tool-call text of a
++    tools-less request is parsed away and the call dropped."""
++    _switch(monkeypatch, on=False)
++    parser = _parser(Qwen3EngineToolParser, None)
++    request = _request()
++    _, content, tool_calls = parser.parse(QWEN_CALL, request)
++    assert tool_calls == []
++    assert content is None or "<tool_call>" not in content
++    streamed, calls = _stream(parser, request, QWEN_CALL)
++    assert calls == [] and "<tool_call>" not in streamed
+diff --git a/tests/v1/core/prefix_cache/test_block_pool_promotion_guard.py b/tests/v1/core/prefix_cache/test_block_pool_promotion_guard.py
+new file mode 100644
+index 0000000000..f4d72d71f2
+--- /dev/null
++++ b/tests/v1/core/prefix_cache/test_block_pool_promotion_guard.py
+@@ -0,0 +1,127 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Promotion of an already-hashed block in `BlockPool.cache_full_blocks`.
++
++The pass used to assert that a hashed "new full block" carries a partial
++publication below the full token count. A publication at exactly the full
++count (an aligned checkpoint or landing) tripped it and killed the engine
++(2026-11-04, once in ~20 h). These tests pin the non-fatal behaviour.
++"""
++
++import pytest
++
++from vllm.sampling_params import SamplingParams
++from vllm.utils.hashing import sha256
++from vllm.v1.core.block_pool import BlockPool
++from vllm.v1.core.kv_cache_utils import (
++    get_request_block_hasher,
++    init_none_hash,
++    make_block_hash_with_group_id,
++)
++from vllm.v1.request import Request
++
++pytestmark = pytest.mark.cpu_test
++
++H = 2  # hash granularity (fine-grained prefix match unit)
++B = 6  # cache block size (a multiple of H)
++GID = 0
++init_none_hash(sha256)
++
++
++def _request(prompt_token_ids: list[int]) -> Request:
++    sampling_params = SamplingParams(max_tokens=17)
++    sampling_params.update_from_generation_config({}, eos_token_id=100)
++    return Request(
++        request_id="r",
++        prompt_token_ids=prompt_token_ids,
++        mm_features=None,
++        sampling_params=sampling_params,
++        pooling_params=None,
++        block_hasher=get_request_block_hasher(H, sha256),
++        session_id=None,
++    )
++
++
++def _boundary_hash(req: Request, num_tokens: int):
++    return make_block_hash_with_group_id(req.block_hashes[num_tokens // H - 1], GID)
++
++
++def _pool(num_blocks: int = 8) -> BlockPool:
++    return BlockPool(num_gpu_blocks=num_blocks, enable_caching=True, hash_block_size=H)
++
++
++def _publish_then_promote(num_tokens: int):
++    """Two blocks of a 12-token request; the second is published as a partial
++    with `num_tokens` tokens, then both are passed as full blocks."""
++    req = _request(list(range(12)))
++    pool = _pool()
++    blocks = pool.get_new_blocks(2)
++    pool.cache_partial_block(
++        request=req,
++        block=blocks[1],
++        num_tokens=num_tokens,
++        kv_cache_group_id=GID,
++        block_size=B,
++    )
++    pool.cache_full_blocks(
++        request=req,
++        blocks=blocks,
++        num_cached_blocks=1,
++        num_full_blocks=2,
++        block_size=B,
++        kv_cache_group_id=GID,
++    )
++    return req, pool, blocks
++
++
++def test_true_partial_publication_promotes():
++    req, pool, blocks = _publish_then_promote(num_tokens=10)
++    assert blocks[1].block_hash_num_tokens == 12
++    # The partial entry is gone, the full one is in.
++    assert not pool.cached_block_hash_to_block.contain(
++        _boundary_hash(req, 10), blocks[1].block_id
++    )
++    assert pool.cached_block_hash_to_block.contain(
++        _boundary_hash(req, 12), blocks[1].block_id
++    )
++
++
++def test_aligned_publication_is_a_noop():
++    """The publication is the entry this pass would insert: nothing changes."""
++    req, pool, blocks = _publish_then_promote(num_tokens=12)
++    assert blocks[1].block_hash_num_tokens == 12
++    assert pool.cached_block_hash_to_block.contain(
++        _boundary_hash(req, 12), blocks[1].block_id
++    )
++
++
++def test_stale_metadata_is_reregistered(caplog):
++    """A count above the full one is retracted and re-registered, with a
++    warning, instead of an assert."""
++    req = _request(list(range(12)))
++    pool = _pool()
++    (stale,) = pool.get_new_blocks(1)
++    pool.cache_partial_block(
++        request=req,
++        block=stale,
++        num_tokens=12,
++        kv_cache_group_id=GID,
++        block_size=B,
++    )
++    # The same block shows up as the request's FIRST full block (6 tokens).
++    pool.cache_full_blocks(
++        request=req,
++        blocks=[stale],
++        num_cached_blocks=0,
++        num_full_blocks=1,
++        block_size=B,
++        kv_cache_group_id=GID,
++    )
++    assert stale.block_hash_num_tokens == 6
++    assert not pool.cached_block_hash_to_block.contain(
++        _boundary_hash(req, 12), stale.block_id
++    )
++    assert pool.cached_block_hash_to_block.contain(
++        _boundary_hash(req, 6), stale.block_id
++    )
++    assert "[hash-promote] unexpected metadata" in caplog.text
+diff --git a/tests/v1/core/prefix_cache/test_decode_resume_fine_hash_unit.py b/tests/v1/core/prefix_cache/test_decode_resume_fine_hash_unit.py
+new file mode 100644
+index 0000000000..87e5df64e1
+--- /dev/null
++++ b/tests/v1/core/prefix_cache/test_decode_resume_fine_hash_unit.py
+@@ -0,0 +1,139 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""The next turn of a conversation resumes at the newest block boundary the
++previous reply closed (upstream's decode-resume state: #67053, fixed by
++#70068), in the serving rig's geometry: a hash unit finer than the block,
++MTP's lookahead hashes with its speculative blocks, sparse or interval
++retention.
++
++The fork used to re-prefill the whole previous reply on every turn; its own
++patch for that (decode-boundary-states) gives way to this mechanism.
++"""
++
++import pytest
++
++from tests.v1.core.test_prefix_caching import (
++    _make_hybrid_kv_cache_config,
++    _replace_group,
++    make_kv_cache_manager,
++    make_request,
++)
++from vllm.utils.hashing import sha256
++from vllm.v1.core.kv_cache_utils import init_none_hash
++
++pytestmark = pytest.mark.cpu_test
++
++# test_prefix_caching.py does this in an autouse fixture of its own.
++init_none_hash(sha256)
++
++BLOCK, HASH = 64, 16  # the rig: block 1728, hash unit 16
++PROMPT = [i for i in range(3) for _ in range(BLOCK)] + [3] * 4  # 196 tokens
++
++
++def _turn2_hit(lookahead: int, retention_interval: int, generated: int):
++    """Prompt of 196 tokens, `generated` decoded tokens, freed; then the hit
++    of a request that replays all of it and goes on."""
++    kv_cache_config = _make_hybrid_kv_cache_config(BLOCK, 400, ["full", "mamba"])
++    # Lookahead hashes come with MTP, which also reserves speculative blocks.
++    _replace_group(kv_cache_config, 1, num_speculative_blocks=lookahead)
++    manager = make_kv_cache_manager(
++        kv_cache_config,
++        max_model_len=8192,
++        enable_caching=True,
++        hash_block_size=HASH,
++        retention_interval=retention_interval,
++        num_hash_lookahead_tokens=lookahead,
++    )
++    req0 = make_request("0", PROMPT, HASH, sha256, num_hash_lookahead_tokens=lookahead)
++    for chunk_end in (64, 128, 192, 196):
++        blocks = manager.allocate_slots(
++            req0, chunk_end - req0.num_computed_tokens, num_lookahead_tokens=lookahead
++        )
++        assert blocks is not None
++        req0.num_computed_tokens = chunk_end
++    for token in range(1000, 1000 + generated):
++        req0.append_output_token_ids(token)
++        assert (
++            manager.allocate_slots(req0, 1, num_lookahead_tokens=lookahead) is not None
++        )
++        req0.num_computed_tokens += 1
++    computed = req0.num_computed_tokens
++    manager.free(req0)
++    req1 = make_request(
++        "1",
++        list(req0.all_token_ids) + [7] * 20,
++        HASH,
++        sha256,
++        num_hash_lookahead_tokens=lookahead,
++    )
++    blocks, hit, _ = manager.get_computed_blocks(req1)
++    return computed, hit, [len(group) for group in blocks.blocks]
++
++
++# 196 prompt + 200 generated tokens: the decode closed 256, 320 and 384.
++CROSSED = [
++    pytest.param(0, 0, id="sparse-retention"),
++    pytest.param(0, 192, id="retention-every-192"),
++    pytest.param(1, 0, id="mtp-lookahead,sparse-retention"),
++    pytest.param(1, 192, id="mtp-lookahead,retention-every-192"),
++]
++
++
++@pytest.mark.parametrize(("lookahead", "retention_interval"), CROSSED)
++def test_turn2_resumes_on_the_newest_closed_boundary(lookahead, retention_interval):
++    computed, hit, blocks = _turn2_hit(lookahead, retention_interval, generated=200)
++    assert computed == 396
++    assert hit == 6 * BLOCK
++    assert blocks == [6, 6]
++
++
++@pytest.mark.parametrize(("lookahead", "retention_interval"), CROSSED)
++def test_a_short_reply_resumes_at_the_prompt(lookahead, retention_interval):
++    """No boundary closed: the hit is the prompt's reusable boundary."""
++    computed, hit, blocks = _turn2_hit(lookahead, retention_interval, generated=30)
++    assert computed == 226
++    assert hit == 3 * BLOCK
++    assert blocks == [3, 3]
++
++
++def test_the_resume_state_is_the_one_the_reply_left():
++    """A turn whose history diverges inside the reply resumes below it."""
++    lookahead, retention_interval = 1, 0
++    kv_cache_config = _make_hybrid_kv_cache_config(BLOCK, 400, ["full", "mamba"])
++    _replace_group(kv_cache_config, 1, num_speculative_blocks=lookahead)
++    manager = make_kv_cache_manager(
++        kv_cache_config,
++        max_model_len=8192,
++        enable_caching=True,
++        hash_block_size=HASH,
++        retention_interval=retention_interval,
++        num_hash_lookahead_tokens=lookahead,
++    )
++    req0 = make_request("0", PROMPT, HASH, sha256, num_hash_lookahead_tokens=lookahead)
++    for chunk_end in (64, 128, 192, 196):
++        assert (
++            manager.allocate_slots(
++                req0,
++                chunk_end - req0.num_computed_tokens,
++                num_lookahead_tokens=lookahead,
++            )
++            is not None
++        )
++        req0.num_computed_tokens = chunk_end
++    for token in range(1000, 1200):
++        req0.append_output_token_ids(token)
++        assert (
++            manager.allocate_slots(req0, 1, num_lookahead_tokens=lookahead) is not None
++        )
++        req0.num_computed_tokens += 1
++    manager.free(req0)
++
++    # Same prompt, a different reply: only the prompt can be reused.
++    stranger = make_request(
++        "1",
++        PROMPT + [9] * 220,
++        HASH,
++        sha256,
++        num_hash_lookahead_tokens=lookahead,
++    )
++    assert manager.get_computed_blocks(stranger)[1] == 3 * BLOCK
+diff --git a/tests/v1/core/test_scheduler_mixed_prefill_chunk.py b/tests/v1/core/test_scheduler_mixed_prefill_chunk.py
+new file mode 100644
+index 0000000000..3ecc6fd842
+--- /dev/null
++++ b/tests/v1/core/test_scheduler_mixed_prefill_chunk.py
+@@ -0,0 +1,122 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""FN12: while a request is decoding, a step's prefill tokens are capped
++(VLLM_MIXED_PREFILL_CHUNK), so the decoder keeps its short steps.
++
++Block size 16. One prefilling request is a decoder from its second step on:
++the token the prefill samples is not appended until the step's output.
++"""
++
++import pytest
++
++from tests.v1.core.utils import create_requests, create_scheduler
++from vllm.v1.core.sched.output import SchedulerOutput
++from vllm.v1.outputs import ModelRunnerOutput
++
++pytestmark = pytest.mark.cpu_test
++
++
++def _run_step(scheduler, output: SchedulerOutput, sampled: dict[str, list[int]]):
++    """Feed one step's result back the way the engine does."""
++    scheduler.update_from_output(
++        output,
++        ModelRunnerOutput(
++            req_ids=list(sampled),
++            sampled_token_ids=list(sampled.values()),
++            logprobs=None,
++            prompt_logprobs_dict={},
++            pooler_output=[],
++        ),
++    )
++
++
++def _decoder(scheduler) -> str:
++    """Run one 10-token prompt through its prefill and a first decode."""
++    (request,) = create_requests(num_requests=1, num_tokens=10, req_ids=["decoder"])
++    scheduler.add_request(request)
++    output = scheduler.schedule()
++    _run_step(scheduler, output, {request.request_id: [0]})
++    output = scheduler.schedule()
++    _run_step(scheduler, output, {request.request_id: [0]})
++    return request.request_id
++
++
++def test_no_cap_without_a_decoder(monkeypatch):
++    monkeypatch.setenv("VLLM_MIXED_PREFILL_CHUNK", "32")
++    scheduler = create_scheduler()
++    (request,) = create_requests(num_requests=1, num_tokens=200)
++    scheduler.add_request(request)
++    output = scheduler.schedule()
++    assert output.num_scheduled_tokens[request.request_id] == 200
++
++
++def test_prefill_is_capped_beside_a_decoder(monkeypatch):
++    monkeypatch.setenv("VLLM_MIXED_PREFILL_CHUNK", "32")
++    scheduler = create_scheduler()
++    decoder_id = _decoder(scheduler)
++    (new,) = create_requests(num_requests=1, num_tokens=200, req_ids=["new"])
++    scheduler.add_request(new)
++
++    # The step budget is min(cap x awaiting, max(block, cap)).
++    output = scheduler.schedule()
++    assert output.num_scheduled_tokens[decoder_id] == 1
++    assert output.num_scheduled_tokens[new.request_id] == 32
++    _run_step(scheduler, output, {decoder_id: [0], new.request_id: []})
++
++    output = scheduler.schedule()
++    assert output.num_scheduled_tokens[new.request_id] == 32
++
++
++def test_step_budget_does_not_grow_with_the_queue(monkeypatch):
++    """Two prompts await: the step still spends 32 prefill tokens, oldest
++    first, so the decoder's step stays short."""
++    monkeypatch.setenv("VLLM_MIXED_PREFILL_CHUNK", "32")
++    scheduler = create_scheduler()
++    decoder_id = _decoder(scheduler)
++    first, second = create_requests(
++        num_requests=2, num_tokens=200, req_ids=["first", "second"]
++    )
++    for request in (first, second):
++        scheduler.add_request(request)
++
++    output = scheduler.schedule()
++    assert output.num_scheduled_tokens[first.request_id] == 32
++    assert second.request_id not in output.num_scheduled_tokens
++    assert output.num_scheduled_tokens[decoder_id] == 1
++
++
++def test_cap_below_the_block_still_advances_every_step(monkeypatch):
++    monkeypatch.setenv("VLLM_MIXED_PREFILL_CHUNK", "8")
++    scheduler = create_scheduler()
++    decoder_id = _decoder(scheduler)
++    (new,) = create_requests(num_requests=1, num_tokens=40, req_ids=["new"])
++    scheduler.add_request(new)
++
++    output = scheduler.schedule()
++    assert output.num_scheduled_tokens[new.request_id] == 8
++    _run_step(scheduler, output, {decoder_id: [0], new.request_id: []})
++    output = scheduler.schedule()
++    assert output.num_scheduled_tokens[new.request_id] == 8
++
++
++def test_cap_at_most_one_block_worth_of_steps(monkeypatch):
++    """A cap above the block size gives the step one block's worth of cap,
++    not a multiple: min(cap, max(block, cap)) with one prompt awaiting."""
++    monkeypatch.setenv("VLLM_MIXED_PREFILL_CHUNK", "64")
++    scheduler = create_scheduler()
++    _decoder(scheduler)
++    (new,) = create_requests(num_requests=1, num_tokens=200, req_ids=["new"])
++    scheduler.add_request(new)
++    output = scheduler.schedule()
++    assert output.num_scheduled_tokens[new.request_id] == 64
++
++
++def test_off_by_default(monkeypatch):
++    monkeypatch.delenv("VLLM_MIXED_PREFILL_CHUNK", raising=False)
++    scheduler = create_scheduler()
++    decoder_id = _decoder(scheduler)
++    (new,) = create_requests(num_requests=1, num_tokens=200, req_ids=["new"])
++    scheduler.add_request(new)
++    output = scheduler.schedule()
++    assert output.num_scheduled_tokens[decoder_id] == 1
++    assert output.num_scheduled_tokens[new.request_id] == 200
+diff --git a/tests/v1/e2e/spec_decode/mtp/_correctness.py b/tests/v1/e2e/spec_decode/mtp/_correctness.py
+index dd6d003d39..ce922ac18a 100644
+--- a/tests/v1/e2e/spec_decode/mtp/_correctness.py
++++ b/tests/v1/e2e/spec_decode/mtp/_correctness.py
+@@ -24,6 +24,8 @@ def check_mtp_correctness(
+     mm_enabled: bool,
+     expected_accuracy_threshold: float,
+     vllm_runner,
++    extra_speculative_config: dict[str, Any] | None = None,
++    spec_llm_kwargs: dict[str, Any] | None = None,
+ ):
+     """Compare the outputs of a original LLM and a speculative LLM
+     which should be the same when using MTP speculative decoding. Due to some variance
+@@ -74,6 +76,8 @@ def check_mtp_correctness(
+         if draft_model is not None:
+             speculative_config["model"] = draft_model
+             speculative_config["num_speculative_tokens"] = 2
++        if extra_speculative_config is not None:
++            speculative_config.update(extra_speculative_config)
+ 
+         with vllm_runner(
+             model_name,
+@@ -85,6 +89,7 @@ def check_mtp_correctness(
+             enable_chunked_prefill=None,
+             compilation_config=CompilationConfig(),
+             **extra_kwargs,
++            **(spec_llm_kwargs or {}),
+         ) as spec_runner:
+             # MTP supports async scheduling by default.
+             has_async = (
+diff --git a/tests/v1/e2e/spec_decode/mtp/qwen3_5/test_mtp.py b/tests/v1/e2e/spec_decode/mtp/qwen3_5/test_mtp.py
+index 03ad067557..4a1e10d3bd 100644
+--- a/tests/v1/e2e/spec_decode/mtp/qwen3_5/test_mtp.py
++++ b/tests/v1/e2e/spec_decode/mtp/qwen3_5/test_mtp.py
+@@ -1,9 +1,8 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+-
+ import json
+ from pathlib import Path
+-from typing import TYPE_CHECKING
++from typing import TYPE_CHECKING, Any
+ 
+ import pytest
+ import torch
+@@ -182,15 +181,31 @@ def test_multi_module_mtp_reused_slot_has_only_current_request_inputs(
+ 
+ 
+ @pytest.mark.parametrize(
+-    ["model_setup", "mm_enabled", "expected_accuracy_threshold"],
++    [
++        "model_setup",
++        "mm_enabled",
++        "expected_accuracy_threshold",
++        "extra_spec_config",
++        "spec_llm_kwargs",
++    ],
+     [
+         (
+             ("mtp", "Qwen/Qwen3.5-0.8B-Base", 1, None),
+             False,
+             0.20,
++            None,
++            None,
+         ),  # hybrid + MTP, ref: ~34%-35%
++        (
++            ("mtp", "Qwen/Qwen3.5-0.8B-Base", 1, None),
++            False,
++            0.0,  # GSM8K is covered above; one request at a time is slow
++            {"num_speculative_tokens": 3, "ngram_lookup": True},
++            # The lookup only runs for single-request batches.
++            {"max_num_seqs": 1},
++        ),
+     ],
+-    ids=["qwen3_5-hybrid"],
++    ids=["qwen3_5-hybrid", "qwen3_5-hybrid-ngram-lookup"],
+ )
+ @single_gpu_only
+ def test_mtp_correctness(
+@@ -199,6 +214,8 @@ def test_mtp_correctness(
+     model_setup: tuple[str, str, int, str | None],
+     mm_enabled: bool,
+     expected_accuracy_threshold: float,
++    extra_spec_config: dict[str, Any] | None,
++    spec_llm_kwargs: dict[str, Any] | None,
+     vllm_runner,
+ ):
+     check_mtp_correctness(
+@@ -208,6 +225,8 @@ def test_mtp_correctness(
+         mm_enabled,
+         expected_accuracy_threshold,
+         vllm_runner,
++        extra_speculative_config=extra_spec_config,
++        spec_llm_kwargs=spec_llm_kwargs,
+     )
+ 
+ 
+diff --git a/tests/v1/spec_decode/test_ngram_gpu.py b/tests/v1/spec_decode/test_ngram_gpu.py
+index 22d656e37c..041255d4f8 100644
+--- a/tests/v1/spec_decode/test_ngram_gpu.py
++++ b/tests/v1/spec_decode/test_ngram_gpu.py
+@@ -10,6 +10,7 @@ recent) match inside the active context.
+ 
+ from __future__ import annotations
+ 
++import os
+ from types import SimpleNamespace
+ 
+ import pytest
+@@ -25,13 +26,24 @@ from vllm.platforms import current_platform
+ from vllm.v1.worker.gpu.spec_decode.ngram.speculator import NgramGPUSpeculator
+ from vllm.v1.worker.gpu.states import RequestState
+ 
+-if not (current_platform.is_cuda_alike() or current_platform.is_xpu()):
++# Triton's interpreter (TRITON_INTERPRET=1) runs the kernels on CPU tensors,
++# so these tests also run on a machine without a GPU.
++_INTERPRET = os.environ.get("TRITON_INTERPRET") == "1"
++if not (current_platform.is_cuda_alike() or current_platform.is_xpu() or _INTERPRET):
+     pytest.skip(
+-        "CUDA required for NgramGPUSpeculator tests",
++        "CUDA, or TRITON_INTERPRET=1, required for the n-gram tests",
+         allow_module_level=True,
+     )
+ 
+-DEVICE = torch.device(current_platform.device_type)
++DEVICE = torch.device("cpu" if _INTERPRET else current_platform.device_type)
++
++
++class _NullEvent:
++    """Stand-in for torch.cuda.Event on the CPU (interpreter) runs."""
++
++    def record(self) -> None: ...
++
++    def synchronize(self) -> None: ...
+ 
+ 
+ def _make_vllm_config(
+@@ -66,8 +78,20 @@ def _make_vllm_config(
+ 
+ def _make_request_state(cfg: VllmConfig) -> RequestState:
+     assert cfg.speculative_config is not None
++    num_reqs = cfg.scheduler_config.max_num_seqs
++    if _INTERPRET:
++        # The real RequestState pins its host buffers, which needs a driver.
++        # The lookup reads only these two dense device tensors.
++        return SimpleNamespace(
++            all_token_ids=SimpleNamespace(
++                gpu=torch.zeros(
++                    (num_reqs, cfg.model_config.max_model_len), dtype=torch.int32
++                )
++            ),
++            total_len=SimpleNamespace(gpu=torch.zeros(num_reqs, dtype=torch.int32)),
++        )
+     return RequestState(
+-        max_num_reqs=cfg.scheduler_config.max_num_seqs,
++        max_num_reqs=num_reqs,
+         max_model_len=cfg.model_config.max_model_len,
+         max_num_batched_tokens=cfg.scheduler_config.max_num_batched_tokens,
+         num_speculative_steps=cfg.speculative_config.num_speculative_tokens,
+@@ -101,6 +125,7 @@ def _propose(
+     num_sampled: list[int] | None = None,
+     last_sampled: list[int] | None = None,
+     slots: list[int] | None = None,
++    dummy_run: bool = False,
+ ) -> list[list[int]]:
+     """Place each batch row at a request slot and run propose().
+ 
+@@ -146,6 +171,7 @@ def _propose(
+         temperature=torch.zeros(B, dtype=torch.float32, device=DEVICE),
+         seeds=torch.zeros(B, dtype=torch.int64, device=DEVICE),
+         dp_sync_state=None,
++        dummy_run=dummy_run,
+     )
+     return drafts.cpu().tolist()
+ 
+@@ -191,7 +217,7 @@ def test_picks_longest_match_among_2_3_4_grams():
+ def test_picks_rightmost_when_multiple_matches(max_model_len):
+     """Pick the last valid match across blocks, ignoring trailing tokens."""
+     spec = _make_speculator(min_n=3, max_n=3, k=2, max_model_len=max_model_len)
+-    padding = [0] * (spec.block_l - 5) if spec.n_blocks > 1 else []
++    padding = [0] * (spec.lookup.block_l - 5) if spec.lookup.n_blocks > 1 else []
+     row = [1, 2, 3, 100] + padding + [1, 2, 3, 200, 1, 2, 3, 300, 1, 2, 3]
+     drafts = _propose(spec, [row + [1, 2, 3, 999, 1, 2, 3]], seq_lens=[len(row)])
+     assert drafts == [[300, 1]]
+@@ -275,3 +301,319 @@ def test_construction_validates_speculative_config():
+     # No-op hooks must not raise.
+     spec.init_cudagraph_manager(None)
+     spec.capture()
++
++
++@pytest.mark.parametrize(
++    ("k", "expected"), [(2, [True, False, False]), (4, [False] * 3)]
++)
++def test_lookup_reports_full_length_matches(k, expected):
++    """has_match is set only where all k drafts were copied from the context."""
++    spec = _make_speculator(min_n=2, max_n=2, k=k)
++    rows = [[1, 2, 3, 1, 2], [4, 5, 6], [1, 2, 3, 1, 2]]
++    _propose(spec, rows, num_sampled=[1, 1, 0])
++    assert spec.lookup.has_match[:3].tolist() == expected
++
++
++class _FakeMTPPropose:
++    """Stands in for the MTP chain: records the draft steps it would run."""
++
++    def __init__(self, fill: int):
++        self.fill = fill
++        self.draft_steps: list[int] = []
++
++    def install(self, monkeypatch) -> None:
++        from vllm.v1.worker.gpu.spec_decode.target_dependent_ar.speculator import (
++            TargetDependentARSpeculator,
++        )
++
++        def propose(speculator, input_batch, *args, **kwargs):
++            k = speculator.num_speculative_steps
++            self.draft_steps.append(speculator.num_draft_steps(k))
++            drafts = speculator.draft_tokens[: input_batch.num_reqs]
++            drafts.fill_(self.fill)
++            return drafts
++
++        monkeypatch.setattr(TargetDependentARSpeculator, "propose", propose)
++
++
++def _make_ngram_mtp(min_n: int, max_n: int, k: int):
++    from vllm.v1.worker.gpu.spec_decode.mtp.speculator import NgramMTPSpeculator
++    from vllm.v1.worker.gpu.spec_decode.ngram.speculator import NgramLookup
++
++    ngram = _make_speculator(min_n=min_n, max_n=max_n, k=k)
++    speculator = object.__new__(NgramMTPSpeculator)
++    speculator.num_speculative_steps = k
++    speculator.req_states = ngram.req_states
++    speculator.max_num_reqs = ngram.max_num_reqs
++    speculator.draft_tokens = torch.zeros(
++        (ngram.max_num_reqs, k), dtype=torch.int64, device=DEVICE
++    )
++    speculator.ngram = NgramLookup(
++        min_n, max_n, k, ngram.max_num_reqs, ngram.max_model_len, DEVICE
++    )
++    speculator.matched_cpu = torch.zeros(
++        1, dtype=torch.bool, pin_memory=DEVICE.type == "cuda"
++    )
++    speculator.matched_event = (
++        torch.cuda.Event() if DEVICE.type == "cuda" else _NullEvent()
++    )
++    speculator.wait_for_lookup = False
++    speculator.draft_logits = None
++    return speculator
++
++
++@pytest.mark.parametrize(
++    ("rows", "expected_drafts", "expected_steps"),
++    [
++        # A full match: copied drafts, only the MTP draft prefill runs.
++        ([[1, 2, 3, 1, 2, 3, 1, 2]], [[3, 1, 2]], [1]),
++        # No match: the MTP chain runs in full.
++        ([[4, 5, 6]], [[9, 9, 9]], [3]),
++        # A partial copy (2 of 3 tokens) falls back to MTP.
++        ([[1, 2, 1, 2]], [[9, 9, 9]], [3]),
++        # More than one request: MTP alone, no lookup.
++        ([[1, 2, 3, 1, 2]] * 2, [[9, 9, 9]] * 2, [3]),
++    ],
++)
++def test_ngram_mtp_copies_and_skips_for_a_single_request(
++    monkeypatch, rows, expected_drafts, expected_steps
++):
++    fake = _FakeMTPPropose(fill=9)
++    fake.install(monkeypatch)
++    speculator = _make_ngram_mtp(min_n=2, max_n=2, k=3)
++    drafts = _propose(speculator, rows, last_sampled=[9] * len(rows))
++    assert drafts == expected_drafts
++    assert fake.draft_steps == expected_steps
++
++
++def test_ngram_mtp_dummy_run_neither_looks_up_nor_skips(monkeypatch):
++    """A dummy run (profiling, cudagraph capture) is plain MTP."""
++    fake = _FakeMTPPropose(fill=9)
++    fake.install(monkeypatch)
++    speculator = _make_ngram_mtp(min_n=2, max_n=2, k=3)
++
++    def no_lookup(*args):
++        raise AssertionError("a dummy run must not look up")
++
++    monkeypatch.setattr(speculator.ngram, "lookup", no_lookup)
++    drafts = _propose(
++        speculator, [[1, 2, 3, 1, 2, 3, 1, 2]], last_sampled=[9], dummy_run=True
++    )
++    assert drafts == [[9, 9, 9]]
++    assert fake.draft_steps == [3]
++    assert speculator.wait_for_lookup is False
++
++
++def test_ngram_mtp_gives_matched_copies_one_hot_draft_logits(monkeypatch):
++    """With draft logits cached, a copied draft becomes a certain pick there."""
++    vocab = 32
++    fake = _FakeMTPPropose(fill=9)
++    fake.install(monkeypatch)
++    speculator = _make_ngram_mtp(min_n=2, max_n=2, k=3)
++    speculator.draft_logits = SimpleNamespace(
++        values=torch.full((speculator.max_num_reqs, 3, vocab), -1.0, device=DEVICE),
++        row_mapping=None,
++    )
++    # Slot 1 holds the context; slot 0 stays as allocated.
++    rows = [[1, 2, 3, 1, 2, 3, 1, 2]]
++    drafts = _propose(speculator, rows, last_sampled=[9], slots=[1])
++    assert drafts == [[3, 1, 2]]
++    values = speculator.draft_logits.values
++    assert values[1].argmax(-1).tolist() == [3, 1, 2]
++    # Logits, not probabilities: 0 on the copied token, -inf everywhere else.
++    assert torch.equal(values[1].max(-1).values, torch.zeros(3, device=DEVICE))
++    assert torch.equal(
++        values[1].min(-1).values, torch.full((3,), float("-inf"), device=DEVICE)
++    )
++    assert (values[0] == -1.0).all()
++
++
++def test_ngram_mtp_without_a_match_leaves_the_draft_logits_alone(monkeypatch):
++    fake = _FakeMTPPropose(fill=9)
++    fake.install(monkeypatch)
++    speculator = _make_ngram_mtp(min_n=2, max_n=2, k=3)
++    speculator.draft_logits = SimpleNamespace(
++        values=torch.randn(speculator.max_num_reqs, 3, 8, device=DEVICE),
++        row_mapping=None,
++    )
++    before = speculator.draft_logits.values.clone()
++    drafts = _propose(speculator, [[4, 5, 6]], last_sampled=[9])
++    assert drafts == [[9, 9, 9]]
++    assert torch.equal(speculator.draft_logits.values, before)
++
++
++def test_num_draft_steps_gates_the_multi_step_decode(monkeypatch):
++    """The real propose() runs the decode steps only for a full-length round.
++
++    The prefill and the input preparation are stubbed; what is under test is
++    the wiring: `num_draft_steps` is asked once, after the draft prefill, and
++    its answer is what the multi-step decode receives.
++    """
++    import vllm.v1.worker.gpu.spec_decode.target_dependent_ar.speculator as tdas
++
++    class Stand(tdas.TargetDependentARSpeculator):
++        def __init__(self, steps):
++            self.num_speculative_steps = steps
++            self.draft_tokens = torch.zeros(
++                (4, steps), dtype=torch.int64, device=DEVICE
++            )
++            self.hidden_states = torch.zeros((16, 8), device=DEVICE)
++            self.input_buffers = SimpleNamespace(input_ids=torch.zeros(16))
++            self.max_num_reqs = 4
++            self.last_token_indices = torch.zeros(4, dtype=torch.int64, device=DEVICE)
++            self.current_draft_step = torch.zeros(1, dtype=torch.int32, device=DEVICE)
++            # `max_model_len` is read from the model config.
++            self.vllm_config = SimpleNamespace(
++                model_config=SimpleNamespace(max_model_len=64),
++                parallel_config=SimpleNamespace(),
++            )
++            self.draft_max_seq_len = 0
++            self.prefill_cudagraph_manager = None
++            self.pcp_manager = None
++            self.dp_size, self.dp_rank = 1, 0
++            self.decision = steps
++            self.calls = []
++
++        def _copy_request_inputs(self, *args, **kwargs): ...
++        def load_draft_model(self, target_model, target_attn_layer_names): ...
++        def _build_drafter_attn_metadata(self, *args, **kwargs): ...
++        def _prepare_eplb_forward(self, *args): ...
++        def num_draft_steps(self, num_speculative_tokens):
++            return self.decision
++
++        def on_prefill_begin(self, num_reqs): ...
++        def on_prefill_end(self, num_reqs):
++            self.calls.append("prefill")
++
++        def _prefill(self, *args, **kwargs): ...
++        def _run_multi_step_decode(self, *args):
++            self.calls.append(("decode", args[-1]))
++
++    monkeypatch.setattr(tdas, "prepare_prefill_inputs", lambda *args, **kwargs: None)
++    monkeypatch.setattr(
++        tdas,
++        "dispatch_cg_and_sync_dp",
++        lambda *args, **kwargs: (SimpleNamespace(cg_mode=None, num_tokens=2), None),
++    )
++    monkeypatch.setattr(
++        tdas, "get_uniform_decode_token_count", lambda *args, **kwargs: None
++    )
++    batch = SimpleNamespace(
++        num_reqs=1,
++        num_tokens=2,
++        num_tokens_after_padding=2,
++        num_scheduled_tokens=torch.tensor([2]),
++        seq_lens_cpu_upper_bound=torch.tensor([10]),
++        idx_mapping=torch.tensor([0]),
++        decode_graph_eligible=False,
++    )
++
++    def run(stand):
++        return stand.propose(
++            batch,
++            None,
++            None,
++            torch.zeros(2, 8, device=DEVICE),
++            None,
++            torch.tensor([1], dtype=torch.int32),
++            torch.tensor([0], dtype=torch.int32),
++            torch.zeros(4, dtype=torch.int64),
++            torch.zeros(4, dtype=torch.int32),
++            torch.zeros(4),
++            torch.zeros(4, dtype=torch.int64),
++            skip_attn_for_dummy_run=True,
++        )
++
++    stand = Stand(steps=4)
++    run(stand)
++    assert stand.calls == ["prefill", ("decode", 4)]
++
++    stand = Stand(steps=4)
++    stand.decision = 1
++    out = run(stand)
++    assert stand.calls == ["prefill"], "a one-step round skips the decode"
++    assert out.shape == (1, 4) and not out.any(), "stale slots are left to the caller"
++
++
++def test_copied_drafts_get_one_hot_draft_logits():
++    """Matched requests get q = 1 on their copied tokens; nothing else moves."""
++    from vllm.v1.worker.gpu.spec_decode.ngram.speculator import (
++        write_one_hot_draft_logits,
++    )
++
++    torch.manual_seed(0)
++    vocab, reqs, steps = 16, 4, 2
++    idx = torch.arange(reqs, dtype=torch.int64, device=DEVICE)
++    drafts = torch.randint(0, vocab, (reqs, steps), device=DEVICE)
++
++    # Replicated cache: a request's row is its request state.
++    has_match = torch.tensor([True, False, True, False], device=DEVICE)
++    draft_logits = torch.randn(reqs, steps, vocab, device=DEVICE)
++    stale = draft_logits.clone()
++    write_one_hot_draft_logits(draft_logits, None, idx, has_match, drafts)
++    for row in (0, 2):
++        probs = torch.softmax(draft_logits[row], dim=-1)
++        assert torch.equal(probs.max(dim=-1).values, torch.ones(steps, device=DEVICE))
++        assert probs.argmax(-1).tolist() == drafts[row].tolist()
++    assert torch.equal(draft_logits[~has_match], stale[~has_match])
++
++    # Sharded cache: only the requests this rank keeps a row for are written.
++    row_mapping = torch.tensor([0, -1, 1, -1], dtype=torch.int32, device=DEVICE)
++    sharded = torch.randn(2, steps, vocab, device=DEVICE)
++    stale = sharded.clone()
++    write_one_hot_draft_logits(sharded, row_mapping, idx, has_match, drafts)
++    assert sharded[0].argmax(-1).tolist() == drafts[0].tolist()
++    assert sharded[1].argmax(-1).tolist() == drafts[2].tolist()
++    assert torch.equal(sharded[0].max(-1).values, torch.zeros(steps, device=DEVICE))
++
++
++@pytest.mark.skipif(DEVICE.type != "cuda", reason="needs a GPU: too slow interpreted")
++def test_copied_drafts_stay_exact_under_probabilistic_verification():
++    """One-hot draft logits for copies: accepted with p(token), output ~ p."""
++    from vllm.v1.worker.gpu.spec_decode.draft_logits import DraftLogitsCache
++    from vllm.v1.worker.gpu.spec_decode.ngram.speculator import (
++        write_one_hot_draft_logits,
++    )
++    from vllm.v1.worker.gpu.spec_decode.rejection_sampler_utils import (
++        rejection_sample,
++    )
++
++    torch.manual_seed(0)
++    vocab, trials, copied = 16, 200_000, 3
++    target = torch.randn(vocab, device=DEVICE)
++    cache = DraftLogitsCache(
++        trials, 1, vocab, dtype=torch.float32, fill=-1.0, device=DEVICE
++    )
++    stale = torch.randn(trials, 1, vocab, device=DEVICE)
++    cache.values.copy_(stale)
++    has_match = torch.arange(trials, device=DEVICE) % 2 == 0
++    idx = torch.arange(trials, dtype=torch.int64, device=DEVICE)
++    drafts = torch.full((trials, 1), copied, dtype=torch.int64, device=DEVICE)
++    write_one_hot_draft_logits(cache.values, cache.row_mapping, idx, has_match, drafts)
++    assert torch.equal(cache.values[~has_match], stale[~has_match])
++
++    rows = has_match.nonzero().squeeze(1)
++    n = rows.numel()
++    draft_sampled = torch.zeros(n, 2, dtype=torch.int64, device=DEVICE)
++    draft_sampled[:, 1] = copied
++    sampled, num_sampled = rejection_sample(
++        target.expand(2 * n, -1).contiguous(),
++        cache,
++        draft_sampled.view(-1),
++        torch.arange(n + 1, dtype=torch.int32, device=DEVICE) * 2,
++        torch.arange(2 * n, dtype=torch.int32, device=DEVICE),
++        rows.int(),
++        rows.int().repeat_interleave(2),
++        torch.arange(2, dtype=torch.int32, device=DEVICE).repeat(n),
++        torch.ones(trials, device=DEVICE),
++        torch.arange(trials, dtype=torch.int64, device=DEVICE),
++        1,
++    )
++    p = torch.softmax(target, dim=0)
++    accept_rate = (num_sampled == 2).float().mean().item()
++    sigma = (p[copied].item() * (1 - p[copied].item()) / n) ** 0.5
++    assert abs(accept_rate - p[copied].item()) < 6 * sigma
++    counts = torch.bincount(sampled[:, 0], minlength=vocab).float()
++    expected = p * n
++    chi2 = ((counts - expected) ** 2 / expected).sum().item()
++    assert chi2 < (vocab - 1) + 10 * (2 * (vocab - 1)) ** 0.5
+diff --git a/tests/v1/spec_decode/test_ngram_mtp_config.py b/tests/v1/spec_decode/test_ngram_mtp_config.py
+new file mode 100644
+index 0000000000..47e63771f3
+--- /dev/null
++++ b/tests/v1/spec_decode/test_ngram_mtp_config.py
+@@ -0,0 +1,172 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""`ngram_lookup`: MTP drafting with an n-gram lookup in front of it.
++
++CPU only: these tests cover the configuration side, i.e. which speculator the
++setting selects, the lookup window it resolves and what it refuses.
++"""
++
++import json
++from types import SimpleNamespace
++
++import pytest
++
++from vllm.config import (
++    ModelConfig,
++    ParallelConfig,
++    SchedulerConfig,
++    SpeculativeConfig,
++    VllmConfig,
++)
++from vllm.utils.import_utils import resolve_obj_by_qualname
++from vllm.v1.worker.gpu.spec_decode.mtp.config import (
++    MTPSpeculatorConfig,
++    NgramMTPSpeculatorConfig,
++)
++
++NGRAM_MTP = "vllm.v1.worker.gpu.spec_decode.mtp.speculator.NgramMTPSpeculator"
++
++
++def _target(tmp_path) -> ModelConfig:
++    """A tiny causal-LM checkpoint; an MTP drafter is read from its target."""
++    config = dict(
++        architectures=["Qwen3ForCausalLM"],
++        model_type="qwen3",
++        hidden_size=64,
++        intermediate_size=128,
++        num_attention_heads=4,
++        num_hidden_layers=1,
++        num_key_value_heads=2,
++        vocab_size=256,
++        max_position_embeddings=512,
++        rms_norm_eps=1e-6,
++        rope_theta=10000.0,
++        torch_dtype="bfloat16",
++    )
++    (tmp_path / "config.json").write_text(json.dumps(config))
++    return ModelConfig(
++        model=str(tmp_path), tokenizer_mode="skip", max_model_len=256, dtype="bfloat16"
++    )
++
++
++def _mtp(tmp_path, **kwargs) -> SpeculativeConfig:
++    return SpeculativeConfig(
++        method="mtp",
++        num_speculative_tokens=kwargs.pop("num_speculative_tokens", 4),
++        target_model_config=_target(tmp_path),
++        target_parallel_config=kwargs.pop("target_parallel_config", ParallelConfig()),
++        **kwargs,
++    )
++
++
++def test_ngram_lookup_selects_the_ngram_mtp_speculator(tmp_path):
++    spec = _mtp(tmp_path, ngram_lookup=True, prompt_lookup_min=12, prompt_lookup_max=16)
++    assert isinstance(spec.speculator_config, NgramMTPSpeculatorConfig)
++    assert spec.speculator_config.speculator_class == NGRAM_MTP
++    # The lookup reads the request's whole token history.
++    assert spec.speculator_config.prefer_dense_token_history
++    assert (spec.prompt_lookup_min, spec.prompt_lookup_max) == (12, 16)
++    # The speculator takes the request states, so `init_speculator` passes them.
++    speculator_cls = resolve_obj_by_qualname(spec.speculator_config.speculator_class)
++    assert "req_states" in __import__("inspect").signature(speculator_cls).parameters
++
++
++def test_a_config_stand_without_the_lookup_attribute_keeps_the_mtp_speculator():
++    """Upstream's tests specialize stand-in configs: no lookup attribute is
++    no lookup, and a multi-module drafter stays one whatever the lookup says."""
++    spec = SimpleNamespace(method="mtp", use_multi_module_mtp=lambda: False)
++    assert MTPSpeculatorConfig.specialize(spec) is MTPSpeculatorConfig
++    spec.use_multi_module_mtp = lambda: True
++    spec.ngram_lookup = True
++    assert (
++        MTPSpeculatorConfig.specialize(spec).__name__
++        == "MultiModuleMTPSpeculatorConfig"
++    )
++
++
++def test_plain_mtp_keeps_the_mtp_speculator_and_no_lookup(tmp_path):
++    spec = _mtp(tmp_path)
++    assert type(spec.speculator_config) is MTPSpeculatorConfig
++    assert not spec.speculator_config.prefer_dense_token_history
++    assert (spec.prompt_lookup_min, spec.prompt_lookup_max) == (0, 0)
++
++
++def test_lookup_window_defaults_to_12_16(tmp_path):
++    spec = _mtp(tmp_path, ngram_lookup=True)
++    assert (spec.prompt_lookup_min, spec.prompt_lookup_max) == (12, 16)
++
++
++@pytest.mark.parametrize(
++    ("given", "expected"),
++    [
++        ({"prompt_lookup_min": 8}, (8, 8)),
++        ({"prompt_lookup_max": 8}, (8, 8)),
++        ({"prompt_lookup_min": 5, "prompt_lookup_max": 8}, (5, 8)),
++    ],
++)
++def test_lookup_window_fills_the_missing_bound(tmp_path, given, expected):
++    spec = _mtp(tmp_path, ngram_lookup=True, **given)
++    assert (spec.prompt_lookup_min, spec.prompt_lookup_max) == expected
++
++
++def test_lookup_window_min_above_max_is_rejected(tmp_path):
++    with pytest.raises(
++        ValueError, match="prompt_lookup_min=9 must be <= prompt_lookup_max=8"
++    ):
++        _mtp(tmp_path, ngram_lookup=True, prompt_lookup_min=9, prompt_lookup_max=8)
++
++
++def test_ngram_lookup_needs_the_mtp_method(tmp_path):
++    with pytest.raises(
++        ValueError, match="ngram_lookup is only supported with method='mtp'"
++    ):
++        SpeculativeConfig(
++            method="ngram",
++            ngram_lookup=True,
++            prompt_lookup_min=3,
++            prompt_lookup_max=3,
++            num_speculative_tokens=2,
++            target_model_config=_target(tmp_path),
++            target_parallel_config=ParallelConfig(),
++        )
++
++
++def test_ngram_lookup_rejects_adaptive_verification(tmp_path):
++    with pytest.raises(
++        ValueError, match="incompatible with enable_adaptive_verification"
++    ):
++        _mtp(tmp_path, ngram_lookup=True, enable_adaptive_verification=True)
++
++
++def test_ngram_lookup_rejects_data_parallelism(tmp_path):
++    # Skipping draft forwards on one rank would desync the others.
++    with pytest.raises(ValueError, match="does not support data parallelism"):
++        _mtp(
++            tmp_path,
++            ngram_lookup=True,
++            target_parallel_config=ParallelConfig(data_parallel_size=2),
++        )
++
++
++def test_ngram_lookup_does_not_change_the_compiled_graph(tmp_path):
++    plain = _mtp(tmp_path)
++    lookup = _mtp(tmp_path, ngram_lookup=True)
++    # The lookup changes which draft steps run, not any captured graph.
++    assert lookup.compile_factors() == plain.compile_factors()
++
++
++def test_model_runner_asks_for_dense_token_history_only_with_the_lookup(tmp_path):
++    def dense(ngram_lookup: bool) -> bool:
++        vllm_config = VllmConfig(
++            model_config=_target(tmp_path),
++            scheduler_config=SchedulerConfig.default_factory(
++                max_num_seqs=8, max_model_len=256
++            ),
++            speculative_config=_mtp(tmp_path, ngram_lookup=ngram_lookup),
++        )
++        return bool(
++            vllm_config.speculative_config.speculator_config.prefer_dense_token_history
++        )
++
++    assert dense(True) is True
++    assert dense(False) is False
+diff --git a/vllm/config/speculative.py b/vllm/config/speculative.py
+index ea94117928..93614a2177 100644
+--- a/vllm/config/speculative.py
++++ b/vllm/config/speculative.py
+@@ -550,6 +550,14 @@ class SpeculativeConfig:
+     """Minimum size of ngram token window when using Ngram proposer. Defaults
+     to `prompt_lookup_max` if set, otherwise 5."""
+ 
++    ngram_lookup: bool = False
++    """With method='mtp', draft by copying the tokens that followed the last
++    `prompt_lookup_min` to `prompt_lookup_max` of the context (default 12 to
++    16) where they occur earlier in it, and skip the MTP decode steps. Only
++    a batch of a single request is looked up: the gain comes from skipping
++    those steps, which needs every request to match. Without a match, or with
++    more requests, drafting is MTP alone."""
++
+     # Alternative drafting strategies
+     parallel_drafting: bool | None = None
+     """Deprecated and has no effect. DFlash and DSpark always draft in
+@@ -739,6 +747,7 @@ class SpeculativeConfig:
+             "use_local_argmax_reduction",
+             "prompt_lookup_max",
+             "prompt_lookup_min",
++            "ngram_lookup",
+             "parallel_drafting",
+             "target_model_config",
+             "target_parallel_config",
+@@ -1519,9 +1528,14 @@ class SpeculativeConfig:
+             or issubclass(config_cls, DraftModelSpeculatorConfig)
+         ):
+             self.model = config_cls.default_model(self)
++        lookup_window = (self.prompt_lookup_min, self.prompt_lookup_max)
+         config_cls.configure(self)
+         # The draft checkpoint may have determined the speculator.
+         config_cls = get_speculator_config_class(self)
++        if self.ngram_lookup:
++            # A draft-model speculator's configure() zeroes the lookup
++            # window; the n-gram MTP config resolves it from what was given.
++            self.prompt_lookup_min, self.prompt_lookup_max = lookup_window
+ 
+         for option in _METHOD_SPECIFIC_OPTIONS:
+             if (
+@@ -1534,6 +1548,9 @@ class SpeculativeConfig:
+                 )
+         config_cls.apply_options(self)
+ 
++        if self.ngram_lookup:
++            self._validate_ngram_lookup(config_cls)
++
+         if self.prefill_context_kv_only:
+             if not config_cls.projects_context_kv:
+                 raise ValueError(
+@@ -1571,6 +1588,39 @@ class SpeculativeConfig:
+         so that it follows changes to the fields it depends."""
+         return get_speculator_config_class(self)(self)
+ 
++    def _validate_ngram_lookup(
++        self, config_cls: type[SpeculatorConfig] | None = None
++    ) -> None:
++        """`ngram_lookup` skips draft forwards, so it needs a single-module
++        MTP drafter, the usual verification and one DP rank."""
++        from vllm.v1.worker.gpu.spec_decode.mtp.config import (
++            NgramMTPSpeculatorConfig,
++        )
++
++        method = self.custom_method or self.method
++        if method != "mtp" or self.use_multi_module_mtp():
++            raise ValueError(
++                "ngram_lookup is only supported with method='mtp' and a "
++                f"single-module MTP drafter (method={method!r})."
++            )
++        if config_cls is not None and not issubclass(
++            config_cls, NgramMTPSpeculatorConfig
++        ):
++            raise ValueError(
++                "ngram_lookup is not supported by the drafter's speculator "
++                f"{config_cls.__name__}."
++            )
++        if self.enable_adaptive_verification:
++            raise ValueError(
++                "ngram_lookup is incompatible with enable_adaptive_verification."
++            )
++        if (
++            self.target_parallel_config is not None
++            and self.target_parallel_config.data_parallel_size > 1
++        ):
++            # Skipping draft forwards on one rank would desync the others.
++            raise ValueError("ngram_lookup does not support data parallelism.")
++
+     # Shortcuts for commonly used speculator config properties.
+ 
+     @property
+@@ -1987,6 +2037,10 @@ class SpeculativeConfig:
+                 "are only valid with rejection_sample_method='synthetic'."
+             )
+ 
++        if self.ngram_lookup:
++            # `target_parallel_config` may only be known by now.
++            self._validate_ngram_lookup()
++
+         if self.draft_model_config:
+             self.draft_model_config.verify_with_parallel_config(
+                 self.draft_parallel_config
+diff --git a/vllm/envs.py b/vllm/envs.py
+index b5a83e53bf..d790529769 100644
+--- a/vllm/envs.py
++++ b/vllm/envs.py
+@@ -225,6 +225,9 @@ if TYPE_CHECKING:
+     ] = "relax"
+     VLLM_USE_FUSED_MOE_GROUPED_TOPK: bool = True
+     VLLM_MOE_SKIP_PADDING: bool = True
++    VLLM_MTP_DRAFT_HEAD_PATH: str | None = None
++    VLLM_QWEN4EXP_PP_INT8_HOP: bool = False
++    VLLM_PARSER_SKIP_WITHOUT_TOOLS: bool = False
+     VLLM_STEP5_SHARD_SP_SHARED_EXPERT: bool = False
+     VLLM_KIMI_K3_SHARD_SP_SHARED_EXPERT: bool = False
+     VLLM_KIMI_K3_AUX_ATTN_RES_STREAM: bool = False
+@@ -1748,6 +1751,22 @@ environment_variables: dict[str, Callable[[], Any]] = {
+     # Under DP, TRT-LLM block-FP8/MXFP8 monolithic MoE then takes vLLM's
+     # routing instead of routing from logits; 0 restores the kernel's routing.
+     "VLLM_MOE_SKIP_PADDING": lambda: bool(int(os.getenv("VLLM_MOE_SKIP_PADDING", "1"))),
++    # Qwen4Exp MTP drafter: a packed W4A16 (GPTQ, group 128) copy of the lm_head
++    # the drafter keeps instead of adopting the target's BF16 head. TP=1 only.
++    "VLLM_MTP_DRAFT_HEAD_PATH": lambda: os.getenv("VLLM_MTP_DRAFT_HEAD_PATH"),
++    # Qwen4Exp: move the hidden states between pipeline stages as per-token,
++    # per-stream int8 instead of bf16, half the bytes per hop. Must be set on
++    # every pipeline stage; a stage that receives bf16 while it is set stops.
++    "VLLM_QWEN4EXP_PP_INT8_HOP": lambda: (
++        os.getenv("VLLM_QWEN4EXP_PP_INT8_HOP", "0").lower() in ("1", "true")
++    ),
++    # A request that declares no tools does not run the tool parser: the text
++    # comes back unchanged instead of being consumed into calls the response
++    # builder drops (the client would get content=null). Off = parse regardless,
++    # as upstream does (vllm#67427 is still open).
++    "VLLM_PARSER_SKIP_WITHOUT_TOOLS": lambda: bool(
++        int(os.getenv("VLLM_PARSER_SKIP_WITHOUT_TOOLS", "0"))
++    ),
+     # Step5 SP dense/shared MLPs: opt into TP-sharded weights with AG/RS
+     # instead of replicated weights and local-token computation.
+     "VLLM_STEP5_SHARD_SP_SHARED_EXPERT": lambda: bool(
+diff --git a/vllm/models/qwen4_exp/nvidia/draft_head.py b/vllm/models/qwen4_exp/nvidia/draft_head.py
+new file mode 100644
+index 0000000000..e8a18cc9b0
+--- /dev/null
++++ b/vllm/models/qwen4_exp/nvidia/draft_head.py
+@@ -0,0 +1,126 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""The MTP draft's own W4A16 lm_head (``VLLM_MTP_DRAFT_HEAD_PATH``).
++
++The Qwen4Exp drafter has no head of its own: after loading, its ``lm_head``
++is replaced by the target's BF16 head (``share_target_lm_head``), so every
++draft step pays a full ``vocab_size x hidden_size`` BF16 GEMV. When
++``VLLM_MTP_DRAFT_HEAD_PATH`` names a packed W4A16 copy of the head (int4,
++group 128, symmetric, GPTQ layout), the drafter builds a Marlin W4A16
++``lm_head``, fills it from that file, and the usual
++``process_weights_after_loading`` pass repacks it for the kernel once. The
++head is built only for TP=1.
++"""
++
++import torch
++
++from vllm.logger import init_logger
++from vllm.model_executor.layers.linear import ColumnParallelLinear
++from vllm.model_executor.layers.quantization import QuantizationConfig
++from vllm.model_executor.layers.quantization.auto_gptq import (
++    AutoGPTQConfig,
++    AutoGPTQLinearMethod,
++)
++
++logger = init_logger(__name__)
++
++BITS = 4
++GROUP = 128
++
++
++class QuantDraftHeadConfig(QuantizationConfig):
++    """A config that quantizes every layer it is asked about as a W4A16
++    GPTQ-Marlin linear; used for the draft head only."""
++
++    def get_name(self) -> str:
++        return "auto_gptq"
++
++    def get_supported_act_dtypes(self) -> list[torch.dtype]:
++        return [torch.half, torch.bfloat16]
++
++    @classmethod
++    def get_min_capability(cls) -> int:
++        return 75
++
++    @classmethod
++    def get_config_filenames(cls) -> list[str]:
++        return []
++
++    @classmethod
++    def from_config(cls, config: dict) -> "QuantDraftHeadConfig":
++        raise RuntimeError("QuantDraftHeadConfig is instantiated directly")
++
++    def get_quant_method(self, layer, prefix) -> AutoGPTQLinearMethod:
++        return AutoGPTQLinearMethod(
++            AutoGPTQConfig(
++                weight_bits=BITS,
++                group_size=GROUP,
++                desc_act=False,
++                is_sym=True,
++                lm_head_quantized=True,
++                dynamic={},
++                full_config={},
++            )
++        )
++
++
++def build_quant_draft_head(hidden_size: int, vocab_size: int, prefix: str):
++    """A ``lm_head`` whose packed weights are filled by `load_quant_draft_head`."""
++    return ColumnParallelLinear(
++        hidden_size,
++        vocab_size,
++        bias=False,
++        return_bias=False,
++        quant_config=QuantDraftHeadConfig(),
++        prefix=prefix,
++    )
++
++
++def expected_shapes(hidden_size: int, vocab_size: int) -> dict[str, tuple[int, ...]]:
++    """Shapes of the packed GPTQ tensors of a ``hidden_size x vocab_size`` head."""
++    return {
++        "qweight": (hidden_size // 8, vocab_size),
++        "scales": (hidden_size // GROUP, vocab_size),
++        "qzeros": (hidden_size // GROUP, vocab_size // 8),
++    }
++
++
++def load_quant_draft_head(
++    path: str, lm_head, hidden_size: int, vocab_size: int
++) -> None:
++    """Fill a quantized draft ``lm_head`` from a packed GPTQ file.
++
++    Expected tensors, TP=1, GPTQ layout: ``lm_head.qweight`` int32
++    ``[K // 8, N]``, ``lm_head.scales`` fp16/bf16 ``[K // 128, N]`` and
++    ``lm_head.qzeros`` int32 ``[K // 128, N // 8]`` (a constant zero-point,
++    which the symmetric Marlin kernel ignores), with K = ``hidden_size`` and
++    N = ``vocab_size``.
++    """
++    from safetensors import safe_open
++
++    if getattr(lm_head, "tp_size", 1) != 1:
++        raise NotImplementedError(
++            "VLLM_MTP_DRAFT_HEAD_PATH supports TP=1 only "
++            f"(lm_head tp_size={lm_head.tp_size})."
++        )
++    with safe_open(path, framework="pt", device="cpu") as f:
++        keys = set(f.keys())
++        for name, shape in expected_shapes(hidden_size, vocab_size).items():
++            key = f"lm_head.{name}"
++            if key not in keys:
++                raise ValueError(f"{path}: missing tensor {key!r}")
++            tensor = f.get_tensor(key)
++            if tuple(tensor.shape) != shape:
++                raise ValueError(
++                    f"{path}: {key} has shape {tuple(tensor.shape)}, "
++                    f"expected {shape} for in={hidden_size}, out={vocab_size}"
++                )
++            param = getattr(lm_head, name)
++            param.data.copy_(tensor.to(dtype=param.dtype, device=param.device))
++            logger.info(
++                "MTP draft head: loaded %s shape=%s dtype=%s device=%s",
++                key,
++                tuple(tensor.shape),
++                param.dtype,
++                param.device,
++            )
+diff --git a/vllm/models/qwen4_exp/nvidia/model.py b/vllm/models/qwen4_exp/nvidia/model.py
+index a4ebedfa37..c135fa921a 100644
+--- a/vllm/models/qwen4_exp/nvidia/model.py
++++ b/vllm/models/qwen4_exp/nvidia/model.py
+@@ -14,6 +14,7 @@ from vllm.config import VllmConfig
+ from vllm.config.kernel import NATIVE_MEGA_MOE_BACKENDS
+ from vllm.distributed import get_pp_group
+ from vllm.forward_context import get_forward_context, is_forward_context_available
++from vllm.logger import init_logger
+ from vllm.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
+ from vllm.model_executor.layers.logits_processor import LogitsProcessor
+ from vllm.model_executor.layers.mamba.gdn.qwen_gdn_linear_attn import (
+@@ -90,12 +91,16 @@ from .low_latency_gemm import enable_qwen4_exp_low_latency_gemm
+ from .mega_moe import Qwen4ExpMegaMoeBlock
+ from .ops.cute_dsl.hc_down_silu import request_hc_down_silu_warmup
+ from .ple_layer import Qwen4ExpPLELayer
++from .pp_hop import HIDDEN_SCALE, HIDDEN_STATES, dequantize, enabled, quantize
++from .precision import apply_router_precision
+ from .qsa import Qwen4ExpQSAAttention
+ 
+ # Transformers v5.18 renamed `qwen_sparse_attention` to `indexed_attention`
+ # TODO: Delete qwen_... once Transformers 5.18.0 is the minimum required version.
+ _QSA_LAYER_TYPES = ("qwen_sparse_attention", "indexed_attention")
+ 
++logger = init_logger(__name__)
++
+ 
+ def without_modelopt_fp4(
+     quant_config: QuantizationConfig | None,
+@@ -189,6 +194,7 @@ class Qwen4ExpSparseMoeBlock(Qwen3NextSparseMoeBlock):
+             self.experts.moe_config.skip_final_all_reduce = False
+         config = vllm_config.model_config.hf_text_config
+         self.n_shared_experts = int(config.shared_expert_intermediate_size > 0)
++        apply_router_precision(self.gate)
+ 
+ 
+ def get_qsa_topk_buffer_width(config: Qwen4ExpTextConfig) -> int:
+@@ -424,10 +430,22 @@ class Qwen4ExpMixtureOfExperts(MixtureOfExperts):
+ class Qwen4ExpModel(nn.Module):
+     hf_to_vllm_mapper = Qwen3_5Model.hf_to_vllm_mapper | _EXTRA_WEIGHTS_MAPPER
+ 
++    # Class-level fallbacks, so an instance built without __init__ (a unit
++    # test's stand) takes the bf16 handoff path.
++    _pp_int8_hop: bool = False
++    _pp_hop_dtype: torch.dtype | None = None
++
+     def __init__(self, *, vllm_config: VllmConfig, prefix: str = "") -> None:
+         super().__init__()
+         config: Qwen4ExpTextConfig = vllm_config.model_config.hf_text_config
+         self.config = config
++        self._pp_int8_hop = enabled()
++        self._pp_hop_dtype = vllm_config.model_config.dtype
++        if self._pp_int8_hop:
++            logger.info_once(
++                "Qwen4Exp PP int8 handoff ACTIVE (hop bytes halved; every "
++                "pipeline stage must set VLLM_QWEN4EXP_PP_INT8_HOP=1)"
++            )
+         self.num_redundant_experts = (
+             vllm_config.parallel_config.eplb_config.num_redundant_experts
+         )
+@@ -480,9 +498,14 @@ class Qwen4ExpModel(nn.Module):
+             enable_eplb=vllm_config.parallel_config.enable_eplb,
+         )
+         intermediate_size = config.hidden_size * config.hc_count
+-        self.make_empty_intermediate_tensors = make_empty_intermediate_tensors_factory(
+-            ["hidden_states"], intermediate_size
+-        )
++        if self._pp_int8_hop:
++            self.make_empty_intermediate_tensors = self._make_int8_intermediate_tensors
++        else:
++            self.make_empty_intermediate_tensors = (
++                make_empty_intermediate_tensors_factory(
++                    ["hidden_states"], intermediate_size
++                )
++            )
+ 
+         self.hyper_connection_mixer: GatedResidual | None
+         if get_pp_group().is_last_rank:
+@@ -554,6 +577,26 @@ class Qwen4ExpModel(nn.Module):
+             raise RuntimeError("PLE inputs were not prepared")
+         ple.start_prefetch(input_ids, query_start_loc, ngram_context)
+ 
++    def _make_int8_intermediate_tensors(
++        self, batch_size: int, dtype: torch.dtype, device: torch.device
++    ) -> IntermediateTensors:
++        """Handoff buffers under ``VLLM_QWEN4EXP_PP_INT8_HOP``: the hidden
++        states as int8, plus a float32 scale per token and hc stream."""
++        return IntermediateTensors(
++            {
++                HIDDEN_STATES: torch.zeros(
++                    (batch_size, self.config.hidden_size * self.config.hc_count),
++                    dtype=torch.int8,
++                    device=device,
++                ),
++                HIDDEN_SCALE: torch.zeros(
++                    (batch_size, self.config.hc_count),
++                    dtype=torch.float32,
++                    device=device,
++                ),
++            }
++        )
++
+     def forward(
+         self,
+         input_ids: torch.Tensor | None,
+@@ -588,7 +631,21 @@ class Qwen4ExpModel(nn.Module):
+         else:
+             if intermediate_tensors is None:
+                 raise ValueError("pipeline stage requires intermediate tensors")
+-            hidden_states = intermediate_tensors["hidden_states"]
++            if self._pp_int8_hop:
++                hidden_q = intermediate_tensors[HIDDEN_STATES]
++                if hidden_q.dtype != torch.int8 or (
++                    HIDDEN_SCALE not in intermediate_tensors.tensors
++                ):
++                    raise RuntimeError(
++                        "VLLM_QWEN4EXP_PP_INT8_HOP is set on this stage but the "
++                        "received handoff is not int8+scaled: set the env on "
++                        "EVERY pipeline stage"
++                    )
++                hidden_states = dequantize(
++                    hidden_q, intermediate_tensors[HIDDEN_SCALE], self._pp_hop_dtype
++                )
++            else:
++                hidden_states = intermediate_tensors["hidden_states"]
+ 
+         full_num_tokens = positions.shape[-1]
+         block_output = None
+@@ -654,7 +711,12 @@ class Qwen4ExpModel(nn.Module):
+                 hidden_states = last_layer.mlp_hyper_connection.combine(
+                     hidden_states, block_output, injection
+                 )
+-            return IntermediateTensors({"hidden_states": hidden_states})
++            intermediate = {HIDDEN_STATES: hidden_states}
++            if self._pp_int8_hop:
++                intermediate[HIDDEN_STATES], intermediate[HIDDEN_SCALE] = quantize(
++                    hidden_states, self.config.hc_count
++                )
++            return IntermediateTensors(intermediate)
+ 
+         # The final mixer consumes the last pending combine and returns both
+         # the sampled single stream and the materialized multi-stream state.
+diff --git a/vllm/models/qwen4_exp/nvidia/mtp.py b/vllm/models/qwen4_exp/nvidia/mtp.py
+index 6c5026b0ae..346ba2c878 100644
+--- a/vllm/models/qwen4_exp/nvidia/mtp.py
++++ b/vllm/models/qwen4_exp/nvidia/mtp.py
+@@ -24,6 +24,7 @@ from vllm import envs
+ from vllm.config import VllmConfig, replace, set_current_vllm_config
+ from vllm.forward_context import get_forward_context, is_forward_context_available
+ from vllm.kernels.triton.fused_pre_fc_norms import fused_pre_fc_norms_split
++from vllm.logger import init_logger
+ from vllm.model_executor.layers.layernorm import GemmaRMSNorm
+ from vllm.model_executor.layers.linear import ColumnParallelLinear
+ from vllm.model_executor.layers.logits_processor import LogitsProcessor
+@@ -51,6 +52,7 @@ from vllm.models.common.ops.sequence_parallel import (
+ from vllm.sequence import IntermediateTensors
+ 
+ from ..common.hyperconnection import is_hc_sequence_parallel_enabled
++from .draft_head import build_quant_draft_head, load_quant_draft_head
+ from .hyperconnection import GatedResidual, HyperConnectionConfig
+ from .low_latency_gemm import enable_qwen4_exp_low_latency_gemm
+ from .model import (
+@@ -61,6 +63,9 @@ from .model import (
+     Qwen4ExpSparseMoeBlock,
+     get_qsa_topk_buffer_width,
+ )
++from .precision import mtp_hidden_norm
++
++logger = init_logger(__name__)
+ 
+ 
+ def _remap_ignored_layers(
+@@ -115,7 +120,19 @@ def _remap_mtp_weight_name(name: str) -> str | None:
+     if name.startswith("model.lm_head."):
+         return name.removeprefix("model.")
+     if name.startswith("mtp."):
+-        return name.replace("mtp.", "model.", 1)
++        name = name.replace("mtp.", "model.", 1)
++        # QSA cache scales (leoncca AWQ-g32 layout): AutoWeightsLoader applies
++        # quant_config.get_cache_scale_mapper() which rewrites 'X.k_scale' into
++        # 'X.attn.k_scale' (stock attention layout). QSAAttention has no 'attn'
++        # child and the draft path never runs _remap_qsa_cache_scale_name, so
++        # move them straight onto the owner buffers (_k_scale/_v_scale) and
++        # drop q_scale (input scales are never cached; no buffer exists).
++        if name.endswith(".self_attn.q_scale"):
++            return None
++        for _s in ("k_scale", "v_scale"):
++            if name.endswith(f".self_attn.{_s}") or name.endswith(f".self_attn._{_s}"):
++                return f"{name[: name.rfind('.')]}._{_s}"
++        return name
+     if name.startswith("model.embed_tokens.") or name.startswith("lm_head."):
+         return name
+     return None
+@@ -255,8 +272,8 @@ class Qwen4ExpMultiTokenPredictor(nn.Module):
+         self.pre_fc_norm_embedding = GemmaRMSNorm(
+             self.hidden_size, eps=config.rms_norm_eps
+         )
+-        self.pre_fc_norm_hidden = GemmaRMSNorm(
+-            self.hidden_size * self.hc_count, eps=config.rms_norm_eps
++        self.pre_fc_norm_hidden = mtp_hidden_norm(
++            self.hidden_size, self.hc_count, eps=config.rms_norm_eps
+         )
+         # HC final mixer collapses the multi stream into [T, H] for the LM head.
+         hc_config = HyperConnectionConfig(
+@@ -433,7 +450,25 @@ class Qwen4ExpMTP(nn.Module, SupportsHCSP, SupportsPP, Qwen4ExpMixtureOfExperts)
+ 
+         if config.tie_word_embeddings:
+             self.lm_head = self.model.embed_tokens
++        elif (draft_head_path := envs.VLLM_MTP_DRAFT_HEAD_PATH) is not None:
++            # The drafter keeps its own W4A16 head, filled from that file in
++            # load_weights, instead of adopting the target's BF16 head.
++            self.lm_head = build_quant_draft_head(
++                config.hidden_size,
++                config.vocab_size,
++                maybe_prefix(prefix, "lm_head"),
++            )
++            self.draft_head_quantized = True
++            # share_target_lm_head keeps a head its drafter declares its own
++            # when the two cannot be compared, as for a quantized one.
++            self.has_own_lm_head = True
++            logger.info(
++                "MTP draft lm_head built as a W4A16 GPTQ-Marlin head; packed "
++                "weights will be loaded from %s",
++                draft_head_path,
++            )
+         else:
++            self.draft_head_quantized = False
+             self.lm_head = ParallelLMHead(
+                 config.vocab_size,
+                 config.hidden_size,
+@@ -477,8 +512,14 @@ class Qwen4ExpMTP(nn.Module, SupportsHCSP, SupportsPP, Qwen4ExpMixtureOfExperts)
+         def remap_weight_names():
+             for name, weight in weights:
+                 remapped_name = _remap_mtp_weight_name(name)
+-                if remapped_name is not None:
+-                    yield remapped_name, weight
++                if remapped_name is None:
++                    continue
++                # The quantized head is filled from VLLM_MTP_DRAFT_HEAD_PATH,
++                # not from the checkpoint: the checkpoint's head tensors must
++                # not land on it.
++                if self.draft_head_quantized and remapped_name.startswith("lm_head."):
++                    continue
++                yield remapped_name, weight
+ 
+         mapper = WeightsMapper(
+             orig_to_new_substr={"hyper_connection_mixer.block_inject_weight": None}
+@@ -487,7 +528,15 @@ class Qwen4ExpMTP(nn.Module, SupportsHCSP, SupportsPP, Qwen4ExpMixtureOfExperts)
+             self,
+             ignore_unexpected_suffixes=_QWEN4_EXP_IGNORED_MISSING_SUFFIXES.copy(),
+         )
+-        return loader.load_weights(remap_weight_names(), mapper=mapper)
++        loaded = loader.load_weights(remap_weight_names(), mapper=mapper)
++        if self.draft_head_quantized:
++            load_quant_draft_head(
++                envs.VLLM_MTP_DRAFT_HEAD_PATH,
++                self.lm_head,
++                self.config.hidden_size,
++                self.config.vocab_size,
++            )
++        return loaded
+ 
+ 
+ __all__ = ["Qwen4ExpMTP", "Qwen4ExpMultiTokenPredictor"]
+diff --git a/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py b/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
+index d19dc66690..c023b910c9 100644
+--- a/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa_indexer.py
+@@ -2,9 +2,13 @@
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ """Triton kernels for Qwen4Exp QSA index selection."""
+ 
++import functools
++import os
++
+ import torch
+ 
+ import vllm.envs as envs
++from vllm.logger import init_logger
+ from vllm.model_executor.warmup.jit_warmup_triton_helper import (
+     TritonWarmupTensor,
+ )
+@@ -16,6 +20,58 @@ from vllm.utils.math_utils import round_up
+ _TOPK_WORKSPACE_BYTES = 1024 * 1024
+ _DECODE_BLOCK_N = 64
+ 
++# --- QSA canonical top-k tie fix (ported from Morrowmake/vllm-cmp170hx) ---
++# The stock top-k kernels (persistent_topk / cooperative_topk) place entries
++# tied with the k-th score by atomic arrival order, so on exact score ties the
++# selected SET is a function of batch shape and timing, not of the scores.
++# VLLM_QWEN4_QSA_TOPK_CANONICAL=1 repairs the contested boundary in place:
++# tied entries go to the lowest block indices. VLLM_QWEN_QSA_TOPK_SORTED=1
++# additionally sorts each row ascending (-1 fill last) inside the same launch,
++# so both the set and the traversal order are functions of the scores alone.
++# Both switches are read once at import: never in the hot path, and before
++# any CUDA graph capture (see ops/qsa_topk_tiefix.py).
++_QSA_TOPK_CANONICAL = os.environ.get("VLLM_QWEN4_QSA_TOPK_CANONICAL", "0") == "1"
++_QSA_TOPK_SORTED = os.environ.get("VLLM_QWEN_QSA_TOPK_SORTED", "0") == "1"
++if _QSA_TOPK_SORTED and not _QSA_TOPK_CANONICAL:
++    raise ValueError(
++        "VLLM_QWEN_QSA_TOPK_SORTED=1 needs VLLM_QWEN4_QSA_TOPK_CANONICAL=1: "
++        "the sort runs inside the tie-fix launch"
++    )
++if _QSA_TOPK_CANONICAL:
++    init_logger(__name__).info_once(
++        "Qwen QSA canonical top-k active: boundary ties go to the lowest "
++        "block indices%s (VLLM_QWEN4_QSA_TOPK_CANONICAL=1)"
++        % (", rows sorted ascending" if _QSA_TOPK_SORTED else "")
++    )
++
++
++@functools.cache
++def _qsa_topk_tiefix():
++    # Import + warm on first use: the first indexer forward runs eagerly
++    # (before any CUDA graph capture), so every Triton variant compiles there.
++    from vllm.models.qwen4_exp.nvidia.ops.qsa_topk_tiefix import (
++        topk_tiefix_,
++        warm_tiefix,
++    )
++
++    warm_tiefix()
++    return topk_tiefix_
++
++
++def _canonical_qsa_topk_(
++    logits: torch.Tensor,
++    block_indices: torch.Tensor,
++    visible_blocks: torch.Tensor,
++) -> None:
++    if not _QSA_TOPK_CANONICAL:
++        return
++    _qsa_topk_tiefix()(
++        logits,
++        block_indices,
++        row_ends=visible_blocks,
++        sort=_QSA_TOPK_SORTED,
++    )
++
+ 
+ @triton.jit
+ def _qsa_mqa_paged_uniform_kernel(
+@@ -699,6 +755,7 @@ def qsa_select_paged_decode(
+         topk_backend,
+         prefill=False,
+     )
++    _canonical_qsa_topk_(logits, block_indices, visible_blocks)
+ 
+ 
+ def qsa_select_paged_prefill(
+@@ -777,6 +834,11 @@ def qsa_select_paged_prefill(
+             topk_backend,
+             prefill=True,
+         )
++        _canonical_qsa_topk_(
++            logits,
++            block_indices[query_slice],
++            visible_blocks[query_slice],
++        )
+ 
+ 
+ __all__ = [
+diff --git a/vllm/models/qwen4_exp/nvidia/ops/qsa_topk_tiefix.py b/vllm/models/qwen4_exp/nvidia/ops/qsa_topk_tiefix.py
+new file mode 100644
+index 0000000000..c0b09fa565
+--- /dev/null
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa_topk_tiefix.py
+@@ -0,0 +1,533 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Tie-consistent repair of a sparse-indexer top-k (VLLM_GLM5_TOPK_TIEFIX for
++the GLM kpool indexer, VLLM_QWEN4_QSA_TOPK_CANONICAL for the Qwen QSA indexer).
++
++The stock top-k kernels (persistent_topk and its FilteredTopK/sampled_topk
++branches for decode, topKPerRowJob for prefill) all return an exact top-k by
++score, but place the entries that tie with the k-th score by atomic arrival
++order, and which kernel runs depends on the number of rows and the row length.
++When the tied group straddles the selection boundary the selected SET is then a
++function of batch shape and timing, not of the scores.
++
++This pass keeps the fast kernel and repairs only that boundary. Per row:
++
++  T      = smallest selected score (the k-th score, since the set is exact)
++  n_gt   = selected entries scoring above T (these are all entries above T)
++  need   = selected entries equal to T
++  n_eq   = entries in the row's window equal to T (one read of the row)
++
++If ``n_eq == need`` every tied entry is already selected and the row is left
++untouched, byte for byte. Otherwise the row is rewritten as the n_gt entries
++above T (in the kernel's order) followed by the ``need`` lowest-index entries
++equal to T, and -1 past the selected count. The result is the canonical set
++(score descending, column index ascending), at the cost of one extra read
++of the logits instead of a full sort. Tests validate it against an independent
++stable-sort reference in tests/kernels/topk_reference.py.
++
++Scores are compared through an order-preserving integer image: -0.0 is folded
++onto +0.0 and NaN ranks above +inf (a negative-signed NaN below -inf).
++
++One Triton program per row, grid (num_rows,), no host reads: safe inside CUDA
++graph capture. Runs on CPU tensors under TRITON_INTERPRET=1 (the tests).
++"""
++
++import torch
++
++from vllm.triton_utils import tl, triton
++
++# Scan tile for the full-row passes and the warps per row program.
++TIEFIX_BLOCK = 4096
++TIEFIX_NUM_WARPS = 8
++
++
++@triton.jit
++def _ordered_key(x):
++    """fp32 -> int32 with a > b iff key(a) > key(b); -0.0 folds onto +0.0."""
++    bits = x.to(tl.int32, bitcast=True)
++    bits = tl.where((bits & 0x7FFFFFFF) == 0, 0, bits)
++    return tl.where(bits < 0, bits ^ 0x7FFFFFFF, bits)
++
++
++# The row geometry (strides, width) is not specialised: one compiled variant per
++# (K, HAS_STARTS, RELATIVE) whatever the batch, so nothing new compiles after
++# warm_tiefix() has run, in particular not during CUDA graph capture.
++@triton.jit(do_not_specialize=["stride_l", "stride_i", "n_cols"])
++def _topk_tiefix_kernel(
++    logits_ptr,
++    idx_ptr,
++    starts_ptr,
++    ends_ptr,
++    stride_l,
++    stride_i,
++    n_cols,
++    K: tl.constexpr,
++    K_P2: tl.constexpr,
++    BLOCK: tl.constexpr,
++    HAS_STARTS: tl.constexpr,
++    RELATIVE: tl.constexpr,
++    SORT: tl.constexpr,
++):
++    row = tl.program_id(0).to(tl.int64)
++    lrow = logits_ptr + row * stride_l
++    irow = idx_ptr + row * stride_i
++
++    end = tl.load(ends_ptr + row).to(tl.int32)
++    if HAS_STARTS:
++        start = tl.maximum(tl.load(starts_ptr + row).to(tl.int32), 0)
++    else:
++        start = end * 0
++    end = tl.maximum(tl.minimum(end, n_cols), start)
++
++    # Pass A: the selected scores, the boundary score T and the split of the
++    # selection into "above T" and "equal to T".
++    slots = tl.arange(0, K_P2)
++    in_k = slots < K
++    sel = tl.load(irow + slots, mask=in_k, other=-1)
++    valid = in_k & (sel >= 0)
++    col = sel + start if RELATIVE else sel
++    key = _ordered_key(tl.load(lrow + col, mask=valid, other=0.0))
++    thr = tl.min(tl.where(valid, key, 0x7FFFFFFF), axis=0)
++    is_gt = valid & (key > thr)
++    n_valid = tl.sum(valid.to(tl.int32), axis=0)
++    n_gt = tl.sum(is_gt.to(tl.int32), axis=0)
++    need = n_valid - n_gt
++
++    # Pass B: how many entries of the whole window equal T.
++    n_eq = n_valid * 0
++    for c0 in range(start, end, BLOCK):
++        cols = c0 + tl.arange(0, BLOCK)
++        m = cols < end
++        k2 = _ordered_key(tl.load(lrow + cols, mask=m, other=0.0))
++        n_eq += tl.sum((m & (k2 == thr)).to(tl.int32), axis=0)
++
++    # Pass C, only where the tied group straddles the boundary.
++    if (n_valid > 0) & (n_eq > need):
++        # Every thread's read of `sel` is complete before any slot is
++        # overwritten (the reductions above already imply it; be explicit).
++        tl.debug_barrier()
++        pos = tl.cumsum(is_gt.to(tl.int32), axis=0) - 1
++        tl.store(irow + pos, sel, mask=is_gt)
++        tl.store(irow + slots, -1, mask=in_k & (slots >= n_valid))
++        taken = n_valid * 0
++        c0 = start
++        while (c0 < end) & (taken < need):
++            cols = c0 + tl.arange(0, BLOCK)
++            m = cols < end
++            k2 = _ordered_key(tl.load(lrow + cols, mask=m, other=0.0))
++            is_eq = m & (k2 == thr)
++            rank = taken + tl.cumsum(is_eq.to(tl.int32), axis=0) - 1
++            out = cols - start if RELATIVE else cols
++            tl.store(irow + n_gt + rank, out, mask=is_eq & (rank < need))
++            taken += tl.sum(is_eq.to(tl.int32), axis=0)
++            c0 += BLOCK
++
++    # Optional: sort the row ascending with the -1 fill last, in registers
++    # (VLLM_GLM5_TOPK_SORTED together with the tie fix), so the order is a
++    # function of the set too.
++    if SORT:
++        tl.debug_barrier()
++        big = 0x7FFFFFFF
++        v = tl.load(irow + slots, mask=in_k, other=big)
++        v = tl.where(v < 0, big, v)
++        v = tl.sort(v)
++        v = tl.where(v == big, -1, v)
++        tl.store(irow + slots, v, mask=in_k)
++
++
++# ---------------------------------------------------------------------------
++# Split path for small batches of wide rows (tie fix + sort only)
++# ---------------------------------------------------------------------------
++#
++# One program per row leaves most SMs idle when a decode batch has a handful
++# of rows over a long context (4 rows x 32,768 pools at 131K), and the
++# contested-row repair then scans the row serially. With ``sort`` the result
++# is fully determined by the row's threshold T (the smallest selected score),
++# the selected count and ``need`` (selected entries equal to T): the canonical
++# set is every entry above T plus the ``need`` lowest-index entries equal to
++# T, and in ascending order each entry's slot is its running count. So two
++# launches over (row, chunk) produce the sorted canonical row directly:
++#
++#   count  per chunk: entries above / equal to T (chunk 0 also records T,
++#          the selected count and need); reads only.
++#   write  per chunk: exclusive prefix of the counts, then one ascending scan
++#          writing each chunk entry at its final slot (one int32 cumsum per
++#          tile carries both running counts); chunk 0 writes the -1 tail.
++#          Never reads the selection, so it may overwrite it.
++#
++# Rows whose window is no longer than k and fully selected are written as the
++# identity. The bytes equal the one-program kernel with SORT (the tie fix,
++# then each row ascending with the -1 fill last). Taken only when enabled with
++# VLLM_GLM5_TOPK_TIEFIX_SPLIT_ROWS and the batch has at most that many rows.
++
++# Split geometry: at most SPLIT_MAX_CHUNKS chunks per row, each a power of
++# two >= SPLIT_CHUNK_MIN columns; tile and warps per chunk program.
++SPLIT_CHUNK_MIN = 1024
++SPLIT_MAX_CHUNKS = 64
++SPLIT_BLOCK = 1024
++SPLIT_NUM_WARPS = 4
++# Narrower logits never split (one program per row is cheaper there).
++SPLIT_MIN_COLS = 16384
++_SCRATCH_INFO = 4  # thr, n_valid, need, length
++
++
++@triton.jit
++def _row_window(starts_ptr, ends_ptr, row, n_cols, HAS_STARTS: tl.constexpr):
++    end = tl.load(ends_ptr + row).to(tl.int32)
++    if HAS_STARTS:
++        start = tl.maximum(tl.load(starts_ptr + row).to(tl.int32), 0)
++    else:
++        start = end * 0
++    end = tl.maximum(tl.minimum(end, n_cols), start)
++    return start, end
++
++
++@triton.jit
++def _selection_count(irow, K: tl.constexpr, K_P2: tl.constexpr):
++    slots = tl.arange(0, K_P2)
++    sel = tl.load(irow + slots, mask=slots < K, other=-1)
++    return tl.sum(((slots < K) & (sel >= 0)).to(tl.int32), axis=0)
++
++
++@triton.jit
++def _selection_threshold(
++    lrow, irow, start, K: tl.constexpr, K_P2: tl.constexpr, RELATIVE: tl.constexpr
++):
++    """(T, n_valid, need): the smallest selected key, the selected count and
++    how many selected entries equal T."""
++    slots = tl.arange(0, K_P2)
++    in_k = slots < K
++    sel = tl.load(irow + slots, mask=in_k, other=-1)
++    valid = in_k & (sel >= 0)
++    col = sel + start if RELATIVE else sel
++    key = _ordered_key(tl.load(lrow + col, mask=valid, other=0.0))
++    thr = tl.min(tl.where(valid, key, 0x7FFFFFFF), axis=0)
++    n_valid = tl.sum(valid.to(tl.int32), axis=0)
++    n_gt = tl.sum((valid & (key > thr)).to(tl.int32), axis=0)
++    return thr, n_valid, n_valid - n_gt
++
++
++@triton.jit
++def _scan_write(
++    lrow,
++    irow,
++    start,
++    c_lo,
++    c_hi,
++    thr,
++    n_valid,
++    need,
++    gt_seen,
++    eq_seen,
++    BLOCK: tl.constexpr,
++    RELATIVE: tl.constexpr,
++):
++    """Write the canonical entries of columns [c_lo, c_hi) at their final
++    ascending slots, given the above/equal counts of the columns before c_lo.
++    Returns the counts including this range."""
++    c0 = c_lo
++    while (c0 < c_hi) & (gt_seen + tl.minimum(eq_seen, need) < n_valid):
++        cols = c0 + tl.arange(0, BLOCK)
++        m = cols < c_hi
++        key = _ordered_key(tl.load(lrow + cols, mask=m, other=0.0))
++        gt = m & (key > thr)
++        eq = m & (key == thr)
++        packed = gt.to(tl.int32) + (eq.to(tl.int32) << 16)
++        inc = tl.cumsum(packed, axis=0)
++        eq_run = eq_seen + (inc >> 16)
++        pos = gt_seen + (inc & 0xFFFF) + tl.minimum(eq_run, need) - 1
++        take = gt | (eq & (eq_run <= need))
++        out = cols - start if RELATIVE else cols
++        tl.store(irow + pos, out, mask=take & (pos < n_valid))
++        tot = tl.sum(packed, axis=0)
++        gt_seen += tot & 0xFFFF
++        eq_seen += tot >> 16
++        c0 += BLOCK
++    return gt_seen, eq_seen
++
++
++@triton.jit(do_not_specialize=["stride_l", "stride_i", "n_cols", "chunk"])
++def _topk_tiefix_split_count_kernel(
++    logits_ptr,
++    idx_ptr,
++    starts_ptr,
++    ends_ptr,
++    scratch_ptr,
++    stride_l,
++    stride_i,
++    n_cols,
++    chunk,
++    K: tl.constexpr,
++    K_P2: tl.constexpr,
++    BLOCK: tl.constexpr,
++    NCH: tl.constexpr,
++    HAS_STARTS: tl.constexpr,
++    RELATIVE: tl.constexpr,
++):
++    """Split pass 1, grid (rows, NCH): per chunk, entries above and equal to
++    T; chunk 0 also records (T, n_valid, need, length). Reads only."""
++    row = tl.program_id(0).to(tl.int64)
++    ch = tl.program_id(1)
++    lrow = logits_ptr + row * stride_l
++    irow = idx_ptr + row * stride_i
++    srow = scratch_ptr + row * (2 * NCH + 4)
++    start, end = _row_window(starts_ptr, ends_ptr, row, n_cols, HAS_STARTS)
++    length = end - start
++    c_lo = start + ch * chunk
++    c_hi = tl.minimum(c_lo + chunk, end)
++
++    n_gt = length * 0
++    n_eq = length * 0
++    if c_lo < end:
++        n_sel = _selection_count(irow, K, K_P2)
++        if (length <= K) & (n_sel == length):
++            # Whole window selected (only chunk 0 is non-empty, chunk >= K):
++            # the write pass emits the identity.
++            tl.store(srow + 2 * NCH + 3, -1)
++        else:
++            thr, n_valid, need = _selection_threshold(
++                lrow, irow, start, K, K_P2, RELATIVE
++            )
++            if ch == 0:
++                tl.store(srow + 2 * NCH + 0, thr)
++                tl.store(srow + 2 * NCH + 1, n_valid)
++                tl.store(srow + 2 * NCH + 2, need)
++                tl.store(srow + 2 * NCH + 3, length)
++            for c0 in range(c_lo, c_hi, BLOCK):
++                cols = c0 + tl.arange(0, BLOCK)
++                m = cols < c_hi
++                key = _ordered_key(tl.load(lrow + cols, mask=m, other=0.0))
++                n_gt += tl.sum((m & (key > thr)).to(tl.int32), axis=0)
++                n_eq += tl.sum((m & (key == thr)).to(tl.int32), axis=0)
++    elif ch == 0:
++        # Empty window: nothing selected.
++        tl.store(srow + 2 * NCH + 0, 0x7FFFFFFF)
++        tl.store(srow + 2 * NCH + 1, 0)
++        tl.store(srow + 2 * NCH + 2, 0)
++        tl.store(srow + 2 * NCH + 3, 0)
++    tl.store(srow + ch, n_gt)
++    tl.store(srow + NCH + ch, n_eq)
++
++
++@triton.jit(do_not_specialize=["stride_l", "stride_i", "n_cols", "chunk", "n_chunks"])
++def _topk_tiefix_split_write_kernel(
++    logits_ptr,
++    idx_ptr,
++    starts_ptr,
++    ends_ptr,
++    scratch_ptr,
++    stride_l,
++    stride_i,
++    n_cols,
++    chunk,
++    n_chunks,
++    K: tl.constexpr,
++    K_P2: tl.constexpr,
++    BLOCK: tl.constexpr,
++    NCH: tl.constexpr,
++    HAS_STARTS: tl.constexpr,
++    RELATIVE: tl.constexpr,
++):
++    """Split pass 2, grid (rows, NCH): write each chunk's entries at their
++    final slots from the exclusive prefix of pass 1's counts; chunk 0 writes
++    the identity rows and the -1 tail. Never reads the selection."""
++    row = tl.program_id(0).to(tl.int64)
++    ch = tl.program_id(1)
++    lrow = logits_ptr + row * stride_l
++    irow = idx_ptr + row * stride_i
++    srow = scratch_ptr + row * (2 * NCH + 4)
++    start, end = _row_window(starts_ptr, ends_ptr, row, n_cols, HAS_STARTS)
++    slots = tl.arange(0, K_P2)
++    in_k = slots < K
++    thr = tl.load(srow + 2 * NCH + 0)
++    n_valid = tl.load(srow + 2 * NCH + 1)
++    need = tl.load(srow + 2 * NCH + 2)
++    length = tl.load(srow + 2 * NCH + 3)
++
++    if length < 0:
++        if ch == 0:
++            n = end - start
++            ident = slots if RELATIVE else slots + start
++            tl.store(irow + slots, tl.where(slots < n, ident, -1), mask=in_k)
++    else:
++        chs = tl.arange(0, NCH)
++        live = chs < n_chunks
++        cgt = tl.load(srow + chs, mask=live, other=0)
++        ceq = tl.load(srow + NCH + chs, mask=live, other=0)
++        before = chs < ch
++        gt_before = tl.sum(tl.where(before, cgt, 0), axis=0)
++        eq_before = tl.sum(tl.where(before, ceq, 0), axis=0)
++        c_lo = start + ch * chunk
++        c_hi = tl.minimum(c_lo + chunk, end)
++        if c_lo < end:
++            _scan_write(
++                lrow,
++                irow,
++                start,
++                c_lo,
++                c_hi,
++                thr,
++                n_valid,
++                need,
++                gt_before,
++                eq_before,
++                BLOCK,
++                RELATIVE,
++            )
++        if ch == 0:
++            tot_gt = tl.sum(cgt, axis=0)
++            tot_eq = tl.sum(ceq, axis=0)
++            written = tl.minimum(tot_gt + tl.minimum(tot_eq, need), n_valid)
++            tl.store(irow + slots, -1, mask=in_k & (slots >= written))
++
++
++def _split_chunk(n_cols: int, k: int) -> int:
++    """Chunk width: a power of two, at least SPLIT_CHUNK_MIN, at least k (a
++    fully selected short row must sit in chunk 0) and wide enough that the
++    row fits in SPLIT_MAX_CHUNKS chunks."""
++    per = triton.next_power_of_2(triton.cdiv(n_cols, SPLIT_MAX_CHUNKS))
++    return max(SPLIT_CHUNK_MIN, triton.next_power_of_2(k), per)
++
++
++def _topk_tiefix_sorted_split(logits, topk_indices, starts, ends, has_starts, relative):
++    num_rows, k = topk_indices.shape
++    n_cols = logits.shape[1]
++    chunk = _split_chunk(n_cols, k)
++    assert chunk >= k, f"split chunk {chunk} narrower than k={k}"
++    nch = SPLIT_MAX_CHUNKS
++    grid = (num_rows, triton.cdiv(n_cols, chunk))
++    assert grid[1] <= nch
++    scratch = torch.empty(
++        (num_rows, 2 * nch + _SCRATCH_INFO), dtype=torch.int32, device=logits.device
++    )
++    common = dict(
++        K=k,
++        K_P2=triton.next_power_of_2(k),
++        BLOCK=SPLIT_BLOCK,
++        NCH=nch,
++        HAS_STARTS=has_starts,
++        RELATIVE=relative,
++        num_warps=SPLIT_NUM_WARPS,
++    )
++    args = (
++        logits,
++        topk_indices,
++        starts,
++        ends,
++        scratch,
++        logits.stride(0),
++        topk_indices.stride(0),
++        n_cols,
++        chunk,
++    )
++    _topk_tiefix_split_count_kernel[grid](*args, **common)
++    # Chunks past grid[1] are never launched; the write pass masks them.
++    _topk_tiefix_split_write_kernel[grid](*args, grid[1], **common)
++    return topk_indices
++
++
++def use_split(num_rows: int, n_cols: int, split_rows: int) -> bool:
++    """Whether the tie fix + sort takes the split path: enabled (split_rows
++    > 0), at most split_rows rows, and logits at least SPLIT_MIN_COLS wide."""
++    return 0 < num_rows <= split_rows and n_cols >= SPLIT_MIN_COLS
++
++
++_WARM_KS = (512, 2048)
++
++
++def warm_tiefix() -> None:
++    """Compile the kernel variants the indexers use (GLM: K 512 for kpool 4
++    and 2048 for kpool 1, decode = absolute, prefill = relative with starts;
++    Qwen QSA: K 512, absolute for both) before any CUDA graph capture; Triton
++    otherwise compiles on first launch. A no-op without CUDA or inside a
++    capture."""
++    if not torch.cuda.is_available() or torch.cuda.is_current_stream_capturing():
++        return
++    dev = torch.device("cuda", torch.cuda.current_device())
++    for k in _WARM_KS:
++        logits = torch.zeros((1, k + 1), dtype=torch.float32, device=dev)
++        ends = torch.full((1,), k + 1, dtype=torch.int32, device=dev)
++        starts = torch.zeros((1,), dtype=torch.int32, device=dev)
++        for relative in (False, True):
++            for sort, split in ((False, False), (True, False), (True, True)):
++                ids = torch.arange(k, dtype=torch.int32, device=dev).reshape(1, k)
++                topk_tiefix_(
++                    logits,
++                    ids,
++                    row_ends=ends,
++                    row_starts=starts if relative else None,
++                    relative=relative,
++                    sort=sort,
++                    split=split,
++                )
++
++
++def topk_tiefix_(
++    logits: torch.Tensor,
++    topk_indices: torch.Tensor,
++    *,
++    row_ends: torch.Tensor,
++    row_starts: torch.Tensor | None = None,
++    relative: bool = False,
++    sort: bool = False,
++    split: bool = False,
++) -> torch.Tensor:
++    """Make a top-k selection's set canonical on exact ties, in place.
++    With ``sort`` each row is then sorted ascending, -1 fill last (one launch,
++    or two on the split path).
++
++    Args:
++        logits: (num_rows, num_cols) fp32, stride(1) == 1. The scores the
++            selection in ``topk_indices`` was taken from.
++        topk_indices: (num_rows, k) int32, stride(1) == 1 (may be a column
++            slice of a wider buffer): an exact top-k per row, -1 filled.
++        row_ends: (num_rows,) int, exclusive right boundary of each row.
++        row_starts: (num_rows,) int, inclusive left boundary; default 0.
++        relative: the indices are relative to ``row_starts`` (the
++            ``top_k_per_row_prefill`` convention).
++        sort: also sort each row ascending, -1 last.
++        split: with ``sort``, run the two-launch (row, chunk) split path
++            instead of one program per row (same bytes); see ``use_split``.
++
++    Returns:
++        ``topk_indices``. Without ``sort``, rows whose boundary is not
++        contested are unchanged.
++
++    """
++    assert logits.dim() == 2 and topk_indices.dim() == 2
++    assert logits.dtype == torch.float32, f"expected fp32, got {logits.dtype}"
++    assert topk_indices.dtype == torch.int32
++    assert logits.stride(1) == 1 and topk_indices.stride(1) == 1
++    num_rows, k = topk_indices.shape
++    assert logits.shape[0] >= num_rows
++    if num_rows == 0 or k == 0:
++        return topk_indices
++    ends = row_ends.reshape(-1)
++    assert ends.numel() >= num_rows
++    starts = ends if row_starts is None else row_starts.reshape(-1)
++    if split and sort:
++        return _topk_tiefix_sorted_split(
++            logits,
++            topk_indices,
++            starts,
++            ends,
++            row_starts is not None,
++            relative,
++        )
++    _topk_tiefix_kernel[(num_rows,)](
++        logits,
++        topk_indices,
++        starts,
++        ends,
++        logits.stride(0),
++        topk_indices.stride(0),
++        logits.shape[1],
++        K=k,
++        K_P2=triton.next_power_of_2(k),
++        BLOCK=TIEFIX_BLOCK,
++        HAS_STARTS=row_starts is not None,
++        RELATIVE=relative,
++        SORT=sort,
++        num_warps=TIEFIX_NUM_WARPS,
++    )
++    return topk_indices
+diff --git a/vllm/models/qwen4_exp/nvidia/pp_hop.py b/vllm/models/qwen4_exp/nvidia/pp_hop.py
+new file mode 100644
+index 0000000000..3f13ad18a7
+--- /dev/null
++++ b/vllm/models/qwen4_exp/nvidia/pp_hop.py
+@@ -0,0 +1,41 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Int8 pipeline-parallel handoff for Qwen4Exp.
++
++``VLLM_QWEN4EXP_PP_INT8_HOP=1`` moves the hidden states between pipeline
++stages as per-token, per-stream symmetric int8 instead of bf16: half the
++bytes of every hop. The scaling is per hyper-connection stream, so one
++outlier stream cannot flatten the others. Every stage must set it: a stage
++that receives bf16 while it is set stops with an error instead of reading
++the bytes as int8.
++"""
++
++import torch
++
++from vllm import envs
++
++HIDDEN_STATES = "hidden_states"
++HIDDEN_SCALE = "hidden_scale"
++
++
++def enabled() -> bool:
++    return envs.VLLM_QWEN4EXP_PP_INT8_HOP
++
++
++def quantize(hidden: torch.Tensor, hc_count: int) -> tuple[torch.Tensor, torch.Tensor]:
++    """``[tokens, hc_count * hidden]`` to int8 of the same shape and a
++    ``[tokens, hc_count]`` float32 scale. Rows hold the hc streams
++    concatenated (``[s0|s1|...]``)."""
++    streams = hidden.reshape(hidden.shape[0], hc_count, -1)
++    scale = streams.abs().amax(dim=-1).clamp_(min=1e-6).mul_(1.0 / 127.0).float()
++    q = (streams / scale.unsqueeze(-1)).round_().clamp_(-127.0, 127.0)
++    return q.to(torch.int8).reshape(hidden.shape), scale
++
++
++def dequantize(
++    q: torch.Tensor, scale: torch.Tensor, dtype: torch.dtype
++) -> torch.Tensor:
++    streams = q.reshape(q.shape[0], scale.shape[1], -1).to(
++        torch.float32
++    ) * scale.unsqueeze(-1)
++    return streams.reshape(q.shape[0], -1).to(dtype)
+diff --git a/vllm/models/qwen4_exp/nvidia/precision.py b/vllm/models/qwen4_exp/nvidia/precision.py
+new file mode 100644
+index 0000000000..d7b0b5e3a6
+--- /dev/null
++++ b/vllm/models/qwen4_exp/nvidia/precision.py
+@@ -0,0 +1,87 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Qwen4Exp precision switches, ported from Morrowmake/vllm-cmp170hx (ampere).
++
++``VLLM_QWEN4_ROUTER_FP32`` makes the MoE router GEMM return FP32 logits via
++GateLinear's cuBLAS bf16x bf16 -> fp32 epilogue tier (works on any CUDA
++device; the bf16 rounding of router logits otherwise merges nearby expert
++scores and hands ties to the top-k). ``VLLM_QWEN4_MTP_PER_STREAM_NORM``
++normalizes the MTP hidden input per hyper-connection stream instead of over
++the flattened ``[hc_count * hidden]`` stack. Both are read from the
++environment at model construction — never in the hot path.
++"""
++
++import os
++
++import torch
++from torch import nn
++
++from vllm.logger import init_logger
++from vllm.model_executor.layers.layernorm import GemmaRMSNorm
++
++logger = init_logger(__name__)
++
++
++def _router_fp32() -> bool:
++    return os.environ.get("VLLM_QWEN4_ROUTER_FP32", "0") == "1"
++
++
++def _mtp_per_stream_norm() -> bool:
++    return os.environ.get("VLLM_QWEN4_MTP_PER_STREAM_NORM", "0") == "1"
++
++
++def apply_router_precision(gate: nn.Module) -> None:
++    """Select the router logits dtype for a Qwen4Exp sparse MoE block."""
++    if _router_fp32():
++        # GateLinear.set_out_dtype accepts one call: the gate's GEMM tiers are
++        # chosen there. Leave a dtype something else already fixed.
++        if getattr(gate, "out_dtype", None) is None:
++            gate.set_out_dtype(torch.float32)
++        elif gate.out_dtype != torch.float32:
++            logger.warning_once(
++                "Qwen4Exp router logits stay %s: VLLM_QWEN4_ROUTER_FP32=1 "
++                "cannot override a dtype set earlier",
++                gate.out_dtype,
++            )
++    logger.info_once(
++        "Qwen4Exp router logits: %s (VLLM_QWEN4_ROUTER_FP32=%d)",
++        "FP32" if _router_fp32() else "model dtype",
++        int(_router_fp32()),
++    )
++
++
++class PerStreamGemmaRMSNorm(GemmaRMSNorm):
++    """GemmaRMSNorm over ``[..., hc_count * hidden]`` that normalizes every
++    hyper-connection stream on its own, with that stream's slice of the
++    checkpoint's affine weight. The parameter is the flat norm's, so weights
++    load unchanged.
++    """
++
++    def __init__(self, hidden_size: int, hc_count: int, eps: float) -> None:
++        super().__init__(hidden_size * hc_count, eps=eps)
++        self.hc_count = hc_count
++        self.stream_size = hidden_size
++
++    def forward(self, x: torch.Tensor) -> torch.Tensor:
++        # Like GemmaRMSNorm, apply (1 + weight) in FP32 before one cast back.
++        streams = x.unflatten(-1, (self.hc_count, self.stream_size)).float()
++        variance = streams.square().mean(dim=-1, keepdim=True)
++        streams = streams * torch.rsqrt(variance + self.variance_epsilon)
++        weight = self.weight.float().view(self.hc_count, self.stream_size)
++        return (streams * (1.0 + weight)).to(x.dtype).flatten(-2)
++
++
++def mtp_hidden_norm(hidden_size: int, hc_count: int, eps: float) -> GemmaRMSNorm:
++    """Pre-FC norm of the MTP hidden input ``[T, hc_count * hidden]``: the flat
++    GemmaRMSNorm, or the per-stream one under
++    ``VLLM_QWEN4_MTP_PER_STREAM_NORM``.
++    """
++    per_stream = _mtp_per_stream_norm()
++    logger.info_once(
++        "Qwen4Exp MTP hidden norm: %s (VLLM_QWEN4_MTP_PER_STREAM_NORM=%d)",
++        "per-stream" if per_stream else "flat",
++        int(per_stream),
++    )
++    if per_stream:
++        return PerStreamGemmaRMSNorm(hidden_size, hc_count, eps=eps)
++    return GemmaRMSNorm(hidden_size * hc_count, eps=eps)
+diff --git a/vllm/parser/abstract_parser.py b/vllm/parser/abstract_parser.py
+index 754362db68..9d88dee3ed 100644
+--- a/vllm/parser/abstract_parser.py
++++ b/vllm/parser/abstract_parser.py
+@@ -21,6 +21,7 @@ from xgrammar.structural_tag import (
+     TriggeredTagsFormat,
+ )
+ 
++from vllm import envs
+ from vllm.entrypoints.generate.base.protocol import (
+     DeltaMessage,
+     ExtractedToolCallInformation,
+@@ -401,6 +402,16 @@ class DelegatingParser(Parser):
+         if tool_parser is None:
+             return [], content
+ 
++        # A request that declares no tools cannot legitimately receive a
++        # tool call. tool_choice defaults to "none" when omitted, so without
++        # this guard an engine-based parser still consumes tool-call-shaped
++        # text; the response builder then drops the calls (the request
++        # declared no tools) and the client gets content=null with
++        # finish_reason "stop". Off by default: upstream parses regardless
++        # of the request's tools (vllm#67427 is still open).
++        if not request.tools and envs.VLLM_PARSER_SKIP_WITHOUT_TOOLS:
++            return [], content
++
+         if request.tool_choice == "none":
+             if self._engine_based:
+                 result = self.extract_tool_calls(content or "", request=request)
+@@ -712,6 +723,13 @@ class DelegatingParser(Parser):
+         assert self._tool_parser is not None
+         supports_required_and_named = self._tool_parser.supports_required_and_named
+ 
++        # See _extract_tool_calls: under VLLM_PARSER_SKIP_WITHOUT_TOOLS a
++        # tools-less request does not run the tool parser, so the text is
++        # streamed back unchanged instead of being consumed into tool_calls
++        # that the response builder drops (vllm#67427).
++        if not request.tools and envs.VLLM_PARSER_SKIP_WITHOUT_TOOLS:
++            return (DeltaMessage(content=delta_text) if delta_text else None), False
++
+         if request.tool_choice == "none":
+             if self._engine_based:
+                 # Engine-backed parsers route content extraction through
+diff --git a/vllm/parser/engine/parser_engine_config.py b/vllm/parser/engine/parser_engine_config.py
+index 4228a4d10b..7e49f936ff 100644
+--- a/vllm/parser/engine/parser_engine_config.py
++++ b/vllm/parser/engine/parser_engine_config.py
+@@ -138,6 +138,10 @@ class ParserEngineConfig:
+     # Reject tool calls whose names are absent from the request tools.
+     validate_tool_names: bool = False
+ 
++    # While inside a ``` code fence, keep tool-entry markup as plain text
++    # (a fenced/quoted example must not become a real call).
++    suppress_tool_terminals_in_code_fence: bool = False
++
+     def __post_init__(self) -> None:
+         if self.arg_value_extender is not None and (
+             self.arg_converter is None or not self.stream_arg_deltas
+diff --git a/vllm/parser/engine/streaming_parser_engine.py b/vllm/parser/engine/streaming_parser_engine.py
+index c697028f84..94a91650e1 100644
+--- a/vllm/parser/engine/streaming_parser_engine.py
++++ b/vllm/parser/engine/streaming_parser_engine.py
+@@ -152,6 +152,19 @@ class StreamingParserEngine:
+ 
+         self._lexer = IncrementalLexer(lexer_shape, content_terminal=CONTENT_TERMINAL)
+ 
++        # Code-fence suppression (config-gated): the terminals that, from a
++        # plain state, would OPEN a tool call. While a ``` fence is open,
++        # they are re-emitted as content so fenced examples stay text.
++        self._fence_suppressed_terminals: frozenset[str] = frozenset()
++        if config.suppress_tool_terminals_in_code_fence:
++            self._fence_suppressed_terminals = frozenset(
++                terminal
++                for (state, terminal), tr in config.transitions.items()
++                if state in self._PLAIN_STATES and tr.next_state in self._TOOL_STATES
++            )
++        self._in_code_fence = False
++        self._fence_carry = 0
++
+         self._tool_terminals: frozenset[str] = frozenset(
+             terminal
+             for (state, terminal), tr in config.transitions.items()
+@@ -220,6 +233,8 @@ class StreamingParserEngine:
+         self._message_header_buffer = ""
+         self._message_header_token_count = 0
+         self._in_skipped_tool_span = False
++        self._in_code_fence = False
++        self._fence_carry = 0
+         self._reset_args_state()
+         self._reset_json_collection_state()
+ 
+@@ -416,6 +431,17 @@ class StreamingParserEngine:
+         key = (self.state, terminal)
+         transition = self.config.transitions.get(key)
+ 
++        if (
++            transition is not None
++            and self._in_code_fence
++            and self.state in self._PLAIN_STATES
++            and terminal in self._fence_suppressed_terminals
++        ):
++            # Inside a ``` code fence: quoted tool markup stays text
++            # (vllm#57553 semantics; fence toggles are tracked in
++            # _emit_for_state, which this text also flows through).
++            return self._emit_for_state(value, token_count)
++
+         if transition is None:
+             if self._has_drops and terminal == DROP_TERMINAL:
+                 return []
+@@ -504,6 +530,8 @@ class StreamingParserEngine:
+             ]
+         content_type = self.config.content_events.get(self.state)
+         if content_type is not None:
++            if self._fence_suppressed_terminals and self.state in self._PLAIN_STATES:
++                self._fence_track(text)
+             return [
+                 SemanticEvent(
+                     content_type,
+@@ -514,6 +542,34 @@ class StreamingParserEngine:
+             ]
+         return []
+ 
++    def _fence_track(self, text: str) -> None:
++        """Toggle the code-fence flag on completed ``` runs.
++
++        Each maximal backtick run of 3+ toggles once per 3 backticks. An
++        unterminated trailing run carries into the next chunk, so a fence
++        split across streaming chunks still toggles exactly once.
++        """
++        buf = "`" * self._fence_carry + text
++        self._fence_carry = 0
++        toggles = 0
++        pos = 0
++        n = len(buf)
++        while pos < n:
++            if buf[pos] != "`":
++                pos += 1
++                continue
++            j = pos
++            while j < n and buf[j] == "`":
++                j += 1
++            if j == n:
++                # The run touches the end: it may continue in the next chunk.
++                self._fence_carry = j - pos
++                break
++            toggles += (j - pos) // 3
++            pos = j
++        if toggles % 2:
++            self._in_code_fence = not self._in_code_fence
++
+     def _on_content(self, text: str, token_count: int = 0) -> list[SemanticEvent]:
+         if not text:
+             return []
+diff --git a/vllm/parser/qwen3.py b/vllm/parser/qwen3.py
+index da7cf2071b..6905da7078 100644
+--- a/vllm/parser/qwen3.py
++++ b/vllm/parser/qwen3.py
+@@ -68,6 +68,36 @@ def _trim_wrapping_newlines(value: str) -> str:
+     return value
+ 
+ 
++def _qwen3_json_body_args(raw_args: str, partial: bool) -> str | None:
++    """Arguments JSON from a hermes-style JSON tool body, if the body is one.
++
++    Qwen3 base models (and finetunes drifted off the trained format) emit
++    ``{"name": ..., "arguments": ...}`` directly inside ``<tool_call>``
++    instead of the XML parameter form. Returns None when the body is not
++    JSON, so the caller falls back to XML parameter parsing. An incomplete
++    JSON body during streaming yields "", deferring the arguments to the
++    tool-call close (upstream #67164 semantics).
++    """
++    stripped = raw_args.strip()
++    if not stripped.startswith("{"):
++        return None
++    if partial and not stripped.endswith("}"):
++        # Incomplete JSON: defer without reparsing the growing body.
++        return ""
++    try:
++        parsed = json.loads(stripped)
++    except json.JSONDecodeError:
++        return "" if partial else None
++    if not isinstance(parsed, dict):
++        return "" if partial else None
++    args = parsed.get("arguments", parsed.get("parameters"))
++    if args is None:
++        args = {k: v for k, v in parsed.items() if k != "name"}
++    if isinstance(args, str):
++        return args
++    return json.dumps(args, ensure_ascii=False)
++
++
+ class _ClosedParams:
+     """Closed parameters of a raw argument text, reused by longer texts.
+ 
+@@ -119,6 +149,9 @@ def _qwen3_parse_params(
+ def _qwen3_arg_converter(
+     raw_args: str, partial: bool, closed: _ClosedParams | None = None
+ ) -> str:
++    json_args = _qwen3_json_body_args(raw_args, partial)
++    if json_args is not None:
++        return json_args
+     params, open_param = _qwen3_parse_params(raw_args, partial, closed)
+     if open_param is not None and open_param.group(1):
+         params[open_param.group(1)] = _trim_wrapping_newlines(open_param.group(2))
+@@ -247,11 +280,11 @@ def qwen3_config(
+                 ParserState.TOOL_PREAMBLE,
+                 (EventType.REASONING_END, EventType.TOOL_CALL_START),
+             ),
+-            # Fallback: <function= without a preceding <tool_call>
+-            (ParserState.CONTENT, "FUNC_PREFIX"): Transition(
+-                ParserState.TOOL_NAME,
+-                (EventType.TOOL_CALL_START,),
+-            ),
++            # No (CONTENT, "FUNC_PREFIX") fallback: a bare <function= stays
++            # plain text. Without a transition the engine emits the terminal
++            # as content, so quoted/legacy markup cannot become a phantom
++            # call (inordic parser-fix #26 semantics; the trained format
++            # always opens with <tool_call>).
+             (ParserState.TOOL_PREAMBLE, "TOOL_END"): Transition(
+                 ParserState.CONTENT,
+                 (EventType.TOOL_CALL_END,),
+@@ -322,6 +355,24 @@ def qwen3_config(
+                 (EventType.TOOL_CALL_START,),
+             ),
+         },
++        content_events={
++            ParserState.CONTENT: EventType.TEXT_CHUNK,
++            ParserState.REASONING: EventType.REASONING_CHUNK,
++            ParserState.TOOL_NAME: EventType.TOOL_NAME,
++            ParserState.TOOL_ARGS: EventType.ARG_VALUE_CHUNK,
++            # A hermes-style JSON body sits directly in <tool_call> with no
++            # <function= wrapper; capture the preamble as raw args so the
++            # name/arguments can be recovered from the JSON (upstream
++            # #67164). Whitespace before the trained <function= form is
++            # invisible to the XML converter, so that path is unchanged.
++            ParserState.TOOL_PREAMBLE: EventType.ARG_VALUE_CHUNK,
++        },
++        # A quoted or fenced tool-call example must not become a real
++        # call: require the <tool_call> wrapper, keep markup inside ```
++        # fences as text, and drop calls whose names are not among the
++        # request's offered tools (inordic parser-fixes #24/#25 semantics).
++        validate_tool_names=True,
++        suppress_tool_terminals_in_code_fence=True,
+         arg_converter=_qwen3_arg_converter,
+         arg_value_extender=_qwen3_arg_value_extender,
+         stream_arg_deltas=True,
+@@ -382,6 +433,33 @@ class Qwen3Parser(ParserEngine):
+                 _qwen3_arg_value_extender, closed=closed
+             )
+ 
++    def _try_extract_name(self, idx: int) -> str | None:
++        raw = self._tool_slots[idx].args
++        if not raw.lstrip().startswith("{"):
++            return super()._try_extract_name(idx)
++        # JSON body: the base regex could match a "name" field nested
++        # inside a leading "arguments"/"parameters" object (tools with a
++        # literal name argument), so only trust it ahead of those keys;
++        # the complete body parses exactly (upstream #67164).
++        try:
++            parsed = json.loads(raw.strip())
++        except json.JSONDecodeError:
++            parsed = None
++        if isinstance(parsed, dict):
++            name = parsed.get("name")
++            return name if isinstance(name, str) and name else None
++        match = self._NAME_RE.search(raw)
++        if not match:
++            return None
++        key_positions = [
++            pos
++            for key in ('"arguments"', '"parameters"')
++            if (pos := raw.find(key)) != -1
++        ]
++        if key_positions and match.start() > min(key_positions):
++            return None
++        return match.group(1)
++
+     def extract_reasoning(
+         self,
+         model_output: str,
+diff --git a/vllm/v1/core/block_pool.py b/vllm/v1/core/block_pool.py
+index 9fb11b8411..423d9f14da 100644
+--- a/vllm/v1/core/block_pool.py
++++ b/vllm/v1/core/block_pool.py
+@@ -261,12 +261,30 @@ class BlockPool:
+             # Update and added the full block to the cache.
+             block_hash_with_group_id = BlockHashWithGroupId(block_hash + group_suffix)
+             if blk.block_hash is not None:
+-                # The only valid case where a "new full block" already has a
+-                # hash is partial->full promotion of the same cache block.
+-                assert (
++                # Expected case: partial->full promotion - the block carries a
++                # partial publication with a token count strictly below the
++                # full hash's. An aligned publication (a checkpoint or landing
++                # on a block boundary) registers the chain hash AT the full
++                # token count; that entry is exactly the one this pass would
++                # insert, so promotion is a no-op. Anything else is stale
++                # metadata: retract and re-register. Never an assert: this
++                # runs inside the engine core, where it kills the engine.
++                if (
++                    blk.block_hash_num_tokens == num_hash_tokens
++                    and blk.block_hash == block_hash_with_group_id
++                ):
++                    continue
++                if not (
+                     blk.block_hash_num_tokens is not None
+                     and blk.block_hash_num_tokens < num_hash_tokens
+-                )
++                ):
++                    logger.warning(
++                        "[hash-promote] unexpected metadata blk=%s num_tokens=%s "
++                        "full_tokens=%s - re-registering",
++                        blk.block_id,
++                        blk.block_hash_num_tokens,
++                        num_hash_tokens,
++                    )
+                 removed_hashes = self._remove_cached_block_hashes(blk)
+                 self._emit_block_removed_events(removed_hashes)
+             self._insert_block_hash(
+diff --git a/vllm/v1/core/sched/scheduler.py b/vllm/v1/core/sched/scheduler.py
+index 4a1bcc6cd5..c23b10ce94 100644
+--- a/vllm/v1/core/sched/scheduler.py
++++ b/vllm/v1/core/sched/scheduler.py
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ import itertools
++import os
+ import time
+ from collections import defaultdict, deque
+ from collections.abc import Iterable
+@@ -445,6 +446,24 @@ class Scheduler(SchedulerInterface):
+         )
+ 
+         self.has_mamba_layers = kv_cache_config.has_mamba_layers
++        # FN12 (CMP Flash-Next; port of AlexBrandes/vllm 31208d20): while any
++        # running request is decoding, a step's prefill tokens are capped at
++        # VLLM_MIXED_PREFILL_CHUNK x (prompts awaiting prefill), at most one
++        # Mamba block, and spent oldest-first (v2; v1 capped each request, so a
++        # burst of arrivals shared the steps and every first token came late).
++        # A budget below the block takes the sub-block path in the aligned
++        # split, so a lone prompt advances every step instead of flooring to 0
++        # and decoders see short steps. With no decoder running, prefill uses
++        # the full budget. 0 = off.
++        self.mixed_prefill_chunk = int(
++            os.environ.get("VLLM_MIXED_PREFILL_CHUNK", "0") or 0
++        )
++        self.step_prefill_cap = 0
++        self.step_prefill_left: int | None = None
++        if self.mixed_prefill_chunk:
++            logger.info(
++                "FN12 mixed-step prefill cap: %d tokens", self.mixed_prefill_chunk
++            )
+         self.needs_kv_cache_zeroing = kv_cache_config.needs_kv_cache_zeroing
+         self.need_mamba_block_aligned_split = (
+             self.has_mamba_layers and self.cache_config.enable_prefix_caching
+@@ -646,6 +665,12 @@ class Scheduler(SchedulerInterface):
+             long_prefill_threshold = self.scheduler_config.long_prefill_token_threshold
+             if long_prefill_threshold > 0:
+                 max_prefill_tokens = min(max_prefill_tokens, long_prefill_threshold)
++            # Read through getattr: the tests call this split on a stub scheduler.
++            step_prefill_left = getattr(self, "step_prefill_left", None)
++            if step_prefill_left is not None:
++                max_prefill_tokens = min(
++                    max_prefill_tokens, getattr(self, "step_prefill_cap", 0)
++                )
+             aligned_end = end // block_size * block_size
+             if aligned_end > start or block_size <= max_prefill_tokens:
+                 end = aligned_end
+@@ -807,6 +832,24 @@ class Scheduler(SchedulerInterface):
+                 long_prefill_token_threshold, input_budget // num_eligible_reqs
+             )
+ 
++        # FN12: budget prefill on every step while a decoder is running.
++        # Under PP a decoder skips steps, but the step in between still delays
++        # it, so the budget keys on decoders existing, not on rows in this step.
++        self.step_prefill_left = None
++        self.step_prefill_cap = 0
++        if self.mixed_prefill_chunk and any(
++            not r.is_prefill_chunk for r in self.running
++        ):
++            awaiting = (
++                sum(1 for r in self.running if r.is_prefill_chunk)
++                + len(self.waiting)
++                + len(self.kv_holding_waiting)
++            )
++            self.step_prefill_left = min(
++                self.mixed_prefill_chunk * max(1, awaiting),
++                max(self.cache_config.block_size, self.mixed_prefill_chunk),
++            )
++
+         # First, schedule the RUNNING requests.
+         req_index = 0
+         while req_index < len(self.running) and token_budget > 0:
+@@ -846,6 +889,12 @@ class Scheduler(SchedulerInterface):
+             )
+             if 0 < long_prefill_token_threshold < num_new_tokens:
+                 num_new_tokens = long_prefill_token_threshold
++            fn12_prefill = (
++                self.step_prefill_left is not None and request.is_prefill_chunk
++            )
++            if fn12_prefill:
++                self.step_prefill_cap = self.step_prefill_left
++                num_new_tokens = min(num_new_tokens, self.step_prefill_left)
+             num_new_tokens = min(
+                 num_new_tokens, token_budget, input_budget - draft_slots
+             )
+@@ -1019,6 +1068,8 @@ class Scheduler(SchedulerInterface):
+             num_scheduled_tokens[request_id] = num_new_tokens
+             token_budget -= num_new_tokens
+             input_budget -= num_new_tokens + draft_slots
++            if fn12_prefill:
++                self.step_prefill_left = max(0, self.step_prefill_left - num_new_tokens)
+             req_index += 1
+             drafts_needed = drafts_needed or not self._drafts_unused(
+                 request, request.num_computed_tokens, num_new_tokens
+@@ -1331,6 +1382,7 @@ class Scheduler(SchedulerInterface):
+                 duplicate_encoder_inputs = []
+                 new_encoder_compute_budget = encoder_compute_budget
+                 pad_spec_decode = False
++                fn12_prefill = False
+ 
+                 # SWA bounded replay: recompute the tail of the hit without
+                 # rewriting its cached KV. An async load replays once the KV
+@@ -1402,6 +1454,14 @@ class Scheduler(SchedulerInterface):
+ 
+                     if 0 < long_prefill_token_threshold < num_new_tokens:
+                         num_new_tokens = long_prefill_token_threshold
++                    fn12_prefill = (
++                        self.step_prefill_left is not None and not pad_spec_decode
++                    )
++                    if fn12_prefill:
++                        self.step_prefill_cap = self.step_prefill_left
++                        num_new_tokens = min(num_new_tokens, self.step_prefill_left)
++                        if num_new_tokens == 0:
++                            break
+ 
+                     # chunked prefill has to be enabled explicitly to allow
+                     # pooling requests to be chunked
+@@ -1649,6 +1709,10 @@ class Scheduler(SchedulerInterface):
+                 num_scheduled_tokens[request_id] = num_new_tokens
+                 token_budget -= num_new_tokens
+                 input_budget -= num_new_tokens + draft_slots
++                if fn12_prefill:
++                    self.step_prefill_left = max(
++                        0, self.step_prefill_left - num_new_tokens
++                    )
+                 request.status = RequestStatus.RUNNING
+                 request.num_computed_tokens = num_computed_tokens
+                 self._set_kv_fetch_stage(request, None)
+diff --git a/vllm/v1/worker/gpu/spec_decode/mtp/config.py b/vllm/v1/worker/gpu/spec_decode/mtp/config.py
+index bd2bc8d828..1a4eefe10b 100644
+--- a/vllm/v1/worker/gpu/spec_decode/mtp/config.py
++++ b/vllm/v1/worker/gpu/spec_decode/mtp/config.py
+@@ -30,14 +30,22 @@ class MTPSpeculatorConfig(EagleSpeculatorConfig):
+ 
+     @classmethod
+     def specialize(cls, spec: "SpeculativeConfig") -> type[SpeculatorConfig]:
+-        if not spec.use_multi_module_mtp():
+-            return cls
+-        # Imported lazily since it imports this module.
+-        from vllm.v1.worker.gpu.spec_decode.multi_module_mtp.config import (
+-            MultiModuleMTPSpeculatorConfig,
+-        )
++        if spec.use_multi_module_mtp():
++            # Imported lazily since it imports this module.
++            from vllm.v1.worker.gpu.spec_decode.multi_module_mtp.config import (
++                MultiModuleMTPSpeculatorConfig,
++            )
++
++            return MultiModuleMTPSpeculatorConfig
++        if getattr(spec, "ngram_lookup", False):
++            # Read through getattr: the tests specialize stand-in configs.
++            # Imported lazily since it imports this module.
++            from vllm.v1.worker.gpu.spec_decode.mtp.config import (
++                NgramMTPSpeculatorConfig,
++            )
+ 
+-        return MultiModuleMTPSpeculatorConfig
++            return NgramMTPSpeculatorConfig
++        return cls
+ 
+     @classmethod
+     def default_model(cls, spec: "SpeculativeConfig") -> str | None:
+@@ -119,3 +127,37 @@ class MTPSpeculatorConfig(EagleSpeculatorConfig):
+         if draft is None:
+             return []
+         return [getattr(draft.hf_config, "index_share_for_mtp_iteration", False)]
++
++
++class NgramMTPSpeculatorConfig(MTPSpeculatorConfig):
++    """MTP drafting with `ngram_lookup`: a batch of one request is first
++    looked up in its own context, and on a match the copied tokens are the
++    draft, so the MTP decode steps are skipped."""
++
++    speculator_class = (
++        "vllm.v1.worker.gpu.spec_decode.mtp.speculator.NgramMTPSpeculator"
++    )
++    supported_options = MTPSpeculatorConfig.supported_options | {
++        "prompt_lookup_min",
++        "prompt_lookup_max",
++    }
++    # The lookup reads the request's whole token history.
++    prefer_dense_token_history = True
++
++    @classmethod
++    def apply_options(cls, spec: "SpeculativeConfig") -> None:
++        super().apply_options(spec)
++        if spec.prompt_lookup_min is None and spec.prompt_lookup_max is None:
++            # Best of 5, 8 and 12 to 16 on SPEED-Bench, Blazedit and a
++            # copy-heavy probe (vllm#60615): a longer match replaces fewer
++            # good MTP drafts with wrong copies.
++            spec.prompt_lookup_min, spec.prompt_lookup_max = 12, 16
++        elif spec.prompt_lookup_min is None:
++            spec.prompt_lookup_min = spec.prompt_lookup_max
++        elif spec.prompt_lookup_max is None:
++            spec.prompt_lookup_max = spec.prompt_lookup_min
++        if spec.prompt_lookup_min > spec.prompt_lookup_max:
++            raise ValueError(
++                f"prompt_lookup_min={spec.prompt_lookup_min} must "
++                f"be <= prompt_lookup_max={spec.prompt_lookup_max}"
++            )
+diff --git a/vllm/v1/worker/gpu/spec_decode/mtp/speculator.py b/vllm/v1/worker/gpu/spec_decode/mtp/speculator.py
+index 8366abdaa0..58778e87ae 100644
+--- a/vllm/v1/worker/gpu/spec_decode/mtp/speculator.py
++++ b/vllm/v1/worker/gpu/spec_decode/mtp/speculator.py
+@@ -1,13 +1,27 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ 
++from typing import TYPE_CHECKING, Any
++
++import torch
+ import torch.nn as nn
+ 
++from vllm.config import VllmConfig
++from vllm.utils.gpu_sync_debug import gpu_sync_allowed
++from vllm.v1.worker.gpu.dp_utils import DPSyncState
++from vllm.v1.worker.gpu.input_batch import InputBatch
+ from vllm.v1.worker.gpu.spec_decode.eagle.utils import load_eagle_model
++from vllm.v1.worker.gpu.spec_decode.ngram.speculator import (
++    NgramLookup,
++    write_one_hot_draft_logits,
++)
+ from vllm.v1.worker.gpu.spec_decode.target_dependent_ar.speculator import (
+     TargetDependentARSpeculator,
+ )
+ 
++if TYPE_CHECKING:
++    from vllm.v1.worker.gpu.states import RequestState
++
+ 
+ class MTPSpeculator(TargetDependentARSpeculator):
+     share_mtp_topk_indices: bool = False
+@@ -61,3 +75,112 @@ class MTPSpeculator(TargetDependentARSpeculator):
+     def on_multi_step_decode_end(self, num_reqs: int) -> None:
+         if self.share_mtp_topk_indices:
+             self.model.model.set_skip_topk(False)
++
++
++class NgramMTPSpeculator(MTPSpeculator):
++    """MTP drafting that copies from the context on an n-gram match.
++
++    Only batches of one request use the lookup: the gain comes from skipping
++    the MTP decode steps, which needs every request to match, and a copy that
++    does not skip them only displaces the MTP draft. On a match the host waits
++    for the lookup (overlapped with the draft prefill, which always runs so the
++    draft KV cache stays complete) and skips the decode steps.
++    """
++
++    def __init__(
++        self,
++        vllm_config: VllmConfig,
++        device: torch.device,
++        req_states: "RequestState",
++    ):
++        super().__init__(vllm_config, device)
++        spec = self.speculative_config
++        assert spec.prompt_lookup_min is not None
++        assert spec.prompt_lookup_max is not None
++        self.req_states = req_states
++        self.ngram = NgramLookup(
++            spec.prompt_lookup_min,
++            spec.prompt_lookup_max,
++            self.num_speculative_steps,
++            self.max_num_reqs,
++            self.max_model_len,
++            device,
++        )
++        self.matched_cpu = torch.zeros(1, dtype=torch.bool, pin_memory=True)
++        self.matched_event = torch.cuda.Event()
++        self.wait_for_lookup = False
++
++    def num_draft_steps(self, num_speculative_tokens: int) -> int:
++        if not self.wait_for_lookup:
++            return num_speculative_tokens
++        self.wait_for_lookup = False
++        with gpu_sync_allowed():
++            self.matched_event.synchronize()
++        return 1 if self.matched_cpu.item() else num_speculative_tokens
++
++    @torch.inference_mode()
++    def propose(
++        self,
++        input_batch: InputBatch,
++        attn_metadata: dict[str, Any],
++        slot_mappings: dict[str, torch.Tensor],
++        last_hidden_states: torch.Tensor,
++        aux_hidden_states: list[torch.Tensor] | None,
++        num_sampled: torch.Tensor,
++        num_rejected: torch.Tensor,
++        last_sampled: torch.Tensor,
++        next_prefill_tokens: torch.Tensor,
++        temperature: torch.Tensor,
++        seeds: torch.Tensor,
++        dp_sync_state: DPSyncState | None = None,
++        dummy_run: bool = False,
++        skip_attn_for_dummy_run: bool = False,
++        mm_inputs: tuple[list[torch.Tensor], torch.Tensor] | None = None,
++        is_profile: bool = False,
++        num_speculative_tokens: int | None = None,
++    ) -> torch.Tensor:
++        use_lookup = input_batch.num_reqs == 1 and not dummy_run
++        if use_lookup:
++            ngram_drafts, has_match = self.ngram.lookup(
++                self.req_states,
++                input_batch.idx_mapping,
++                num_sampled,
++                last_sampled,
++                1,
++            )
++            self.matched_cpu.copy_(has_match, non_blocking=True)
++            self.matched_event.record()
++            self.wait_for_lookup = True
++
++        draft_tokens = super().propose(
++            input_batch,
++            attn_metadata,
++            slot_mappings,
++            last_hidden_states,
++            aux_hidden_states,
++            num_sampled,
++            num_rejected,
++            last_sampled,
++            next_prefill_tokens,
++            temperature,
++            seeds,
++            dp_sync_state=dp_sync_state,
++            dummy_run=dummy_run,
++            skip_attn_for_dummy_run=skip_attn_for_dummy_run,
++            mm_inputs=mm_inputs,
++            is_profile=is_profile,
++            num_speculative_tokens=num_speculative_tokens,
++        )
++        self.wait_for_lookup = False
++        if not use_lookup:
++            return draft_tokens
++        torch.where(has_match[:, None], ngram_drafts, draft_tokens, out=draft_tokens)
++        if self.draft_logits is not None:
++            write_one_hot_draft_logits(
++                self.draft_logits.values,
++                self.draft_logits.row_mapping,
++                input_batch.idx_mapping,
++                has_match,
++                ngram_drafts,
++            )
++        return draft_tokens
+diff --git a/vllm/v1/worker/gpu/spec_decode/ngram/speculator.py b/vllm/v1/worker/gpu/spec_decode/ngram/speculator.py
+index 29c771f0d9..ab820ec617 100644
+--- a/vllm/v1/worker/gpu/spec_decode/ngram/speculator.py
++++ b/vllm/v1/worker/gpu/spec_decode/ngram/speculator.py
+@@ -9,6 +9,7 @@ import torch
+ from vllm.config import VllmConfig
+ from vllm.triton_utils import HAS_TRITON, tl, triton
+ from vllm.v1.worker.gpu.input_batch import InputBatch
++from vllm.v1.worker.gpu.spec_decode.draft_logits import draft_logits_row
+ from vllm.v1.worker.gpu.spec_decode.speculator import BaseSpeculator
+ 
+ if TYPE_CHECKING:
+@@ -98,6 +99,7 @@ def _ngram_finalize_kernel(
+     scratch_ptr,  # *int64  [B, scratch_stride]
+     scratch_stride,
+     drafts_ptr,  # *int64  [B, K]  (output)
++    has_match_ptr,  # *bool  [B]  (output)
+     L,
+     N_BLOCKS,
+     K: tl.constexpr,
+@@ -146,6 +148,171 @@ def _ngram_finalize_kernel(
+     # ordinary (rejectable) drafts, so the fill value only affects efficiency.
+     out = tl.where(slot_valid, gathered, last_tok)
+     tl.store(drafts_ptr + b * K + k_iota, out, mask=k_in_range)
++    # A partial copy pads with rejectable filler, so it does not count as a
++    # match for callers that would otherwise replace a full model draft.
++    tl.store(has_match_ptr + b, write_ok & (tokens_avail >= K))
++
++
++@triton.jit
++def _one_hot_draft_logits_kernel(
++    draft_logits_ptr,  # [num_rows, K, V]
++    draft_logits_stride_0,
++    draft_logits_stride_1,
++    row_mapping_ptr,  # [max_num_reqs] the request's row, or None: row = request
++    idx_mapping_ptr,  # [B]
++    has_match_ptr,  # [B]
++    drafts_ptr,  # [B, K]
++    drafts_stride,
++    vocab_size,
++    BLOCK_SIZE: tl.constexpr,
++):
++    b = tl.program_id(0)
++    if not tl.load(has_match_ptr + b):
++        return
++    step = tl.program_id(1)
++    offs = tl.program_id(2) * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
++    req_state_idx = tl.load(idx_mapping_ptr + b).to(tl.int64)
++    row_idx = draft_logits_row(req_state_idx, row_mapping_ptr)
++    if row_idx < 0:
++        # Sharded cache: another rank keeps this request's logits.
++        return
++    token = tl.load(drafts_ptr + b * drafts_stride + step)
++    row = (
++        draft_logits_ptr
++        + row_idx * draft_logits_stride_0
++        + step * draft_logits_stride_1
++    )
++    vals = tl.where(offs == token, 0.0, float("-inf"))
++    tl.store(row + offs, vals.to(row.dtype.element_ty), mask=offs < vocab_size)
++
++
++def write_one_hot_draft_logits(
++    draft_logits: torch.Tensor,
++    row_mapping: torch.Tensor | None,
++    idx_mapping: torch.Tensor,
++    has_match: torch.Tensor,
++    drafts: torch.Tensor,
++) -> None:
++    """Overwrite the cached draft logits of matched requests with one-hot rows.
++
++    Copied drafts are deterministic, so probabilistic verification must see
++    q = 1 on the copied token. `row_mapping` is that of `DraftLogitsCache`
++    (None for a replicated cache).
++    """
++    num_reqs, num_steps = drafts.shape
++    block_size = 1024
++    _one_hot_draft_logits_kernel[
++        (num_reqs, num_steps, triton.cdiv(draft_logits.shape[-1], block_size))
++    ](
++        draft_logits,
++        draft_logits.stride(0),
++        draft_logits.stride(1),
++        row_mapping,
++        idx_mapping,
++        has_match,
++        drafts,
++        drafts.stride(0),
++        draft_logits.shape[-1],
++        BLOCK_SIZE=block_size,
++    )
++
++
++class NgramLookup:
++    """Batched GPU n-gram lookup over the request token history.
++
++    For each request, finds the longest suffix of length in [min_n, max_n]
++    that occurs earlier in its context (rightmost occurrence wins) and gathers
++    the `num_tokens` tokens that followed it.
++    """
++
++    def __init__(
++        self,
++        min_n: int,
++        max_n: int,
++        num_tokens: int,
++        max_num_reqs: int,
++        max_model_len: int,
++        device: torch.device,
++    ):
++        if not HAS_TRITON:
++            raise RuntimeError("GPU n-gram lookup requires Triton.")
++        assert 1 <= min_n <= max_n
++        self.min_n = min_n
++        self.max_n = max_n
++        self.num_tokens = num_tokens
++        self.max_model_len = max_model_len
++
++        L = max_model_len
++        if L >= 1024:
++            self.block_l = 256
++        elif L >= 256:
++            self.block_l = 128
++        elif L >= 64:
++            self.block_l = 64
++        else:
++            self.block_l = max(16, triton.next_power_of_2(max(L, 1)))
++        self.n_blocks = triton.cdiv(L, self.block_l)
++
++        self.scratch = torch.zeros(
++            (max_num_reqs, self.n_blocks), dtype=torch.int64, device=device
++        )
++        # Batch-ordered outputs.
++        self.drafts = torch.zeros(
++            (max_num_reqs, num_tokens), dtype=torch.int64, device=device
++        )
++        self.has_match = torch.zeros(max_num_reqs, dtype=torch.bool, device=device)
++
++    def lookup(
++        self,
++        req_states: RequestState,
++        idx_mapping: torch.Tensor,
++        num_sampled: torch.Tensor,
++        last_sampled: torch.Tensor,
++        num_reqs: int,
++    ) -> tuple[torch.Tensor, torch.Tensor]:
++        """Returns ([num_reqs, num_tokens] drafts, [num_reqs] has_match).
++
++        Requests without a match (or that sampled nothing this step) get their
++        last sampled token in every slot and has_match False; so do the
++        slots past a partial copy, which also leaves has_match False.
++        """
++        token_ids = req_states.all_token_ids.gpu
++        _ngram_scan_kernel[(num_reqs, self.n_blocks)](
++            token_ids,
++            token_ids.stride(0),
++            idx_mapping,
++            req_states.total_len.gpu,
++            num_sampled,
++            self.scratch,
++            self.scratch.stride(0),
++            self.max_model_len,
++            self.min_n,
++            self.max_n,
++            max(1, triton.next_power_of_2(self.max_n)),
++            self.block_l,
++            num_warps=4,
++            num_stages=2,
++        )
++        _ngram_finalize_kernel[(num_reqs,)](
++            token_ids,
++            token_ids.stride(0),
++            idx_mapping,
++            req_states.total_len.gpu,
++            num_sampled,
++            last_sampled.view(-1),
++            self.scratch,
++            self.scratch.stride(0),
++            self.drafts,
++            self.has_match,
++            self.max_model_len,
++            self.n_blocks,
++            self.num_tokens,
++            max(1, triton.next_power_of_2(self.num_tokens)),
++            max(1, triton.next_power_of_2(self.n_blocks)),
++            num_warps=2,
++            num_stages=1,
++        )
++        return self.drafts[:num_reqs], self.has_match[:num_reqs]
+ 
+ 
+ class NgramGPUSpeculator(BaseSpeculator):
+@@ -157,8 +324,6 @@ class NgramGPUSpeculator(BaseSpeculator):
+         device: torch.device,
+         req_states: RequestState,
+     ):
+-        if not HAS_TRITON:
+-            raise RuntimeError("ngram_gpu speculative decoding requires Triton.")
+         spec = vllm_config.speculative_config
+         assert spec is not None
+         assert spec.prompt_lookup_min is not None, (
+@@ -167,40 +332,23 @@ class NgramGPUSpeculator(BaseSpeculator):
+         assert spec.prompt_lookup_max is not None, (
+             "prompt_lookup_max must be configured for ngram_gpu"
+         )
+-        assert 1 <= spec.prompt_lookup_min <= spec.prompt_lookup_max
+ 
+         self.vllm_config = vllm_config
+         self.device = device
+         self.req_states = req_states
+         self.speculative_config = spec
+         self.num_speculative_steps: int = spec.num_speculative_tokens
+-
+         self.min_n: int = spec.prompt_lookup_min
+         self.max_n: int = spec.prompt_lookup_max
+-
+         self.max_num_reqs: int = vllm_config.scheduler_config.max_num_seqs
+         self.max_model_len: int = vllm_config.model_config.max_model_len
+-
+-        L = self.max_model_len
+-        if L >= 1024:
+-            self.block_l = 256
+-        elif L >= 256:
+-            self.block_l = 128
+-        elif L >= 64:
+-            self.block_l = 64
+-        else:
+-            self.block_l = max(16, triton.next_power_of_2(max(L, 1)))
+-        self.n_blocks = triton.cdiv(L, self.block_l)
+-
+-        self.scratch = torch.zeros(
+-            (self.max_num_reqs, self.n_blocks), dtype=torch.int64, device=device
+-        )
+-        # Batch-ordered draft output, scattered into RequestState.draft_tokens
+-        # by the model runner (same contract as the model-based speculators).
+-        self.drafts = torch.zeros(
+-            (self.max_num_reqs, self.num_speculative_steps),
+-            dtype=torch.int64,
+-            device=device,
++        self.lookup = NgramLookup(
++            self.min_n,
++            self.max_n,
++            self.num_speculative_steps,
++            self.max_num_reqs,
++            self.max_model_len,
++            device,
+         )
+ 
+     def init_cudagraph_manager(self, cudagraph_mode: CUDAGraphMode) -> None:
+@@ -232,45 +380,12 @@ class NgramGPUSpeculator(BaseSpeculator):
+     ) -> torch.Tensor:
+         num_reqs = input_batch.num_reqs
+         if dummy_run:
+-            return self.drafts[:num_reqs]
+-
+-        req_states = self.req_states
+-        token_ids = req_states.all_token_ids.gpu
+-        idx_mapping = input_batch.idx_mapping
+-
+-        _ngram_scan_kernel[(num_reqs, self.n_blocks)](
+-            token_ids,
+-            token_ids.stride(0),
+-            idx_mapping,
+-            req_states.total_len.gpu,
++            return self.lookup.drafts[:num_reqs]
++        drafts, _ = self.lookup.lookup(
++            self.req_states,
++            input_batch.idx_mapping,
+             num_sampled,
+-            self.scratch,
+-            self.scratch.stride(0),
+-            self.max_model_len,
+-            self.min_n,
+-            self.max_n,
+-            max(1, triton.next_power_of_2(self.max_n)),
+-            self.block_l,
+-            num_warps=4,
+-            num_stages=2,
+-        )
+-
+-        _ngram_finalize_kernel[(num_reqs,)](
+-            token_ids,
+-            token_ids.stride(0),
+-            idx_mapping,
+-            req_states.total_len.gpu,
+-            num_sampled,
+-            last_sampled.view(-1),
+-            self.scratch,
+-            self.scratch.stride(0),
+-            self.drafts,
+-            self.max_model_len,
+-            self.n_blocks,
+-            self.num_speculative_steps,
+-            max(1, triton.next_power_of_2(self.num_speculative_steps)),
+-            max(1, triton.next_power_of_2(self.n_blocks)),
+-            num_warps=2,
+-            num_stages=1,
++            last_sampled,
++            num_reqs,
+         )
+-        return self.drafts[:num_reqs]
++        return drafts
+diff --git a/vllm/v1/worker/gpu/spec_decode/target_dependent_ar/speculator.py b/vllm/v1/worker/gpu/spec_decode/target_dependent_ar/speculator.py
+index b409f79a0a..654e99857c 100644
+--- a/vllm/v1/worker/gpu/spec_decode/target_dependent_ar/speculator.py
++++ b/vllm/v1/worker/gpu/spec_decode/target_dependent_ar/speculator.py
+@@ -251,6 +251,11 @@ class TargetDependentARSpeculator(AutoRegressiveSpeculator):
+                 self.draft_tokens[:num_reqs].fill_(-1)
+             return self.draft_tokens[:num_reqs]
+ 
++        num_draft_steps = self.num_draft_steps(num_speculative_tokens)
++        if num_draft_steps <= 1:
++            # The caller overwrites the draft slots the decode steps would fill.
++            return self.draft_tokens[:num_reqs]
++
+         if self.pcp_manager is not None and not dummy_run:
+             self.block_tables.gather_block_tables(
+                 input_batch.idx_mapping, num_reqs_padded=num_reqs
+@@ -264,11 +269,19 @@ class TargetDependentARSpeculator(AutoRegressiveSpeculator):
+             dp_sync_state,
+             input_batch.seq_lens_cpu_upper_bound,
+             is_profile,
+-            num_speculative_tokens,
++            num_draft_steps,
+         )
+ 
+         return self.draft_tokens[:num_reqs]
+ 
++    def num_draft_steps(self, num_speculative_tokens: int) -> int:
++        """Draft steps to run this round, called after the draft prefill.
++
++        Returning 1 skips the multi-step decode; later draft slots are then
++        left stale and must be overwritten by the caller.
++        """
++        return num_speculative_tokens
++
+     @torch.inference_mode()
+     def _run_model(
+         self,

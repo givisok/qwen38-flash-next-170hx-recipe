@@ -20,7 +20,7 @@
 # touched. The api key is read from the prod yml and never logged.
 # Rollback: systemctl disable --now ple-autowarm.service
 set -u
-RUN=/root/qwen38fn
+RUN=${PLE_AUTOWARM_RUN:-/root/qwen38fn}   # the test drive points this at a sandbox
 T=$RUN/tools
 LOG=$RUN/runs/ple-autowarm.log
 CONTAINER=${CONTAINER:-qwen-intel}
@@ -28,6 +28,8 @@ BASE=${PLE_AUTOWARM_BASE:-http://127.0.0.1:8080}
 WAIT_S=${PLE_AUTOWARM_WAIT_S:-1800}    # max wait for a server that never answers
 CHECK_S=${PLE_AUTOWARM_CHECK_S:-900}   # residency re-check interval in --watch
 MIN_PCT=${PLE_AUTOWARM_MIN_PCT:-98}    # re-warm below this residency
+POLL_S=${PLE_AUTOWARM_POLL_S:-5}       # health poll interval
+LOOP_S=${PLE_AUTOWARM_LOOP_S:-30}      # main loop interval
 MODE=${1:---watch}
 
 mkdir -p "$RUN/runs"
@@ -84,7 +86,7 @@ wait_healthy() {  # 0 once the server answered 3 polls in a row, 1 on timeout
   while [ "$ok" -lt 3 ]; do
     if [ $(( $(date +%s) - t0 )) -gt "$WAIT_S" ]; then return 1; fi
     if healthy; then ok=$((ok + 1)); else ok=0; fi
-    sleep 5
+    sleep "$POLL_S"
   done
   return 0
 }
@@ -109,10 +111,12 @@ case "$MODE" in
         else
           log "instance ${id:0:12} did not answer within ${WAIT_S}s - skipping it"
         fi
-        # The start time can move while we waited (docker restarting the
-        # container during CT boot): remember what is running now.
-        seen=$(instance)
-        [ -n "$seen" ] || seen="$id"
+        # Remember the instance that was handled, not whatever is running
+        # now: a container that started while this one was being warmed
+        # (a quick switch) reloaded the weights and evicted the PLE again,
+        # so the next pass must see it as new and warm it too (2026-11-29:
+        # three switches in an hour left the third one cold for 15 min).
+        seen="$id"
         last_check=$(date +%s)
       fi
       if [ -n "$seen" ] && [ $(( $(date +%s) - last_check )) -ge "$CHECK_S" ]; then
@@ -126,7 +130,7 @@ case "$MODE" in
       if [ "$(wc -l < "$LOG")" -gt 2000 ]; then
         tail -n 400 "$LOG" > "$LOG.tmp" && cat "$LOG.tmp" > "$LOG" && rm -f "$LOG.tmp"
       fi
-      sleep 30
+      sleep "$LOOP_S"
     done
     ;;
   *)

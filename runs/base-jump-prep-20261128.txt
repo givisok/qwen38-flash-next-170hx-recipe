@@ -1,8 +1,9 @@
 # Base-jump prep 2026-11-28: the fork's increment re-ported onto main@70b67cf805,
 # one branch per feature, tests on each. jump/develop = base + 11 branches.
-# Nothing deployed: prod still runs decode-boundary-states @ 7ef71fbc98.
+# Nothing deployed at the time: prod ran decode-boundary-states @ 7ef71fbc98.
 # The GPU half ran on 11-29: runs/base-jump-trial-20261129.txt (new base
-# boots and is faster; prod restored; still not deployed).
+# boots and is faster), and prod was switched the same day:
+# runs/base-jump-switch-20261129.txt.
 # User: "го. Только давай работать по гит флоу. Т.е. в ветках. А так можно. Но
 # объязательно тесты гонять." (after the advice to migrate, but not onto rc0).
 
@@ -130,13 +131,15 @@ the same arm, ab_compare, back to run-qwen38fn.sh until HTTP 200, PLE warm.
 DEADLINE_MIN (default 210) cuts every phase short; the last line of
 runs/jump/trial.status is the verdict (RESTORED 200 | KEPT | DOWN).
 
-## Not done / the cutover list
-- After the trial: the source of the prefill gain is not profiled; decode at
-  N=4-6 is 5-9 % lower on two of five aggregate numbers, near the noise, one
-  run each; no soak; the second boot's time (warm Triton cache) is unmeasured.
+## After the trial (same day)
+- The switch happened on 2026-11-29 after a second look:
+  runs/base-jump-switch-20261129.txt. Closed there: decode at N=4-6 (single-
+  run noise; equal or better over four runs), the second boot's time (3.5
+  min; a new image's first boot compiles Triton), the prefill gain (prod
+  starves the GPUs: 26-72 % busy during a long prefill against 77-97 %).
+  Still open: the soak, and the DFlash lane, which stays on the old stack.
 - The serving config for the new base: drop mamba-cache-mode, add
-  engram-config: {disk_offload: true} (the PLE staging replacement; its
-  validation needs the CUDA platform), turn on VLLM_PARSER_SKIP_WITHOUT_TOOLS.
-  Both files are on CT 101 and ran in the trial.
+  engram-config: {disk_offload: true} (the PLE staging replacement), turn on
+  VLLM_PARSER_SKIP_WITHOUT_TOOLS. Both files are on CT 101 and in production.
 - The target will be v0.34.1 when tagged: rebase jump/develop, rerun.
 - The upstream block-pool assert is worth an issue or PR upstream.
