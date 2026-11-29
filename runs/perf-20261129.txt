@@ -1,0 +1,210 @@
+# Production performance on the new base, 2026-11-29 12:48-13:06Z
+# (user: "сделай тесты производительности и закомить в ридми").
+# One full arm on the serving server - vllm-jump-test:70b67cf805 up since
+# 11:41:30Z, PLE 100 % before, during and after - then the turn and recall
+# probes, then the compare against the old base's baseline arm of the same
+# morning. Same kit as runs/mnbt-ab-20261128.txt: ab_run.sh (ab_batt's
+# ladder, conc, cold, logprob and contention at 5 reps; std_battery;
+# sd_bench 1 4; needle_1m), ab_turns.py, ab_recall.py.
+# Arms: prod-jump-20261129T124815Z (new base, this run: 10 min of battery,
+# 42 s of turns, 7 min of recall) against trial-base-20261129T075944Z (old
+# base, 07:59Z). The morning's trial arm on the new base,
+# trial-new-20261129T075944Z, and four short decode runs later in the day
+# give the run-to-run spread.
+
+## Old base -> new base (medians unless a range is given)
+                                         old base            new base (prod)
+Ladder, a follow-up turn on a cached prefix
+  TTFT at the 10 rungs, 2.4k-27k new     -45 .. -57 % on the new base
+  identical resend                       0.41 s              0.22 s
+  fit                         0.56 s + 0.193 ms/tok  0.54 s + 0.081 ms/tok
+  8k new tokens / 27k new tokens        2.90 / 5.84 s       1.48 / 2.50 s
+Parallel agent turns (~4k new each)
+  N=4, all served            6.46 s, 4,614 tok/s    2.80 s, 8,223 tok/s
+  N=8, all served           12.31 s, 4,904 tok/s    4.82 s, 9,736 tok/s
+Cold prefill
+  13,659 tok                2.98 s   4.57k tok/s    1.27 s  10.7k tok/s
+  55,328                   10.71 s   5.16k           3.47 s  16.0k
+  208,682                  39.60 s   5.27k          11.78 s  17.7k
+  445,388                  84.68 s   5.26k          25.54 s  17.4k
+  1.01M (the needle wall) 199.60 s   5.06k          68.49 s  14.8k
+Decode beside a 200k cold prefill (500 tokens)
+  no stall over 1 s on either; max gap 0.65 s -> 0.30 s
+  the 500 tokens took       50.0 s               25.9 s
+  the prefill's TTFT        47.4 s               23.2 s
+Decode, sd_bench (per-request median; aggregate for c4)
+  code      c1 / c4       189 / 446 tok/s      222 / 411 tok/s
+  prose     c1 / c4       162 / 362           166 / 565
+  structured c1 / c4      253 / 555           255 / 542
+std_battery
+  solo py / rust / edit / sql   159 / 189 / 191 / 293   166 / 193 / 200 / 314
+  acceptance, emitted per step  62.1 %, 3.48             67.6 %, 3.70
+  N=6 aggregate                 593 tok/s (63.5 %)       566 tok/s (65.2 %)
+  cold 45k-token prefill        10.46 s                  3.37 s
+  greedy x2 byte-identical      false                   true
+Needle 1M                    18/18                 18/18; follow-ups on the
+                                                   cache 2.5-2.6 s (was 4.3 s)
+6-turn conversation, 59k first message
+  turn 1 TTFT                11.57 s               3.68 s
+  turns 2-6 TTFT             0.75-1.13 s           0.50-0.59 s
+  turn 2 re-prefills         3,532 tokens          1,324 tokens
+Recall-your-own-reply, 6 conversations
+  codes resumed / cold       24/30 (one conversation lost all six on the
+                             resumed turn) / 30/30  36/36 / 36/36
+  hallucinated               0                     0
+  turn 2 on a block boundary 6/6                   6/6
+  resumed TTFT               0.34-0.48 s           0.31-0.37 s
+GPU KV pool                  8,141,786 / 7.76x     8,499,071 / 8.11x
+
+## Run-to-run spread on the new base today (six arms since 07:59Z)
+  sd_bench c1    code 222-226, prose 166-183, structured 255-257 tok/s
+  sd_bench c4    code 404-485, prose 371-565, structured 542-867 tok/s
+  N=6 aggregate  565-758 tok/s (five runs); the old base: 588-605 (four
+                runs, 11-28 and 11-29)
+Solo decode is stable; concurrent decode swings with the acceptance lottery
+on both bases - code at 4 is 404-526 across both. Read any single concurrent
+number as +-15 %.
+
+## Gates
+Needles 18/18 with the same codes; recall 36/36 and 36/36, 0 hallucinated;
+greedy x2 identical; the logprob gate below. Server untouched: HTTP 200
+before and after, PLE 100 %, 0 Traceback, 0 ERROR.
+
+## ab_compare.py output (verbatim)
+base = trial-base-20261129T075944Z (yml max-num-batched-tokens=8192, 2026-11-29T08:00:18Z, wall 670s)   test = prod-jump-20261129T124815Z (yml max-num-batched-tokens=8192, 2026-11-29T12:48:53Z, wall 317s)
+prefix prompt tokens (/tokenize): base=74636 test=74636
+
+== LADDER: grown-tail TTFT on one cached prefix (medians over measured reps) ==
+ tail~ |  new tok | TTFT base   test     |  min base   test   | d(med)   | tok/s base  test | reps
+     0 |   17/1    |   0.411   0.218    |   0.402   0.210 |  -46.9% |  | 5/5 (resend)
+   250 | 2384/652  |   0.998   0.474    |   0.987   0.470 |  -52.5% |     2389     1376 | 4/5 (grown)
+  1728 | 4155/2427 |   1.335   0.616    |   1.258   0.579 |  -53.8% |     3112     3938 | 4/4 (grown)
+  3456 | 6163/4435 |   1.739   0.857    |   1.689   0.849 |  -50.8% |     3543     5178 | 5/5 (grown)
+  5184 | 8267/6539 |   2.187   1.200    |   2.166   1.112 |  -45.2% |     3779     5451 | 5/5 (grown)
+  6912 | 10464/8736 |   2.620   1.394    |   2.543   1.375 |  -46.8% |     3994     6265 | 5/5 (grown)
+  8192 | 12004/10276 |   2.899   1.478    |   2.762   1.467 |  -49.0% |     4141     6953 | 5/5 (grown)
+ 10368 | 14749/13021 |   3.424   1.598    |   3.201   1.579 |  -53.3% |     4307     8149 | 5/5 (grown)
+ 13824 | 18742/17014 |   4.134   1.951    |   4.036   1.931 |  -52.8% |     4534     8719 | 5/5 (grown)
+ 20736 | 27340/25612 |   5.835   2.497    |   5.760   2.441 |  -57.2% |     4686    10256 | 5/5 (grown)
+  fit base: ttft = 0.559s + 0.193 ms/token  (rms 60 ms, n=43)
+  fit test: ttft = 0.542s + 0.081 ms/token  (rms 104 ms, n=44)
+
+== CONC: parallel agent turns (N requests, ~4k tail each) ==
+ N | all-served (max TTFT) med: base   test  | agg tok/s med: base  test | per-request TTFT base / test (all reps)
+ 4 | 6.463 2.803 ( -56.6%) |   4614   8223 ( +78.2%) | ['1.82', '1.87', '1.88', '1.98', '2.00', '3.95', '3.97', '3.99', '4.06', '4.13', '5.44', '5.46', '5.46', '5.48', '5.51', '6.43', '6.46', '6.46', '6.47', '6.61'] / ['0.98', '0.99', '0.99', '1.00', '1.00', '1.80', '1.81', '1.82', '1.86', '2.27', '2.39', '2.39', '2.40', '2.43', '2.59', '2.71', '2.80', '2.80', '2.81', '2.84']
+ 8 | 12.313 4.816 ( -60.9%) |   4904   9736 ( +98.5%) | ['1.74', '1.89', '1.90', '1.91', '1.95', '5.23', '5.37', '5.44', '5.45', '5.52', '6.46', '6.60', '6.69', '6.71', '6.76', '7.81', '7.93', '8.00', '8.05', '8.10', '9.14', '9.28', '9.34', '9.41', '9.46', '10.14', '10.33', '10.34', '10.41', '10.48', '11.16', '11.31', '11.37', '11.46', '11.61', '12.11', '12.26', '12.31', '12.43', '12.56'] / ['1.00', '1.01', '1.02', '1.02', '1.04', '1.79', '1.81', '1.82', '2.40', '2.40', '2.41', '2.93', '2.94', '2.99', '3.00', '3.02', '3.28', '3.29', '3.41', '3.43', '3.45', '3.57', '3.57', '3.73', '3.74', '3.86', '3.99', '4.00', '4.02', '4.03', '4.35', '4.42', '4.43', '4.50', '4.60', '4.70', '4.77', '4.82', '4.87', '5.01']
+
+== COLD prefill (fresh prompt; tok/s = new tokens / TTFT) ==
+  size | TTFT base | TTFT test | tok/s base (each) | tok/s test (each) | d(median)
+   8000 | ['2.99', '2.97', '2.96'] | ['1.27', '1.28', '1.27'] | ['4569', '4593', '4615'] | ['10747', '10665', '10741'] | +133.9%
+  32000 | ['10.74', '10.71', '10.71'] | ['3.47', '3.46', '3.48'] | ['5153', '5164', '5165'] | ['15967', '15998', '15895'] | +209.2%
+ 120000 | ['39.56', '39.60', '39.62'] | ['11.79', '11.79', '11.75'] | ['5275', '5270', '5268'] | ['17699', '17694', '17762'] | +235.8%
+ 256000 | ['84.68'] | ['25.54'] | ['5260'] | ['17439'] | +231.6%
+
+== CONTENTION: decode A + late cold prefill B ==
+  a_completion_tokens        base=500  test=500
+  a_total                    base=49.98103308677673  test=25.866981029510498
+  a_events_during_b_prefill  base=105  test=106
+  a_max_gap                  base=0.6476294994354248  test=0.30097341537475586
+  a_stalls_over_1s           base=[]  test=[]
+  b_new_tokens               base=200415  test=200415
+  b_ttft                     base=47.417789697647095  test=23.23114037513733
+
+== LOGPROB gate: teacher-forced prompt logprobs, same text in both arms ==
+  ~24000: positions=29040 | mean logprob(actual) -2.5716 -> -2.5870 | |dlogprob| mean=0.11618 p50=0.03620 p99=1.4310 max=13.5024 | >0.1: 7982  >1.0: 422 | top-1 flips=4909
+  ~6000: positions=7469 | mean logprob(actual) -2.8756 -> -2.9270 | |dlogprob| mean=0.24468 p50=0.05705 p99=3.6396 max=13.1266 | >0.1: 2833  >1.0: 392 | top-1 flips=1347
+
+## std_battery, sd_bench, needle 1M (verbatim)
+== battery: std_battery
+=== 1. SOLO TG (code battery, temp 0, 400 tok, x2 rounds) ===
+  py: [165.8, 166.0] median 165.9 tok/s (decode-only)
+  rust: [193.5, 193.2] median 193.4 tok/s (decode-only)
+  edit: [196.4, 203.3] median 199.9 tok/s (decode-only)
+  sql: [335.5, 292.8] median 314.2 tok/s (decode-only)
+  battery acceptance: 67.6% | emitted/step 3.70
+=== 2. N=6 AGGREGATE (6 concurrent code tasks, 400 tok) ===
+  wall 4.2s | aggregate 566 tok/s | acceptance 65.2% | emitted/step 3.61
+=== 3. COLD PREFILL 32k (x2, unique nonce each) ===
+  run0: TTFT 3.37s | ~prefill 9.51k tok/s (approx tokens/TTFT)
+  run1: TTFT 3.37s | ~prefill 9.50k tok/s (approx tokens/TTFT)
+=== 4. NEEDLE at 64k ===
+  secret=6886 | found=True | answer head: '<think>\nThe user is asking me to recall the secret access code for the north gat'
+=== 5. GREEDY x2 byte-identity ===
+  byte-identical: True (len 1195 vs 1195)
+rc=0
+
+== battery: sd_bench 1 4
+== code ==
+  N=1: per-req median 222.2 tok/s | aggregate 222.2 tok/s | TTFT 117 ms | passes 3/3
+  N=4: per-req median 139.9 tok/s | aggregate 410.5 tok/s | TTFT 166 ms | passes 3/3
+== prose ==
+  N=1: per-req median 165.7 tok/s | aggregate 165.7 tok/s | TTFT 117 ms | passes 3/3
+  N=4: per-req median 149.2 tok/s | aggregate 564.9 tok/s | TTFT 166 ms | passes 3/3
+== structured ==
+  N=1: per-req median 255.1 tok/s | aggregate 255.1 tok/s | TTFT 120 ms | passes 3/3
+  N=4: per-req median 138.6 tok/s | aggregate 542.3 tok/s | TTFT 165 ms | passes 3/3
+rc=0
+
+== battery: needle_1m
+doc chars=1535949 tokens=1010326 (target 1010000)
+codes={'ALPHA': '969031', 'BRAVO': '091797', 'CHARLIE': '815557', 'DELTA': '150011', 'ECHO': '976679', 'FOXTROT': '044416'}
+r1 ALPHA@5%: PASS | ptok=1010360 cached=0 | ttft=68.5s total=68.5s comp=7 | '969031'
+r1 BRAVO@20%: PASS | ptok=1010361 cached=1009152 | ttft=2.6s total=2.6s comp=7 | '091797'
+r1 CHARLIE@40%: PASS | ptok=1010362 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '815557'
+r1 DELTA@60%: PASS | ptok=1010361 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '150011'
+r1 ECHO@80%: PASS | ptok=1010361 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '976679'
+r1 FOXTROT@95%: PASS | ptok=1010362 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '044416'
+r2 ALPHA@5%: PASS | ptok=1010354 cached=1009152 | ttft=2.6s total=2.6s comp=7 | '969031'
+r2 BRAVO@20%: PASS | ptok=1010355 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '091797'
+r2 CHARLIE@40%: PASS | ptok=1010356 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '815557'
+r2 DELTA@60%: PASS | ptok=1010355 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '150011'
+r2 ECHO@80%: PASS | ptok=1010355 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '976679'
+r2 FOXTROT@95%: PASS | ptok=1010356 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '044416'
+r3 ALPHA@5%: PASS | ptok=1010359 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '969031'
+r3 BRAVO@20%: PASS | ptok=1010360 cached=1009152 | ttft=2.4s total=2.5s comp=7 | '091797'
+r3 CHARLIE@40%: PASS | ptok=1010361 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '815557'
+r3 DELTA@60%: PASS | ptok=1010360 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '150011'
+r3 ECHO@80%: PASS | ptok=1010360 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '976679'
+r3 FOXTROT@95%: PASS | ptok=1010361 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '044416'
+ctrl ZULU (absent station): OK-neg | ptok=1010362 cached=1009152 | ttft=2.7s total=2.9s comp=32 | 'There is no secret access code for station ZULU mentioned in'
+
+=== SUMMARY (per depth, rounds in order) ===
+ALPHA@5%: ['PASS', 'PASS', 'PASS']
+BRAVO@20%: ['PASS', 'PASS', 'PASS']
+CHARLIE@40%: ['PASS', 'PASS', 'PASS']
+DELTA@60%: ['PASS', 'PASS', 'PASS']
+ECHO@80%: ['PASS', 'PASS', 'PASS']
+FOXTROT@95%: ['PASS', 'PASS', 'PASS']
+ctrl-ZULU: ['OK-neg']
+needle queries passed: 18/18
+rc=0
+
+== PLE residency END
+
+## 6-turn conversation (verbatim)
+== prod-jump-20261129T124815Z-turns: first message ~40000 tokens, replies capped at 600
+turn 1: prompt=59248 cached=0 new=59248 (new user msg ~59248 tok) | reply=2 tok finish=stop | ttft=3.684s hdr=0.110s
+turn 2: prompt=60556 cached=59232 new=1324 (new user msg ~1355 tok) | reply=600 tok finish=length | ttft=0.504s hdr=0.122s
+turn 3: prompt=62777 cached=60544 new=2233 (new user msg ~1659 tok) | reply=600 tok finish=length | ttft=0.582s hdr=0.122s
+turn 4: prompt=65189 cached=62768 new=2421 (new user msg ~1850 tok) | reply=550 tok finish=stop | ttft=0.585s hdr=0.133s
+turn 5: prompt=67326 cached=65664 new=1662 (new user msg ~1626 tok) | reply=600 tok finish=length | ttft=0.504s hdr=0.133s
+turn 6: prompt=69517 cached=67392 new=2125 (new user msg ~1629 tok) | reply=512 tok finish=stop | ttft=0.581s hdr=0.147s
+wrote /root/qwen38fn/runs/mnbt-ab/prod-jump-20261129T124815Z-turns-turns.json
+
+## recall-your-own-reply (verbatim)
+== prod-jump-20261129T124815Z-recall: recall-your-own-reply gate v2, 6 conversations, turn 1 >= 3500 words; each turn-2 question asked twice on identical tokens (resume vs cold)
+  conv | reply tok | cached/seq_end    | tail re-pref | ttft res/cold | codes | resume ok+hall+miss | cold ok+hall+miss | same ans | summ ovl | FIRST/LAST res,cold
+     0 |      4870 |   3456/  5051 |         1595 |  0.36/ 0.73  |     6 | 6+0+0             | 6+0+0            | True     |     0.46 | True ,True  | quotes exact res/cold/cold2: 1/0/0 0/0/0 | ovl col
+     1 |      4499 |   3456/  4681 |         1225 |  0.35/ 0.80  |     6 | 6+0+0             | 6+0+0            | True     |     0.68 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/0/1 | ovl col
+     2 |      4818 |   3456/  5000 |         1544 |  0.37/ 0.86  |     6 | 6+0+0             | 6+0+0            | True     |     0.41 | True ,True  | quotes exact res/cold/cold2: 1/1/1 | ovl cold-cold
+     3 |      4827 |   3456/  5008 |         1552 |  0.37/ 0.86  |     6 | 6+0+0             | 6+0+0            | True     |     0.52 | True ,True  | quotes exact res/cold/cold2: 1/1/1 0/0/0 | ovl col
+     4 |      5459 |   5184/  5646 |          462 |  0.32/ 0.95  |     6 | 6+0+0             | 6+0+0            | True     |     0.80 | True ,True  | quotes exact res/cold/cold2: 1/0/1 1/1/1 | ovl col
+     5 |      3706 |   3456/  3888 |          432 |  0.31/ 0.68  |     6 | 6+0+0             | 6+0+0            | True     |     0.71 | True ,True  | quotes exact res/cold/cold2: 1/1/1 0/0/0 | ovl col
+
+SUMMARY prod-jump-20261129T124815Z-recall: conversations 6; landed on a block boundary (re-prefilled < 1728 tok): 6
+  codes  resume ok/hall/miss (36, 0, 0) | cold (36, 0, 0) | codes in replies 36
+  identical answers resume==cold: codes 6/6, summary 0/6; summary word overlap mean 0.596
+  FIRST/LAST both correct: resume 6/6, cold 6/6
+  exact sentence quotation (resume / cold / cold2): 8 / 5 / 7 of 11
+  summary word overlap: resume-cold 0.596, cold-cold2 0.512, resume-cold2 0.535
+  ttft codes resume [0.36, 0.35, 0.37, 0.37, 0.32, 0.31] cold [0.73, 0.8, 0.86, 0.86, 0.95, 0.68]

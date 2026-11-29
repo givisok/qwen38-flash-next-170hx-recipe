@@ -23,7 +23,8 @@ a follow-up turn's TTFT −46…−58 %, cold prefill 5.2k → 14–18k tok/s, t
 wall 199.6 → 67.9 s, solo decode 189 / 164 / 251 → 224 / 182 / 256 tok/s
 (code / prose / structured), concurrent decode equal or better; needles 18/18,
 and logprobs over 673k tokens inside the old stack's own run-to-run noise.
-Rollback is one command. The DFlash lane lives on the old stack only.
+The full table of a second arm, measured on the serving server, is in §7
+([`runs/perf-20261129.txt`](runs/perf-20261129.txt)). Rollback is one command. The DFlash lane lives on the old stack only.
 
 **Working point (2026-11-28, until 2026-11-29).** Production = **MTP-4 + n-gram lookup**
 ([`configs/awq-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/awq-1m-fp8-ssmbf16-mtp4-ngram.yml),
@@ -684,6 +685,32 @@ decode-boundary A/B, measured on the unchanged server before the restart —
 
 Measured on 2026-11-28 and not worth a restart: `max-num-batched-tokens` 3456
 vs 8192 (turn TTFT −0.6…−3.5% = boot noise, cold prefill −2%).
+
+Production on 2026-11-29, the new base (80 GiB cards, MTP-4 + n-gram on
+`main@70b67cf805`; arm `prod-jump-20261129T124815Z` measured on the serving
+server an hour after the switch, PLE 100 % throughout; the old-base column is
+that morning's baseline arm on the same kit, `trial-base-20261129T075944Z`;
+[`runs/perf-20261129.txt`](runs/perf-20261129.txt)):
+
+| Test | old base (prod until 2026-11-29) | new base (prod since) |
+|---|---|---|
+| Cold prefill, new tokens / TTFT | 4.6k tok/s @ 13.7k (2.98 s), 5.2k @ 55k–445k (10.7 s @ 55k, 39.6 s @ 209k, 84.7 s @ 445k); 1.01M in ≈ 200 s | **10.7k tok/s @ 13.7k** (1.27 s), **16–17.7k @ 55k–445k** (3.47 s / 11.8 s / 25.5 s); 1.01M in **68.5 s** |
+| Follow-up turn on a cached prefix | resend 0.41 s; ≈ 0.19 ms per new token (fit 0.56 s + 0.193 ms/token): 8k new tokens in 2.90 s, 27k in 5.84 s | resend **0.22 s**; ≈ **0.08 ms** per new token (fit 0.54 s + 0.081 ms/token): 8k in **1.48 s**, 27k in **2.50 s** (−45…−57 % at every rung) |
+| Solo decode, sparkDash protocol (`scripts/sd_bench.py`) | code 189 / prose 162 / structured 253 tok/s | **222 / 166 / 255** (222–226 / 166–183 / 255–257 over six arms) |
+| 4 concurrent, aggregate | code 446 (446–526) / prose 362 / structured 555 tok/s | code 411 (404–485) / prose 565 (371–565) / structured 542 (542–867) |
+| `std_battery` solo py / rust / edit / sql | 159 / 189 / 191 / 293 | 166 / 193 / 200 / 314 |
+| `std_battery` N=6 aggregate | 593 tok/s (588–605), acceptance 62 % | 566 tok/s (565–758), acceptance 65–68 % |
+| 4 / 8 parallel agent turns, all served | 6.5 s / 12.3 s; 4.6k / 4.9k tok/s aggregate | **2.8 s / 4.8 s**; **8.2k / 9.7k tok/s** |
+| Decode beside a 200k cold prefill | no stall over 1 s (max gap 0.65 s); the 500 tokens took 50.0 s; the prefill's TTFT 47.4 s | no stall over 1 s (max gap 0.30 s); 25.9 s; 23.2 s |
+| Needle 1M (`scripts/needle_1m.py`) | 18/18 | 18/18 (follow-ups on the cache 2.5–2.6 s, was 4.3 s) |
+| 6-turn conversation, 59k first message | turn 1 11.6 s; turns 2–6 0.75–1.13 s; turn 2 re-prefills 3,532 tokens | turn 1 **3.68 s**; turns 2–6 **0.50–0.59 s**; turn 2 re-prefills 1,324 tokens |
+| Recall-your-own-reply, 6 conversations | resumed 24/30 codes (one conversation lost all six), cold 30/30, 0 hallucinated | **36/36 and 36/36**, 0 hallucinated, every turn 2 on a block boundary |
+| Greedy ×2 byte-identical | false | **true** |
+| GPU KV pool | 8,141,786 tokens / 7.76× | 8,499,071 tokens / 8.11× |
+
+Solo decode is stable; concurrent decode swings with the acceptance lottery
+on both bases (code at 4: 404–526 across both) — read a single concurrent
+number as ±15 %.
 
 Benchmark scripts: `scripts/verify16.sh` (parallel load + GPU utilization),
 `scripts/prefill.py` (PP/TG), `scripts/oomtest.py` (memory stress).
