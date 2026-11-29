@@ -244,6 +244,66 @@ GGUF/MLX/EXL3 — не vLLM; Mochgolf W4A16-INT8PLE — тот же размер
 `CONFIG=$PWD/configs/awq-1m-fp8-ssmbf16-mtp4.yml ./run-qwen38fn.sh`; лейн
 dflash — `SPEC_MODE=dflash`.
 
+### Следующая база: наработки форка перенесены на main (2026-11-28/29, не в проде)
+
+Подготовлено и проверено без GPU; прод как был, так и остаётся на пиннингованной
+базе `7d0b4e57` с веткой форка `decode-boundary-states`. Запись:
+[`runs/base-jump-prep-20261128.txt`](runs/base-jump-prep-20261128.txt).
+
+**Зачем.** Пиннингованной базе семь недель и три минорные версии (3 317
+коммитов до новой волны), и ничего из upstream на неё по одному не
+подтянуть: каждый обход кончается «поможет только переезд». Примерка от 27.11
+([`runs/rebase-dryrun-rc0-20261127.txt`](runs/rebase-dryrun-rc0-20261127.txt))
+посчитала конфликты; здесь — сама работа. Цель — `main@70b67cf805`, коммит
+новейшего nightly-образа, с исправлением decode-resume `#70068`, которого нет
+в `v0.34.1rc0`. Сам переход — на тег `v0.34.1`, когда он появится.
+
+**Где.** В репо форка на CT 101 (`/root/src/vllm-sm80`; прод-checkout не
+тронут), ветка на фичу, влития `--no-ff`: `jump/base` — upstream,
+`jump/develop` — база + 11 веток (33 файла, +3 609/−103), `jump/feat/*` —
+block-pool-promotion-guard, parser-hardening, hermes-json, router-fp32,
+w4a16-draft-head, pp-int8-hop, qsa-tiefix, fn12-prefill, ngram-mtp, no-tools
+и stand-tests. У каждой ветки свои тесты, ruff чистый. `jump/develop`
+находится во втором worktree, `/root/src/vllm-jump/develop`.
+
+**Что перенесено.** N-gram lookup перед MTP на upstream-архитектуре
+`SpeculatorConfig`; int8-передача между PP-рангами; W4A16-голова драфта; FP32
+логиты роутера и маппинг QSA KV-скейлов драфта; canonical QSA top-k; FN12
+bounded prefill; закалка парсера и hermes JSON; guard для запросов без
+инструментов; guard промоушена в block pool (assert, уронивший движок
+04.11, в upstream всё ещё есть). Не перенесено, upstream это умеет сам: sm80
+fp8 KV, PLE под PP, prefill-чекпоинты, GDN-фьюжн, staging PLE (вместо него
+`engram-config: {disk_offload: true}`) и decode-boundary-states форка: то же
+делают `#67053` + `#70068` из upstream, это закреплено тестами в геометрии
+рига.
+
+**Тесты.** В nightly-образе как CPU-платформа, офлайн, на рабочей машине и на
+CT 101 одинаково; кернелы Triton — через интерпретатор на CPU-тензорах. По
+сравнению падающих тестов с чистым деревом: ноль новых падений во всех 8
+наборах (passed: parser 7794 → 7827, core-cache 733 → 745, sched 376, spec
+191 → 204, qwen4_exp 93 → 135, config без изменений; плюс 106 тестов форка и
+36 интерпретаторных). Прод-конфиг собирается на новой базе
+(`scripts/jump-config-check.py`): один ключ ушёл (`mamba-cache-mode`), всё
+остальное принято, спекулятор выходит `NgramMTPSpeculatorConfig`.
+
+**Что изменилось по ходу.** Guard для запросов без инструментов спорит со 175
+тестами upstream (запрос без инструментов всё равно парсит разметку вызовов;
+`vllm#67427` не влит), поэтому это переключатель
+`VLLM_PARSER_SKIP_WITHOUT_TOOLS`: по умолчанию выключен, в новом лаунчере
+включён. Int8-передачу PP примерка от 27.11 пропустила (она сидела в коммите
+DFlash); здесь аудит шёл по ручкам лаунчера.
+
+**GPU-половина** — одна ночь на CT 101, `scripts/jump-trial.sh`: baseline на
+работающем стеке → стоп, подъём `jump/develop` через
+[`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) и
+[`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml)
+(прод-конфиг без `mamba-cache-mode`, с переключателем disk-offload) → тот же
+набор → обратно на `run-qwen38fn.sh` до HTTP 200, под дедлайном, который
+обрезает любую фазу. Ещё не запускалась.
+
+**Когда появится тег:** ребейз `jump/develop` на него, снова
+`scripts/jump-test-suites.sh`, ночная примерка, затем переход.
+
 ## 5. Запуск и операции
 
 ```bash

@@ -1,0 +1,141 @@
+# Base-jump prep 2026-11-28: the fork's increment re-ported onto main@70b67cf805,
+# one branch per feature, tests on each. jump/develop = base + 11 branches.
+# Nothing deployed: prod still runs decode-boundary-states @ 7ef71fbc98.
+# User: "го. Только давай работать по гит флоу. Т.е. в ветках. А так можно. Но
+# объязательно тесты гонять." (after the advice to migrate, but not onto rc0).
+
+## Target
+- main 70b67cf805 (2026-11-28 05:21Z) = the commit of the newest nightly image
+  vllm/vllm-openai:nightly-70b67cf805… Has #70068 (the decode-resume fix rc0
+  lacks), #68614, #69135, #69065, #61051; not #70349 (FP8 Q, merged later).
+  v0.34.1rc1/final are still not tagged (11-29 00:00Z). The cutover itself
+  should go to the 0.34.1 tag when it exists; these branches rebase onto it.
+- Python 3.14, torch 2.14.0+cu130, transformers 5.24.1, Triton 3.8.0.
+
+## Where the branches live
+Fork repo /root/src/vllm-sm80 in CT 101 (prod checkout untouched, still on
+decode-boundary-states), same history mirrored in the workstation's scratch
+repo Projects/vllm/rebase-rc0:
+  jump/base    70b67cf805                     upstream, nothing on top
+  jump/develop 80e6dc034e                     base + the 11 merges below (--no-ff)
+  jump/feat/<name>                            one feature each, on jump/base
+CT 101 checks jump/develop out in a second worktree, /root/src/vllm-jump/develop.
+A bundle of the 13 refs is 80 KB (thin, on top of the base commit).
+
+## What is carried, and what it drops
+| branch (jump/feat/) | files | what | tests |
+|---|---|---|---|
+| block-pool-promotion-guard | core/block_pool.py | cache_full_blocks asserts when a hashed "new full block" carries a publication AT the full token count: the 2026-11-04 engine crash. Now a no-op / re-register with a warning. | 3; 2 fail on stock |
+| parser-hardening | parser/qwen3.py, engine/{streaming_parser_engine,parser_engine_config}.py | requires the <tool_call> wrapper, drops calls to tools the request did not offer, keeps markup inside ``` fences as text | 14 canaries; 8 fail on stock |
+| hermes-json (on hardening) | parser/qwen3.py, canaries | JSON bodies inside <tool_call> (vllm#67164, still open) on upstream's incremental argument streaming | +10; 6 fail without it |
+| router-fp32 | qwen4_exp/nvidia/{precision,model,mtp}.py | FP32 router logits (VLLM_QWEN4_ROUTER_FP32), per-stream MTP norm switch; the same fork commit's draft QSA KV-scale mapping (k_scale/v_scale onto _k_scale/_v_scale: upstream's loader rewrites them to the regular layout and drops them, the target model remaps its own, the draft path did not) | 10 + 12; 5 of the 12 fail on stock |
+| w4a16-draft-head (on router-fp32) | qwen4_exp/nvidia/{draft_head,mtp}.py, envs.py | the drafter's own Marlin W4A16 lm_head from VLLM_MTP_DRAFT_HEAD_PATH (llm_base_proposer.py is gone upstream; the drafter now marks the head its own and upstream's share_target_lm_head leaves it) | 9 |
+| pp-int8-hop | qwen4_exp/nvidia/{pp_hop,model}.py, envs.py | VLLM_QWEN4EXP_PP_INT8_HOP: int8 PP handoff (+15-21% cold prefill on the rig). It sat inside the DFlash commit the 11-27 dry-run marked "drop" | 11 |
+| qsa-tiefix | qwen4_exp/nvidia/ops/{qsa_indexer,qsa_topk_tiefix}.py | canonical QSA top-k on ties (after both top-k backends) | 7, Triton's interpreter on CPU |
+| fn12-prefill | core/sched/scheduler.py | VLLM_MIXED_PREFILL_CHUNK: cap a step's prefill while a request decodes | 6; 4 fail on stock |
+| ngram-mtp | config/speculative.py, spec_decode/{mtp,ngram,target_dependent_ar}/* | ngram_lookup in front of MTP (vllm#60615, a draft dead since 10-16) on the SpeculatorConfig architecture: NgramMTPSpeculatorConfig, NgramMTPSpeculator, num_draft_steps hook, one-hot draft logits with the cache's row mapping | 13 config, 29 interpreter, 1 GPU-only |
+| no-tools | parser/abstract_parser.py, envs.py | a tools-less request does not run the tool parser, behind VLLM_PARSER_SKIP_WITHOUT_TOOLS (off by default, see finding 3) | 9 |
+| stand-tests | tests/v1/core/prefix_cache/test_decode_resume_fine_hash_unit.py | upstream's decode-resume state in the rig's geometry (hash unit 16 under block 1728, MTP lookahead, retention): the next turn resumes on the newest boundary the reply closed | 9, pass on stock |
+Dropped, upstream has it: sm80 fp8 KV, PLE under PP, prefill checkpoints,
+GDN fusion, PLE staging (engram-config.disk_offload instead), fs tier, DFlash
+lane, prefix-replay-depth, the CoW landing-record guards, decode-boundary-states.
+Dropped, parked: [pool-diag] logging, the .bak files.
+
+## Tests
+Workstation (no GPU) and CT 101, both in the nightly image plus the tests'
+own imports, as a CPU platform (VLLM_TARGET_DEVICE=cpu), offline, with an
+huggingface_hub cache of the public tokenizers the suites load. Triton kernels
+run on CPU tensors through TRITON_INTERPRET=1. Every branch passes ruff
+check and format with the tree's pyproject.toml.
+
+suite        stock tree                      jump/develop
+parser       7794 passed                     7827 passed
+core-cache    733 passed, 2 errors (env)      745 passed, 2 errors (the same two)
+sched        376 passed                      376 passed
+spec         29 failed (env), 191 passed     29 failed (the same 29), 204 passed
+qwen4exp     93 passed, 238 skipped          135 passed, 239 skipped (one module more, see below)
+config       6 failed, 1 error (env), 12 ok  the same
+fork         (files absent)                  106 passed
+fork-interp  (files absent)                  36 passed, 1 skipped (GPU only)
+"env" = needs a model config or weights that are not in the offline cache, a
+driver (libcuda), or a GPU. Comparing failing test ids: zero new on any suite.
+CT 101, the same eight suites on its worktree: the same counts on every
+suite. (qwen4exp skips one test more than the stock tree: the tie-fix
+kernel module, collected with its directory but run under the interpreter
+in fork-interp.)
+The production config, on the new base and without GPU or weights
+(scripts/jump-config-check.py): the parser rejects exactly one key,
+mamba-cache-mode (removed by #63830); without it every key is accepted and the
+engine config builds: block 1728, fp8 KV, retention 17280, match unit 16, MTP-4
+with lookup 12..16 and speculator NgramMTPSpeculatorConfig.
+
+## Findings
+1. The dry-run of 11-27 missed the int8 PP handoff: it lives in the DFlash
+   commit, judged by its subject. The audit here went by the launcher's env
+   knobs and the production yml instead.
+2. The draft's QSA KV scales were in the same case: the hunk travelled inside
+   the router-fp32 commit. At the target the draft path still lacks the remap
+   upstream applies to the target model; without it the scales are dropped
+   and the draft reads its cache at the default scale.
+3. The tools-less guard contradicts upstream: 175 of its parser tests (the
+   replay harness, plamo3, inkling, the engine suite) pin that a request with
+   no tools still parses tool markup. vllm#67427 is open and predates them.
+   So the guard is a switch, off by default; the rig turns it on to keep the
+   behaviour its fork has had since 11-15.
+4. The fork's crash reproductions are tests of the fork's own machinery
+   (_partial_hit_reqs landing records in the fork's shape); upstream has a
+   design of its own there, with an assert of the same family at
+   single_type_kv_cache_manager.py:2414 that was not shown to be reachable.
+   Not ported; the block-pool one is (it reproduces on stock, pool level).
+5. Upstream's decode-resume state does what decode-boundary-states did, in
+   the rig's geometry (the stand tests); the fork's twelve tests of its own
+   patch are tied to the patch and are not carried.
+6. Two ports broke upstream tests on first merge and were fixed before the
+   final run: FN12 read its attribute on stub schedulers (17 tests), and
+   ngram's specialize() answered stand-in configs and ran before the
+   multi-module check (2 tests).
+
+## Traps
+- `docker save` of a containerd-store image first writes the whole export to
+  /var/lib/docker/tmp (25 GB, ~10 min) and only then streams: a transfer that
+  shows no bytes is not stuck. The two-tag save of the nightly failed with
+  "reference does not exist"; the single test-image tag loads on CT 101
+  (Docker Hub itself timed out there 14 times).
+- A container that imports vllm from the tree must not run with the tree as
+  cwd or on PYTHONPATH before the image's compiled modules are copied in
+  (scripts/jump-tree-setup.sh probes the installed package with -I -P).
+- zsh: `$var` holding a list is not split; functions are invisible to
+  `timeout`; `pipefail` turns an empty `grep` into a failed build step.
+- The suites runner must not be pointed at a worktree that changes under it;
+  each suite copies the tree when it starts.
+
+## How to reproduce
+  scripts/jump-test-suites.sh <tree> <tag>     # 8 suites, logs/<tag>-summary.txt
+  scripts/jump-lint.sh <tree> [base-ref]       # ruff check + format --check (FIX=1 rewrites)
+  scripts/jump-config-check.py <yml> [--drop KEY]   # inside the image, models mounted
+  Projects/vllm/jump/build-develop.sh <worktree>    # scratch: rebuild jump/develop fail-fast
+
+## The GPU half
+scripts/jump-trial.sh runs it unattended in a night window (the user, 11-29:
+"если что можно на ct101 тестить т.к. ночью он не работает"): baseline arm on
+the running stack (ab_run.sh + ab_turns + ab_recall), stop, boot jump/develop
+with scripts/run-qwen38fn-jump.sh and configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml
+(made on the server from the production config, key included), the same arm,
+ab_compare, back to run-qwen38fn.sh until HTTP 200, PLE warm. DEADLINE_MIN
+(default 210) cuts every phase short; the last line of runs/jump/trial.status
+is the verdict (RESTORED 200 | KEPT | DOWN). Installed on CT 101; DRY=1 ran
+clean on 11-29 07:46Z (preflight, a 1-minute arm, server untouched, PLE 99.9%).
+
+## Not done / the cutover list
+- Nothing ran on a GPU: the int8 hop, the W4A16 head, ngram's e2e correctness,
+  the tie-fix kernels on device, and the boot itself (block 1728 and the
+  "kv cache group sizes" line, the log lines of each switch) wait for the
+  cutover window; so does the whole battery against the baseline arm.
+- The serving config for the new base: drop mamba-cache-mode, add
+  engram-config: {disk_offload: true} (the PLE staging replacement; its
+  validation needs the CUDA platform: on the CPU platform the build stops at
+  "disk_offload requires a Qwen4Exp model on CUDA", which is the check
+  working), turn on VLLM_PARSER_SKIP_WITHOUT_TOOLS. Both files are on CT 101
+  and have not run.
+- The target will be v0.34.1 when tagged: rebase jump/develop, rerun.
+- The upstream block-pool assert is worth an issue or PR upstream.

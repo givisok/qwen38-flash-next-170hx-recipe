@@ -69,3 +69,19 @@ first, on the running server.
 | `tripwire-log.sh` | Installed in CT 101 behind `tripwire-log.timer`: once an hour, one line into `/root/qwen38fn/runs/tripwire.log` with the counts of `partial-cow` / `hash-promote` / `Traceback` / `ERROR` in the serving log — per interval and total — plus container uptime, restarts and PLE residency. `ALERT` when anything appeared in the interval (the matching lines go to `runs/tripwire-alerts.log`; the oneshot unit exits 1, so `systemctl --failed` shows it). Read-only for the server. |
 | `tripwire-log.service`, `tripwire-log.timer` | The unit files (`/etc/systemd/system/` in CT 101; first run 15 min after boot, then hourly). Rollback: `systemctl disable --now tripwire-log.timer`. |
 | `tripwire-log-test.sh` | Unit test of the counter on a synthetic log, no rig needed: interval and total accounting, re-created container, a line still being written, and the docker path through a fake `docker` (no log, uptime parsing, a tripwire line on the container's stderr). |
+
+## Base jump: the fork re-ported onto main (2026-11-28/29, `runs/base-jump-prep-20261128.txt`)
+
+The branches live in the fork repo on CT 101 (`jump/base`, `jump/develop`, `jump/feat/*`), mirrored in the workstation's `Projects/vllm/rebase-rc0`. These scripts run the tests and the trial.
+
+| File | What it is |
+|---|---|
+| `jump-test.sh <tree> <log> [pytest args]` | pytest inside the nightly image (`vllm-jump-test:70b67cf8` = that nightly plus the tests' own imports) against a source tree, CPU only, offline, as a CPU platform (`VLLM_TARGET_DEVICE=cpu`), so a run gives the same result on a machine with GPUs and without. `HF_CACHE` mounts an huggingface_hub cache, `MODELS_DIR` the models directory, `INTERP=1` runs Triton kernels through the interpreter on CPU tensors. |
+| `jump-tree-setup.sh` | Inside the image: copies the mounted tree to `/work` and puts the image's compiled modules next to its Python files (the tree is what gets imported). Used by `jump-test.sh`'s kin and the config check. |
+| `jump-test-suites.sh <tree> <tag>` | The 8 suites (parser, core-cache, sched, spec, qwen4exp, config, fork, fork-interp) through `jump-test.sh`; one summary line each in `logs/<tag>-summary.txt`. Run it on the stock tree for the baseline and compare the failing test ids. |
+| `jump-lint.sh <tree> [base-ref]` | `ruff check` + `ruff format --check` on the Python files the tree changes, with the tree's pyproject.toml. `FIX=1` rewrites them. Counts the files not yet added to the index too. |
+| `jump-config-check.py <yml> [--drop KEY]` | A serving config against the tree's argument parser and config classes, as far as one can without a GPU or weights (the rig's production config on the new base). Run it inside the image with the model directory mounted and `PYTHONPATH=/work`. |
+| `run-qwen38fn-jump.sh` | The launcher for the new base: the nightly image, the `jump/develop` worktree's 19 changed files bound one by one, the python3.14 package path, the env knobs that survived. Rolls back with the old `run-qwen38fn.sh`. Not in production. |
+| `jump-trial.sh` | One unattended night on CT 101: baseline arm on the running stack, stop, boot the new one, the same arm, compare, back to the old stack until it serves. A deadline cuts every phase short; `DRY=1` is the preflight plus a tiny arm; `KEEP_NEW=1` leaves the new stack up after a healthy arm (the user's call). Verdict in `runs/jump/trial.status`. Not run yet. |
+
+The config for the new base is `configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`: the production one minus `mamba-cache-mode` (removed upstream), plus `engram-config: {disk_offload: true}` (upstream's replacement for the fork's PLE staging).

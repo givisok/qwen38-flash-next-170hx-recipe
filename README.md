@@ -366,6 +366,68 @@ dflash2-pool && cd /root/qwen38fn && ./run-qwen38fn.sh` (≈ 4 min); n-gram off 
 `CONFIG=$PWD/configs/awq-1m-fp8-ssmbf16-mtp4.yml ./run-qwen38fn.sh`; the dflash
 lane — `SPEC_MODE=dflash`.
 
+### The next base: the fork re-ported onto main (2026-11-28/29, not in production)
+
+Prepared and verified without a GPU; production still runs the pinned base
+`7d0b4e57` with the fork branch `decode-boundary-states`. Record:
+[`runs/base-jump-prep-20261128.txt`](runs/base-jump-prep-20261128.txt).
+
+**Why.** The pinned base is seven weeks and three minor versions old (3,317
+commits to the newest wave), and nothing from upstream can be cherry-picked
+onto it one by one: every sweep ends in "the jump is the only path". The
+dry-run of 11-27 ([`runs/rebase-dryrun-rc0-20261127.txt`](runs/rebase-dryrun-rc0-20261127.txt))
+counted the conflicts; this is the work itself. Target `main@70b67cf805`, the
+commit of the newest nightly image, with the decode-resume fix `#70068` that
+`v0.34.1rc0` lacks. The cutover goes to the `v0.34.1` tag once it exists.
+
+**Where.** In the fork repo on CT 101 (`/root/src/vllm-sm80`; the production
+checkout is not touched), one branch per feature, merged `--no-ff`:
+`jump/base` is upstream, `jump/develop` is base + 11 branches (33 files,
++3,609/−103), `jump/feat/*` are block-pool-promotion-guard, parser-hardening,
+hermes-json, router-fp32, w4a16-draft-head, pp-int8-hop, qsa-tiefix,
+fn12-prefill, ngram-mtp, no-tools and stand-tests. Every branch has its tests
+and passes ruff. `jump/develop` is checked out in a second worktree,
+`/root/src/vllm-jump/develop`.
+
+**What is carried.** N-gram lookup in front of MTP on upstream's
+`SpeculatorConfig` architecture; int8 PP handoff; W4A16 draft head; FP32
+router logits and the draft's QSA KV-scale mapping; the QSA top-k tie fix;
+FN12 bounded prefill; the parser hardening and hermes JSON bodies; the
+tools-less guard; the block-pool promotion guard (the assert behind the
+2026-11-04 crash is still upstream). Not carried, upstream has it: sm80 fp8
+KV, PLE under PP, prefill checkpoints, GDN fusion, PLE staging
+(`engram-config: {disk_offload: true}` instead), and the fork's
+decode-boundary-states: upstream's `#67053` + `#70068` do the same, pinned
+by tests in the rig's geometry.
+
+**Tests.** In the nightly image as a CPU platform, offline, on the
+workstation and on CT 101 alike; Triton kernels through the interpreter on
+CPU tensors. Comparing failing test ids with the stock tree: zero new
+failures on any of the 8 suites (passed: parser 7794 → 7827, core-cache
+733 → 745, sched 376, spec 191 → 204, qwen4_exp 93 → 135, config equal; plus
+106 fork tests and 36 interpreter tests). The production config builds on
+the new base (`scripts/jump-config-check.py`): one key is gone
+(`mamba-cache-mode`), everything else is accepted, and the speculator comes
+out as `NgramMTPSpeculatorConfig`.
+
+**Two things that changed on the way.** The tools-less guard contradicts 175
+upstream tests (a request with no tools still parses tool markup;
+`vllm#67427` is open), so it is a switch, `VLLM_PARSER_SKIP_WITHOUT_TOOLS`, off
+by default and on in the new launcher. The int8 PP handoff had been missed by
+the dry-run (it lives in the DFlash commit); the audit here went by the
+launcher's knobs instead.
+
+**The GPU half** is one night on CT 101, `scripts/jump-trial.sh`: baseline arm
+on the running stack → stop, boot `jump/develop` with
+[`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) and
+[`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml)
+(the production config minus `mamba-cache-mode`, plus the disk-offload
+switch) → the same arm → back to `run-qwen38fn.sh` until it serves (HTTP
+200), under a deadline that cuts every phase short. Not run yet.
+
+**When the tag comes:** rebase `jump/develop` onto it, run
+`scripts/jump-test-suites.sh` again, the night trial, then the switch.
+
 ## 5. Running and operations
 
 ```bash
