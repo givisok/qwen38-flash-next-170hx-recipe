@@ -244,6 +244,12 @@ def set_batch(a, res, mixed=False):
             + " | ".join(f"{r['ndiff']} differ, max {r['max']:.4f}" for r in within)
         )
         print(f"                   same run, copy0 vs the solo re-read -> {fmt(vs_solo)}")
+        # With a canonical token order inside every expert, the copy on rows
+        # 0..P-1 is the solo computation bit for bit (its tokens keep their flat
+        # indices; the other copies only add higher ones after them). Which copy
+        # that is tells whether the scheduler kept the order of the list.
+        per_copy = [diff(rows[c], solo_runs[k][0], tops[c], solo_runs[k][1], upto=P - 1)["ndiff"] for c in range(a.copies)]
+        print(f"                   every copy vs the solo re-read (first {P - 1} positions), differ -> {per_copy}")
     across = [diff(grp_runs[i][0][0], grp_runs[j][0][0], grp_runs[i][1][0], grp_runs[j][1][0]) for i in range(a.salts) for j in range(i + 1, a.salts)]
     for r in across:
         print(f"    batch run vs batch run (copy0): {fmt(r)}")
@@ -252,7 +258,7 @@ def set_batch(a, res, mixed=False):
             "copies": a.copies,
             "walls": walls,
             "solo_w": solo_w,
-            "group": [[r[0] for r in g[0]] for g in grp_runs],
+            "group": [[list(r) for r in g[0]] for g in grp_runs],
             "group_top1": [[t for t in g[1]] for g in grp_runs],
             "solo": [x[0] for x in solo_runs],
             "solo_top1": [x[1] for x in solo_runs],

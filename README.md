@@ -12,10 +12,10 @@ sm80/Ampere — see [cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx
 | | |
 |---|---|
 | Base | vLLM `main@70b67cf805` (`0.34.1rc1.dev319+g70b67cf805`) |
-| Fork | `jump/develop` @ `80e6dc034e` = base + 11 feature branches, published as one diff: [`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff) |
+| Fork | `jump/develop` @ `048bbdcc73` = base + 12 feature branches, published as one diff: [`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff) |
 | Image | `vllm-jump-test:70b67cf8` — the nightly of that commit + test imports ([`docker/jump-test.Dockerfile`](docker/jump-test.Dockerfile)) |
 | Config / launcher | [`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml) / [`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) |
-| KV pool | **8,499,071 tokens / 8.11×** (45.16 GiB) |
+| KV pool | **8,484,232 tokens / 8.09×** (45.16 GiB) — was 8,499,071 / 8.11× before the canonical token order of 2026-11-30 |
 | Switch / rollback | `./switch-stack.sh jump\|old` — 3.5–4 min, falls back to the other stack if the asked-for one does not serve (§6) |
 
 Measured on 2026-11-29 against the old base with the same kit on the same day
@@ -24,24 +24,32 @@ Measured on 2026-11-29 against the old base with the same kit on the same day
 ≈ 200 → 68.5 s, solo decode 189/162/253 → 222/166/255 tok/s
 (code / prose / structured); needles 1M 18/18, teacher-forced logprobs over
 673k tokens inside the old base's own run-to-run noise, greedy ×2
-byte-identical in that run (a coin flip on this stack, §9.13).
+byte-identical in that run (a coin flip until the canonical token order of
+2026-11-30, §9.13). Since that switch single requests are bit-reproducible,
+at −17.5 % solo decode in its first form (183/142/210 tok/s).
 
 > **The serving container runs the test image.** Since the switch it is
 > `vllm-jump-test:70b67cf8` — never `docker stop` / `docker rm` it as a "test
 > container": that **is** production. Stack changes go through `switch-stack.sh`.
 
-> **Known since 2026-11-30 — the stack is not run-to-run reproducible.** Two
-> identical cold requests differ at ~98 % of the positions (mean |Δlogprob|
+> **Fixed since 2026-11-30 08:25 MSK — the stack was not run-to-run
+> reproducible.** Until then two
+> identical cold requests differed at ~98 % of the positions (mean |Δlogprob|
 > 0.04–0.28 nats, top-1 flips at 1–15 %): `moe_align_block_size` hands the
 > Marlin MoE kernel the tokens of every expert in a random order, and that
 > kernel's reduction tree depends on the tile position (upstream #52525). An
 > op-level trace of the production model pins it to the first differing op
 > ([`runs/nondeterminism-20261130.txt`](runs/nondeterminism-20261130.txt), §9.13).
 > It is rounding, not corruption (needles, recall and acceptance stay inside
-> their band), but it makes greedy ×2 a coin flip and sets the floor of every
-> accuracy measurement (~0.005 nats). The fix — canonical token order, fork
-> branch `jump/feat/marlin-moe-order`, tests pass — is prepared and **not
-> deployed**: it needs one trial restart (§9.13).
+> their band), but it made greedy ×2 a coin flip and set the floor of every
+> accuracy measurement (~0.005 nats). The fix — canonical token order,
+> `VLLM_MARLIN_MOE_CANONICAL_ORDER=1` in the launcher — is **in production**:
+> single requests are now bit-reproducible (6/6 texts, 60/60 repeats, the
+> resumed turn gives the cold turn's answer). What remains is batch
+> composition: a request decoded while others share its steps is rounded as
+> their presence dictates. The first form costs 17.5 % of the solo decode; a
+> one-kernel form is written and GPU-tested, not deployed
+> ([`runs/marlin-order-trial-20261130.txt`](runs/marlin-order-trial-20261130.txt), §9.13).
 
 Next planned step: when the `v0.34.1` tag appears, rebase `jump/develop` onto
 it, re-run the suites, the trial and the deep check, then switch (§4); the arm
@@ -149,17 +157,19 @@ decode-resume fix `#70068` that `v0.34.1rc0` lacks.
 
 **Where it lives.** In the fork repo on CT 101 (the production checkout of the
 old stack is not touched), one branch per feature, merged `--no-ff`:
-`jump/base` is upstream; `jump/develop` @ `80e6dc034e` is base + 11 feature
-branches (33 files, +3,609/−103), checked out in a second worktree,
+`jump/base` is upstream; `jump/develop` @ `048bbdcc73` is base + 12 feature
+branches (35 files, +3,895/−103), checked out in a second worktree,
 `/root/src/vllm-jump/develop`. Its content on GitHub is one diff:
 **[`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff)**
-(verified 2026-11-29 against the CT 101 tree and the workstation mirror).
+(verified 2026-11-29 against the CT 101 tree and the workstation mirror;
+regenerated 2026-11-30 for the canonical token order, the only change since).
 
 **How it serves.** The launcher
-[`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) binds the 19
+[`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) binds the 20
 changed `vllm/` files over the image `vllm-jump-test:70b67cf8` (the nightly of
 that commit plus the tests' own imports — no other version differs). Nothing is
-rebuilt. The launcher sets `VLLM_PARSER_SKIP_WITHOUT_TOOLS=1` (see below).
+rebuilt. The launcher sets `VLLM_PARSER_SKIP_WITHOUT_TOOLS=1` and
+`VLLM_MARLIN_MOE_CANONICAL_ORDER=1` (see below).
 
 **What is carried** (branch → what it does → origin):
 
@@ -414,7 +424,7 @@ Live gates and probes (run on the CT against the serving endpoint):
 | `scripts/cache_probe.py` | prefix-cache turnaround: identical resend, grown head, grown tail (the probe that caught the draft-SWA cache bug) |
 | `scripts/jump-deepcheck.py <tag>` | the API surface: tool calls plain/streamed/required/temp-0, the tools-less guard, `/v1/messages`, the n-gram copy test, speculation and speed at 64k/256k/1M, cache turnaround |
 | `scripts/deep_logprob.py` / `deep-logprob.sh` | teacher-forced logprobs band by band (673k code / 68k prose / 16k RU; the long text twice for the stack's own noise) |
-| greedy ×2 | byte-identity of two temperature-0 generations — a coin flip on both bases: the stack is not run-to-run reproducible (§9.13; source found 2026-11-30) |
+| greedy ×2 | byte-identity of two temperature-0 generations — exact for single requests since the canonical token order (2026-11-30); before it a coin flip on both bases (§9.13) |
 
 Benchmarks:
 
@@ -539,7 +549,8 @@ as ±15 %.
     anything new that lives in RAM inside CT 101 beyond that headroom evicts
     PLE pages first; check PLE residency before judging speed.
 13. **Identical requests were not reproducible at temperature 0** (found
-    2026-11-30, [`runs/nondeterminism-20261130.txt`](runs/nondeterminism-20261130.txt)).
+    2026-11-30, [`runs/nondeterminism-20261130.txt`](runs/nondeterminism-20261130.txt);
+    fixed the same day, [`runs/marlin-order-trial-20261130.txt`](runs/marlin-order-trial-20261130.txt)).
     Not the hardware, cuBLAS, PLE, the GDN or QSA kernels — all bit-identical
     in an op-level trace of two identical forwards. The first differing op is
     the Marlin MoE GEMM of the second MoE block, whose only differing input
@@ -548,13 +559,22 @@ as ±15 %.
     splits the K reduction by tile position, so the same routing rounds
     differently every forward (upstream #52525; the fixes #52532/#48032 are
     open). `VLLM_BATCH_INVARIANT=1` is no way out — it fails closed for GDN.
-    Fix prepared, not merged, not in production: fork branch
+    Fix in production since 2026-11-30 08:25 MSK: fork branch
     `jump/feat/marlin-moe-order` sorts the tokens of every expert before the
-    kernel (`VLLM_MARLIN_MOE_CANONICAL_ORDER=1`, one argsort, no host sync;
-    11 CPU tests; the kernel returns the same bits where the order does not
-    matter). The model has to show it: one trial restart, then
-    `python3 tools/nd_probe.py <tag> --sets shape,batch` must report
-    `differ 0`. Method worth keeping: `nd_probe.py` (25 s, no restart) tells
+    kernel (`VLLM_MARLIN_MOE_CANONICAL_ORDER=1`, no host sync; merged as
+    `jump/develop` `048bbdcc73`, one bind in the launcher). The trial on the
+    model: `python3 tools/nd_probe.py <tag> --sets shape,batch` reports
+    `differ 0` for every single request — 6/6 texts × 3 cold re-reads, 60/60
+    repeats, no dependence on the previous request; the resumed turn gives
+    the cold turn's answer (6/6). What remains is batch composition: four
+    copies in one step come out in one of four layouts, each stable and
+    bit-identical to itself — the rows a request shares its step with decide
+    its rounding. **The first form costs 17.5 % of the solo decode** (one
+    stable argsort per MoE layer ≈ 35 small kernels × 17 layers = 1.4–2.3 ms
+    per step; concurrent decode and prefill unchanged, KV pool −0.17 %). A
+    one-kernel form (Triton, 2–7 µs per call in a CUDA graph, 22 tests on
+    CPU and GPU) is on the branch, not merged: one more restart to try it.
+    Method worth keeping: `nd_probe.py` (25 s, no restart) tells
     launch-level from history-dependent from timing-dependent noise, and
     `nd-trace-arm.sh` (eager boot with the per-op tracer) names the first
     differing op.

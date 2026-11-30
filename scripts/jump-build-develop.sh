@@ -21,7 +21,7 @@ export GIT_EDITOR=true
 BRANCHES=(
   block-pool-promotion-guard parser-hardening hermes-json router-fp32
   w4a16-draft-head pp-int8-hop qsa-tiefix fn12-prefill ngram-mtp no-tools
-  stand-tests
+  stand-tests marlin-moe-order
 )
 
 j switch -q -C jump/develop jump/base

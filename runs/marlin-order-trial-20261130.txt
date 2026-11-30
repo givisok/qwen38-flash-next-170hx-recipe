@@ -1,0 +1,183 @@
+# marlin-order-trial 2026-11-30: the canonical token order on the production model
+# (user: "Да" to the trial - merge the branch, one bind and one env in the
+# launcher, one restart, nd_probe must report differ 0, then the price).
+#
+# VERDICT: THE FIX WORKS; ITS FIRST FORM IS TOO EXPENSIVE. Since 08:25:18 MSK
+# production runs with VLLM_MARLIN_MOE_CANONICAL_ORDER=1 (jump/develop
+# 048bbdcc73): identical single requests are bit-reproducible - 6/6 texts x 3
+# cold re-reads, 12/12 and 60/60 repeats, no dependence on the previous
+# request. Before, 98-100 % of the positions differed. What remains is the
+# dependence on the batch layout (which requests share a step, in what order).
+# The price of this form (one stable argsort per MoE layer) is 17.5 % of the
+# single-stream decode; concurrent decode and prefill do not move, the KV
+# pool loses 0.17 %.
+# A second form - one Triton kernel per layer - is written and GPU-tested (22
+# tests; 2-7 us per call inside a CUDA graph against 80-140 us for the argsort
+# path) and NOT deployed: that is one more restart, the user's word.
+# Open at the time of writing: switch production to the kernel (recommended),
+# keep the argsort form, or roll the fix back.
+
+## Arms (Moscow time)
+  base  no fix, the production boot of 03:35, no restart
+        nd_probe 07:56:13; price arm 08:04:26 -> 08:21:26   morder-base-20261130T050426Z
+  fix   restart 08:21:47, HTTP 200 at 08:25:18 (211 s); PLE back at 100 % by 08:29
+        nd_probe 08:26:26 (morder-fix-20261130T052626Z), batch x12 08:28:14,
+        hist + converge 08:29:00; the standard arm 08:34:47 -> 09:05:07
+                                                          morder-fix-20261130T053447Z
+  One restart, 3 min 32 s of downtime.
+
+## 1. Determinism (scripts/nd_probe.py, HTTP only)
+                                        base (no fix)            fix
+  shape   6 texts x 3 cold re-reads     6 x 3 distinct results   6 x 1 distinct
+          positions that differ         97.9-100 %               0 of 719 / 613 / 671 / 649 / 910 / 862
+          top-1 flips                   10-147 per pair          0
+  batch   4 copies in one request       3 x 3 distinct           section 2
+  hist    Q after A against Q after B   not re-run on the base   0 differ (7 runs, 1 result)
+  converge  60 identical prompts        60 distinct (the night)  1 distinct
+  std_battery "greedy x2"               byte-identical           byte-identical
+  ab_recall  resume == cold             codes 3/6 (the night)    codes 6/6; cold == cold2, overlap 1.000
+  ssm_drift  noise term                 0.035-0.098 nats         0.0000 / 0.0000
+  The last two are the standard gates: their "the same tokens twice" comparisons
+  are exact now. The decode-against-prefill term of ssm_drift stays where it
+  was (0.043 / 0.093 nats; 0.039-0.048 / 0.091-0.104 before): a token decoded
+  in a small batch and the same token re-read in a big prefill are two layouts.
+
+## 2. What is still not reproducible: the batch layout
+  12 identical list-requests (4 copies of one text in one request = one step of
+  2880 tokens), every copy against the solo re-read over the first 719
+  positions (differing positions):
+    runs 4, 5          [0, 712, 710, 709]    copy0 on rows 0..719 = the solo computation
+    runs 2,3,6,7,8,9   [706, 711, 707, 704]
+    runs 1, 10         [14, 709, 709, 708]
+    run 0              [14, 707, 710, 707]
+    run 11             [710, 709, 710, 14]   copy3 on rows 0..719
+  Four layouts, and every layout reproduces bit for bit. With a canonical order
+  the result is a function of the layout alone: the rows a request shares its
+  step with, and their order, decide where its tokens fall in the sorted list
+  and where the kernel's stripe boundaries land. A list-prompt request reaches
+  the scheduler as four requests, and how many of them are in the first step
+  depends on timing ("14" is most likely the tail of the sequence computed in
+  a second step). None of this is the atomic order any more; it is batch
+  invariance, which this stack does not have (VLLM_BATCH_INVARIANT=1 fails
+  closed for GDN).
+  For the workload: one request at a time - bit-reproducible, also from the
+  prefix cache (the resumed turn gives the cold turn's answer, 6/6). A request
+  decoded while others share its steps - rounded as their presence dictates.
+
+## 3. Price of the argsort form (base against fix, the same battery)
+  solo decode, sd_bench N=1, median of 6 runs [min..max]      base             fix
+     code                  222.9 [222.6..223.7]  ->  182.6 [182.4..184.2]   -18.1 %
+     prose                 170.9 [170.7..171.6]  ->  142.1 [141.6..143.5]   -16.8 %
+     structured            255.0 [254.2..255.7]  ->  210.4 [209.5..211.5]   -17.5 %
+  std_battery solo TG   py 160.3 -> 140.7, rust 199.6 -> 177.4, edit 198.1 -> 160.6,
+                        sql 334.3 -> 249.9 tok/s
+  N=6 aggregate         577 -> 578 tok/s (0 %); acceptance 66.7 -> 69.1 %
+  turn TTFT             ladder on the cached 74k prefix +0.2..+6.4 %;
+                        fit 0.536 s + 0.083 ms/token -> 0.562 s + 0.082 ms/token
+  6-turn conversation   turns 2-6 at 0.50-0.63 s in both
+  parallel turns        N=4 all-served 2.831 -> 2.876 s, aggregate 8233 -> 8040 tok/s;
+                        N=8 4.874 -> 4.938 s, 9656 -> 9398 tok/s
+  cold prefill          8k / 32k / 120k / 256k: -1.1 / -0.4 / -0.4 / -0.3 % (32k 9.3-9.4k tok/s)
+  contention            decode A 24.6 -> 27.5 s, max gap 0.36 -> 0.32 s, prefill B TTFT
+                        22.2 -> 24.2 s (single reps: last night's unrelated arm moved 4 % here)
+  KV pool               8,499,071 -> 8,484,232 tokens (-0.17 %), 8.11x -> 8.09x of 1M
+  Why (scripts/gpu_canonical_order_bench.py, one card next to the server): one
+  call of the torch path costs 80-140 us inside a CUDA graph - about 35 small
+  kernels, the stable int64 argsort alone is a multi-pass radix sort - times
+  17 MoE layers = 1.4-2.3 ms per step and rank, on a decode step of ~16.7 ms.
+  Prefill steps take 100 ms and more and do not notice it. The KV pool: the
+  intermediates live in the graphs' pools ("Graph capturing finished ... took
+  0.39 GiB" against 0.30 before), and the extensible KV cache extends by what
+  is left (5155 -> 5146 blocks).
+
+## 4. Quality gates on the fixed server (the same battery as every arm)
+  needle 64k found; needle_1m 18/18 (base 18/18)
+  ab_recall   codes ok / hallucinated / missed 30 / 0 / 6 of 36, resume and cold
+              the same answer in 6/6; conversation 0 misses its 6 codes both ways,
+              FIRST/LAST 5/6 both. Last night's two arms: 28/0/2 and 24/0/6 of 30,
+              FIRST/LAST 6/6 and 5/6 cold - which conversation fails changes from
+              one realisation to the next.
+  ab_turns    turns 2-6 TTFT 0.503 / 0.615 / 0.589 / 0.520 / 0.625 s
+                              (base 0.515 / 0.603 / 0.579 / 0.570 / 0.608 s)
+  logprob gate (teacher-forced, the same text)  differs from the base arm as any
+              two realisations do: mean |dlogprob| 0.10 at 24k tokens, 0.25 at 6k
+
+## 5. What was changed, where
+  fork      jump/feat/marlin-moe-order: 6692c45536 (the fix) + 4b096dde44 (ruff:
+            line length, import order, INTER for I - the build of jump/develop
+            lints every merged file). Tests on the merged tree before the
+            restart: fork 106 passed, qwen4exp 146 passed / 240 skipped.
+            Merged --no-ff: jump/develop 048bbdcc73 (first parent 80e6dc034e);
+            the 19 files that were bound before are byte-identical.
+  launcher  scripts/run-qwen38fn-jump.sh (rig and repo the same, 9ff17991ecc065f7):
+            the 20th fork bind, model_executor/layers/fused_moe/experts/marlin_moe.py,
+            and MARLIN_ORDER=1 -> VLLM_MARLIN_MOE_CANONICAL_ORDER=1 (A/B: MARLIN_ORDER=0).
+            The header still said "not in production yet" since the switch of 11-29; corrected.
+  scripts/jump-build-develop.sh: the branch added to the list.
+  patches/jump-increment-20261129.diff regenerated (35 files = the production
+            tree 048bbdcc73); patches/marlin-moe-canonical-order.diff = the whole
+            branch, three commits (section 6).
+
+## 6. The second form, ready: one Triton kernel per layer (branch 0ef98d9847)
+  canonical_token_order dispatches to _canonical_order_kernel: a program per
+  block ranks its entries inside the expert's block range (counting, one
+  iteration per block of the range) and writes them to their place; the torch
+  path stays as the CPU fallback and the reference of the tests. Same order on
+  moe_align_block_size output for every shape of the bench; one launch for ~35.
+  inside a CUDA graph, us per call         argsort path    kernel
+     M=4    (decode, block 8)                   83          1.9
+     M=16   (decode, block 8)                   79          2.4
+     M=64   (decode, block 8)                  132          4.7
+     M=112  (prefill, block 8)                 132          6.9
+     M=720  (prefill, block 16)                144         27.0
+     M=2000 (prefill, block 48)                135        148.2
+     M=3456 (prefill, block 64)                141        205.1
+  -> 0.03-0.12 ms per step and rank in decode against 1.4-2.3 ms: the expected
+  price is under 1 % of the solo decode. On big prefills the kernel is slower
+  than the argsort path by 0.2-1.1 ms per step of 100 ms and more (< 0.3 %);
+  num_warps 1..16 make no consistent difference.
+  Tests: 21 on CPU through Triton's interpreter (TRITON_INTERPRET=1), 22 on a
+  rig GPU in a throwaway container - all pass. One bug the GPU run found and
+  the interpreter hid: both sides of an & are evaluated in Triton, so the
+  neighbour's expert id was read one element outside the array (illegal
+  address on the third shape); the index is clamped now.
+  NOT merged, NOT in production. To try it: merge the branch into jump/develop,
+  one restart (about 4 min), nd_probe -> differ 0, the price arm.
+
+## 7. Timeline (Moscow time)
+  07:52   state check for "did you make the fix or not": branch there, not in production
+  07:56   baseline determinism probe on production (no fix)
+  07:57-07:59   lint of the branch (20 remarks in the test file, fixed), merge, launcher
+  07:58-08:04   fork + qwen4exp suites on the merged tree
+  08:04-08:21   baseline price arm
+  08:21:47-08:25:18   restart (scripts/switch-config.sh), 211 s
+  08:26   probe with the fix: differ 0
+  08:28-08:29   batch x12, hist, converge
+  08:34-09:05   the standard arm on the fixed server
+  08:47-09:08   the Triton kernel: written, CPU tests, GPU tests, bench
+
+## 8. Tools
+  scripts/morder-perf-arm.sh <tag> [perf|sdbench]     one price arm (ab_run x3 + five sd_bench)
+  scripts/morder_sd_compare.py <base tag> <fix tag>   the sd_bench runs side by side
+  scripts/gpu_canonical_order_bench.py <device>       the two forms timed inside a CUDA graph
+  scripts/nd_probe.py   prints which copy of the batch set sits on rows 0..P-1; its
+                        JSON had kept only the first logprob of every copy (fixed)
+  Raw on CT 101: runs/nd/morder-*.{status,out}, runs/ssm-ab/morder-*.{json,out},
+  runs/mnbt-ab/morder-*.{log,json}, runs/ssm-ab/switch-20261130T052146Z.status.
+
+## 9. Method notes
+  - A price of a few percent needs repeated runs: the six sd_bench runs of one
+    arm agree within 0.5 %, so 17 % is not noise. The N=4 rows of sd_bench swing
+    by tens of percent and say nothing; N=6 of std_battery is the stable one.
+  - The baseline was measured on the boot that served before the restart. Last
+    night's arm A gives the same numbers (solo decode 220.7 / 176.6 / 254.3
+    against 222.9 / 170.9 / 255.0 today), so a boot does not move it.
+  - grep for "CANONICAL" in the container env finds VLLM_QWEN4_QSA_TOPK_CANONICAL,
+    the QSA tie fix - another switch. Look for the full name.
+  - A script fed to `pct exec 101 -- bash -s` cannot hand a heredoc to
+    `docker exec` without -i: python read an empty stdin and printed nothing.
+  - Triton's tl.arange needs a power of two, and fused_marlin_moe picks
+    block_size_m = 48 for M between about 1475 and 2211 (top-k 10, 512
+    experts): the kernel pads the block to the next power of two and masks.
+  - The build of jump/develop (jump-lint.sh) rejects long lines, an unsorted
+    import block and a variable named I; lint a branch before merging it.

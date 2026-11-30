@@ -1,16 +1,18 @@
 diff --git a/tests/models/qwen4_exp/test_marlin_moe_token_order.py b/tests/models/qwen4_exp/test_marlin_moe_token_order.py
 new file mode 100644
-index 0000000000..6ad8a5edfb
+index 0000000000..1521085883
 --- /dev/null
 +++ b/tests/models/qwen4_exp/test_marlin_moe_token_order.py
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,314 @@
 +# SPDX-License-Identifier: Apache-2.0
 +# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 +"""The token order the Marlin MoE kernel sees must not depend on the arrival
 +order of moe_align_block_size (vllm-project/vllm#52525): canonical_token_order
-+against an explicit reference, on CPU; the kernel itself when a GPU is there.
++against an explicit reference, on CPU; the Triton kernel that does it in one
++launch on a GPU, or on CPU through Triton's interpreter (TRITON_INTERPRET=1).
 +"""
 +
++import os
 +import random
 +
 +import pytest
@@ -65,7 +67,9 @@ index 0000000000..6ad8a5edfb
 +            end += 1
 +        own = sorted(int(v) for v in st[b * block : (end + 1) * block] if v < numel)
 +        n = (end + 1 - b) * block
-+        out[b * block : (end + 1) * block] = torch.tensor(own + [numel] * (n - len(own)), dtype=st.dtype)
++        out[b * block : (end + 1) * block] = torch.tensor(
++            own + [numel] * (n - len(own)), dtype=st.dtype
++        )
 +        b = end + 1
 +    return out
 +
@@ -74,7 +78,10 @@ index 0000000000..6ad8a5edfb
 +def test_canonical_matches_reference(seed):
 +    rng = random.Random(seed)
 +    block = rng.choice([8, 16, 32])
-+    counts = [rng.choice([0, 0, 1, 2, 3, 7, 9, block, block + 1, 3 * block]) for _ in range(rng.randint(1, 40))]
++    counts = [
++        rng.choice([0, 0, 1, 2, 3, 7, 9, block, block + 1, 3 * block])
++        for _ in range(rng.randint(1, 40))
++    ]
 +    st, ei, padded = fake_align(counts, block, rng, fillers=rng.choice([0, 0, 1]))
 +    numel = int(padded.shape and sum(counts))
 +    got = canonical_token_order(st, ei, padded, block, numel)
@@ -114,8 +121,12 @@ index 0000000000..6ad8a5edfb
 +        if expert >= 0:
 +            assert sorted(was) == sorted(now), "an expert keeps exactly its entries"
 +            real = [v for v in now if v < sum(counts)]
-+            assert real == sorted(real), "tokens ascending over the whole range of the expert"
-+            assert now[len(real) :] == [sum(counts)] * (len(now) - len(real)), "padding last"
++            assert real == sorted(real), (
++                "tokens ascending over the whole range of the expert"
++            )
++            assert now[len(real) :] == [sum(counts)] * (len(now) - len(real)), (
++                "padding last"
++            )
 +        else:
 +            assert was == now, "a filler block keeps its entries"
 +        b = end + 1
@@ -124,11 +135,92 @@ index 0000000000..6ad8a5edfb
 +def test_filler_inside_the_valid_range_goes_after_the_experts():
 +    # not produced by today's kernel, but must not land in front of expert 0
 +    numel = 20
-+    st = torch.tensor([numel] * 4 + [7, 3, numel, numel, 5, 1, numel, numel, 9, numel, numel, numel], dtype=torch.int32)
++    st = torch.tensor(
++        [numel] * 4 + [7, 3, numel, numel, 5, 1, numel, numel, 9, numel, numel, numel],
++        dtype=torch.int32,
++    )
 +    ei = torch.tensor([-1, 0, 1, 2], dtype=torch.int32)
 +    padded = torch.tensor([16], dtype=torch.int32)
 +    got = canonical_token_order(st, ei, padded, 4, numel)
 +    assert got.tolist() == [3, 7, 20, 20, 1, 5, 20, 20, 9, 20, 20, 20, 20, 20, 20, 20]
++
++
++def kernel_order(st, ei, padded, block, numel):
++    """The Triton kernel alone, as the production path runs it: on a GPU, or
++    on CPU tensors through Triton's interpreter."""
++    triton = pytest.importorskip("triton")
++    if not (torch.cuda.is_available() or os.environ.get("TRITON_INTERPRET") == "1"):
++        pytest.skip("needs a GPU or TRITON_INTERPRET=1")
++    from vllm.model_executor.layers.fused_moe.experts import marlin_moe as mm
++
++    if torch.cuda.is_available():
++        st, ei, padded = st.cuda(), ei.cuda(), padded.cuda()
++    out = torch.empty_like(st)
++    mm._canonical_order_kernel[(st.numel() // block,)](
++        st,
++        ei,
++        padded,
++        out,
++        numel,
++        ei.numel(),
++        BLOCK=block,
++        PAD=triton.next_power_of_2(block),
++    )
++    return out.cpu()
++
++
++def random_case(seed):
++    rng = random.Random(seed)
++    block = rng.choice([8, 16, 24, 32, 48, 64])  # 24 and 48 are not powers of 2
++    counts = [
++        rng.choice([0, 0, 1, 2, 3, 7, 9, block, block + 1, 3 * block])
++        for _ in range(rng.randint(1, 40))
++    ]
++    st, ei, padded = fake_align(counts, block, rng)
++    return st, ei, padded, block, sum(counts)
++
++
++@pytest.mark.parametrize("seed", range(8))
++def test_kernel_matches_the_references(seed):
++    st, ei, padded, block, numel = random_case(seed)
++    got = kernel_order(st, ei, padded, block, numel)
++    p = int(padded[0])
++    assert torch.equal(got[:p], reference(st, ei, padded, block, numel)[:p])
++    assert torch.equal(got[p:], st[p:]), "beyond the valid range nothing may move"
++    assert torch.equal(
++        got,
++        canonical_token_order(st, ei, padded, block, numel),
++    ), "without a filler block the kernel and the torch reference agree"
++
++
++def test_kernel_is_independent_of_arrival_order():
++    rng = random.Random(1)
++    counts = [5, 0, 13, 8, 1, 21, 2]
++    a = fake_align(counts, 8, rng)
++    b = fake_align(counts, 8, rng)
++    numel = sum(counts)
++    assert not torch.equal(a[0], b[0]), "the two arrival orders must differ"
++    for st, ei, padded in (a, b):
++        p = int(padded[0])
++        assert torch.equal(
++            kernel_order(st, ei, padded, 8, numel)[:p],
++            kernel_order(a[0], a[1], a[2], 8, numel)[:p],
++        )
++
++
++def test_kernel_keeps_a_filler_block_where_it_is():
++    # moe_align_block_size does not put a block without expert inside the
++    # valid range; if one were there, the kernel leaves its entries alone
++    # (the torch reference moves it after the experts instead)
++    numel = 20
++    st = torch.tensor(
++        [numel] * 4 + [7, 3, numel, numel, 5, 1, numel, numel, 9, numel, numel, numel],
++        dtype=torch.int32,
++    )
++    ei = torch.tensor([-1, 0, 1, 2], dtype=torch.int32)
++    padded = torch.tensor([16], dtype=torch.int32)
++    got = kernel_order(st, ei, padded, 4, numel)
++    assert got.tolist() == [20, 20, 20, 20, 3, 7, 20, 20, 1, 5, 20, 20, 9, 20, 20, 20]
 +
 +
 +@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
@@ -139,23 +231,46 @@ index 0000000000..6ad8a5edfb
 +    import types
 +
 +    from vllm import _custom_ops as ops  # noqa: F401
-+    from vllm.model_executor.layers.fused_moe.experts.marlin_moe import _fused_marlin_moe
-+    from vllm.model_executor.layers.fused_moe.moe_align_block_size import moe_align_block_size
-+    from vllm.model_executor.layers.fused_moe.oracle.int_wna16 import _process_awq_weights_marlin
++    from vllm.model_executor.layers.fused_moe.experts.marlin_moe import (
++        _fused_marlin_moe,
++    )
++    from vllm.model_executor.layers.fused_moe.moe_align_block_size import (
++        moe_align_block_size,
++    )
++    from vllm.model_executor.layers.fused_moe.oracle.int_wna16 import (
++        _process_awq_weights_marlin,
++    )
 +    from vllm.scalar_type import scalar_types
 +
-+    E, K, I, TOPK, GROUP, PACK = 32, 256, 64, 4, 32, 8
++    E, K, INTER, TOPK, GROUP, PACK = 32, 256, 64, 4, 32, 8
 +    dev = torch.device("cuda")
 +    torch.manual_seed(0)
 +    with torch.device(dev):
-+        w13_q = torch.randint(-2**31, 2**31 - 1, (E, K, 2 * I // PACK), dtype=torch.int32)
-+        w2_q = torch.randint(-2**31, 2**31 - 1, (E, I, K // PACK), dtype=torch.int32)
-+        w13_s = torch.rand(E, K // GROUP, 2 * I, dtype=torch.float16) * 0.01
-+        w2_s = torch.rand(E, I // GROUP, K, dtype=torch.float16) * 0.01
-+        w13_z = torch.randint(0, 2**31 - 1, (E, K // GROUP, 2 * I // PACK), dtype=torch.int32)
-+        w2_z = torch.randint(0, 2**31 - 1, (E, I // GROUP, K // PACK), dtype=torch.int32)
++        w13_q = torch.randint(
++            -(2**31), 2**31 - 1, (E, K, 2 * INTER // PACK), dtype=torch.int32
++        )
++        w2_q = torch.randint(
++            -(2**31), 2**31 - 1, (E, INTER, K // PACK), dtype=torch.int32
++        )
++        w13_s = torch.rand(E, K // GROUP, 2 * INTER, dtype=torch.float16) * 0.01
++        w2_s = torch.rand(E, INTER // GROUP, K, dtype=torch.float16) * 0.01
++        w13_z = torch.randint(
++            0, 2**31 - 1, (E, K // GROUP, 2 * INTER // PACK), dtype=torch.int32
++        )
++        w2_z = torch.randint(
++            0, 2**31 - 1, (E, INTER // GROUP, K // PACK), dtype=torch.int32
++        )
 +    w1, w2, s1, s2, z1, z2, _, _ = _process_awq_weights_marlin(
-+        types.SimpleNamespace(intermediate_size_per_partition=I), 4, PACK, GROUP, w13_q, w2_q, w13_s, w2_s, w13_z, w2_z
++        types.SimpleNamespace(intermediate_size_per_partition=INTER),
++        4,
++        PACK,
++        GROUP,
++        w13_q,
++        w2_q,
++        w13_s,
++        w2_s,
++        w13_z,
++        w2_z,
 +    )
 +    M = 37
 +    x = torch.randn(M, K, dtype=torch.bfloat16, device=dev)
@@ -166,24 +281,45 @@ index 0000000000..6ad8a5edfb
 +
 +    def run(st, ei, np_):
 +        out = _fused_marlin_moe(
-+            hidden_states=x, w1=w1, w2=w2, bias1=None, bias2=None, w1_scale=s1, w2_scale=s2, topk_weights=topk_w,
-+            num_topk=TOPK, quant_type=scalar_types.uint4, apply_router_weight_on_input=False, expert_map=None,
-+            block_size_m=8, sorted_token_ids=st, expert_ids=ei, num_tokens_post_padded=np_, topk_ids=topk_ids,
-+            w1_zeros=z1, w2_zeros=z2,
++            hidden_states=x,
++            w1=w1,
++            w2=w2,
++            bias1=None,
++            bias2=None,
++            w1_scale=s1,
++            w2_scale=s2,
++            topk_weights=topk_w,
++            num_topk=TOPK,
++            quant_type=scalar_types.uint4,
++            apply_router_weight_on_input=False,
++            expert_map=None,
++            block_size_m=8,
++            sorted_token_ids=st,
++            expert_ids=ei,
++            num_tokens_post_padded=np_,
++            topk_ids=topk_ids,
++            w1_zeros=z1,
++            w2_zeros=z2,
 +        )
 +        return out.sum(dim=1)
 +
 +    canon = None
 +    for _ in range(5):
-+        st, ei, np_ = moe_align_block_size(topk_ids, 8, E, None, ignore_invalid_experts=True)
++        st, ei, np_ = moe_align_block_size(
++            topk_ids, 8, E, None, ignore_invalid_experts=True
++        )
 +        got = canonical_token_order(st, ei, np_, 8, topk_ids.numel())
 +        if canon is None:
 +            canon = got
 +            ref = run(st, ei, np_)
-+        assert torch.equal(got, canon), "every arrival order gives the same canonical order"
-+        assert torch.equal(run(got, ei, np_), ref), "kernel result with the canonical order"
++        assert torch.equal(got, canon), (
++            "every arrival order gives the same canonical order"
++        )
++        assert torch.equal(run(got, ei, np_), ref), (
++            "kernel result with the canonical order"
++        )
 diff --git a/vllm/model_executor/layers/fused_moe/experts/marlin_moe.py b/vllm/model_executor/layers/fused_moe/experts/marlin_moe.py
-index ec043f5cd2..3353fcd3b0 100644
+index ec043f5cd2..422492ea09 100644
 --- a/vllm/model_executor/layers/fused_moe/experts/marlin_moe.py
 +++ b/vllm/model_executor/layers/fused_moe/experts/marlin_moe.py
 @@ -3,6 +3,7 @@
@@ -194,10 +330,18 @@ index ec043f5cd2..3353fcd3b0 100644
  from collections.abc import Callable
  
  import torch
-@@ -55,6 +56,49 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
+@@ -55,6 +56,161 @@ from vllm.model_executor.layers.quantization.utils.quant_utils import (
  from vllm.platforms import current_platform
  from vllm.scalar_type import ScalarType, scalar_types
  
++try:
++    import triton
++    import triton.language as tl
++
++    _TRITON = True
++except ImportError:  # a build without Triton keeps the torch path
++    _TRITON = False
++
 +# moe_align_block_size returns the tokens of an expert in the order its
 +# atomic ranks happened to land in, which differs from call to call for the
 +# same routing. The Marlin MoE kernel splits the K reduction of an output
@@ -210,21 +354,18 @@ index ec043f5cd2..3353fcd3b0 100644
 +_CANONICAL_TOKEN_ORDER = os.environ.get("VLLM_MARLIN_MOE_CANONICAL_ORDER", "0") == "1"
 +
 +
-+def canonical_token_order(
++def _canonical_token_order_torch(
 +    sorted_token_ids: torch.Tensor,
 +    expert_ids: torch.Tensor,
 +    num_tokens_post_padded: torch.Tensor,
 +    block_size_m: int,
 +    num_tokens: int,
 +) -> torch.Tensor:
-+    """Inside every expert's range of ``sorted_token_ids``: tokens ascending,
-+    padding (``num_tokens``) last. A filler block without expert inside the
-+    valid range goes after the experts, blocks beyond the valid range keep
-+    their original order at the end. Experts own contiguous blocks, so the
-+    block an entry belongs to does not change. Works on any device."""
++    """Reference: one stable argsort over a key. About 35 small kernels per
++    call, which cost 17 % of the single-stream decode of a 48-layer model
++    when every MoE layer pays it (runs/marlin-order-trial-20261130.txt);
++    the production path is the Triton kernel below."""
 +    n = sorted_token_ids.numel()
-+    if expert_ids.numel() * block_size_m < n:
-+        return sorted_token_ids
 +    expert = expert_ids.repeat_interleave(block_size_m)[:n].to(torch.int64)
 +    index = torch.arange(n, device=sorted_token_ids.device, dtype=torch.int64)
 +    valid_block = (index // block_size_m) < (
@@ -241,10 +382,117 @@ index ec043f5cd2..3353fcd3b0 100644
 +    )
 +    return sorted_token_ids[torch.argsort(key, stable=True)]
 +
++
++if _TRITON:
++
++    @triton.jit
++    def _canonical_order_kernel(
++        sorted_ids_ptr,
++        expert_ids_ptr,
++        post_padded_ptr,
++        out_ptr,
++        num_tokens,
++        num_blocks,
++        BLOCK: tl.constexpr,
++        PAD: tl.constexpr,
++    ):
++        """One program per block of BLOCK entries. A block of an expert writes
++        its entries to their place in the canonical order of the expert's
++        block range: real tokens ascending, then the padding in its previous
++        order. Every other block copies itself. Each entry has exactly one
++        destination inside its own range, so the programs never write to the
++        same place."""
++        b = tl.program_id(0)
++        lane = tl.arange(0, PAD)
++        inblock = lane < BLOCK
++        lo = b * BLOCK
++        offs = lo + lane
++        expert = tl.load(expert_ids_ptr + b)
++        padded = tl.load(post_padded_ptr)
++        if (expert >= 0) & (lo < padded):
++            # the blocks of this expert inside the valid range are contiguous.
++            # Both sides of an & are evaluated, so the neighbouring expert id
++            # is read through an index clamped into the array.
++            start = b
++            while (
++                (start > 0)
++                & ((start - 1) * BLOCK < padded)
++                & (tl.load(expert_ids_ptr + tl.maximum(start - 1, 0)) == expert)
++            ):
++                start -= 1
++            end = b
++            while ((end + 1) * BLOCK < padded) & (
++                tl.load(expert_ids_ptr + tl.minimum(end + 1, num_blocks - 1)) == expert
++            ):
++                end += 1
++            tok = tl.load(sorted_ids_ptr + offs, mask=inblock, other=num_tokens)
++            real = tok < num_tokens
++            # rank of every entry among the real tokens of the range, and
++            # among its padding entries; ties keep the previous order
++            rank = tl.zeros([PAD], dtype=tl.int32)
++            pad_rank = tl.zeros([PAD], dtype=tl.int32)
++            n_real = tl.zeros([1], dtype=tl.int32)
++            j = start * BLOCK
++            while j <= end * BLOCK:
++                o = j + lane
++                t = tl.load(sorted_ids_ptr + o, mask=inblock, other=num_tokens)
++                t_real = (t < num_tokens) & inblock
++                before = (o[None, :] < offs[:, None]) & inblock[None, :]
++                t_pad = (~t_real) & inblock
++                t_real2 = t_real[None, :]
++                t2 = t[None, :]
++                earlier = (t2 < tok[:, None]) | ((t2 == tok[:, None]) & before)
++                rank += tl.sum(tl.where(t_real2 & earlier, 1, 0), axis=1)
++                pad_rank += tl.sum(tl.where(t_pad[None, :] & before, 1, 0), axis=1)
++                n_real += tl.sum(tl.where(t_real, 1, 0))
++                j += BLOCK
++            dest = start * BLOCK + tl.where(real, rank, n_real + pad_rank)
++            tl.store(out_ptr + dest, tok, mask=inblock)
++        else:
++            tl.store(
++                out_ptr + offs,
++                tl.load(sorted_ids_ptr + offs, mask=inblock, other=0),
++                mask=inblock,
++            )
++
++
++def canonical_token_order(
++    sorted_token_ids: torch.Tensor,
++    expert_ids: torch.Tensor,
++    num_tokens_post_padded: torch.Tensor,
++    block_size_m: int,
++    num_tokens: int,
++) -> torch.Tensor:
++    """Inside every expert's range of ``sorted_token_ids``: tokens ascending,
++    padding (``num_tokens``) last. Blocks beyond the valid range keep their
++    entries. Experts own contiguous blocks, so the block an entry belongs to
++    does not change. On a GPU one Triton kernel; ``_canonical_token_order_torch``
++    elsewhere (it also moves a filler block inside the valid range after the
++    experts, a case moe_align_block_size does not produce)."""
++    n = sorted_token_ids.numel()
++    if expert_ids.numel() * block_size_m < n or n % block_size_m:
++        return sorted_token_ids
++    if _TRITON and sorted_token_ids.is_cuda:
++        out = torch.empty_like(sorted_token_ids)
++        _canonical_order_kernel[(n // block_size_m,)](
++            sorted_token_ids,
++            expert_ids,
++            num_tokens_post_padded,
++            out,
++            num_tokens,
++            expert_ids.numel(),
++            BLOCK=block_size_m,
++            PAD=triton.next_power_of_2(block_size_m),
++        )
++        return out
++    return _canonical_token_order_torch(
++        sorted_token_ids, expert_ids, num_tokens_post_padded, block_size_m, num_tokens
++    )
++
  
  def _fused_marlin_moe(
      hidden_states: torch.Tensor,
-@@ -317,6 +361,14 @@ def fused_marlin_moe(
+@@ -317,6 +473,14 @@ def fused_marlin_moe(
          expert_map,
          ignore_invalid_experts=True,
      )

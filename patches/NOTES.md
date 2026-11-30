@@ -700,26 +700,53 @@ the second MoE block, where only sorted_token_ids differs and the output does
 (runs/nondeterminism-20261130.txt). Effect: identical cold requests differ at
 ~98 % of the positions, mean |dlogprob| 0.04-0.28 nats, greedy x2 a coin flip.
 
-FIX (not merged, not in production): `marlin-moe-canonical-order.diff` = fork
-branch jump/feat/marlin-moe-order off jump/develop 80e6dc034e (worktree
-/root/src/vllm-jump/feat-marlin-order on CT101). In fused_marlin_moe(), after
-the alignment and behind VLLM_MARLIN_MOE_CANONICAL_ORDER=1 (off by default),
-the tokens of every expert are sorted (ascending, padding last; filler blocks
-after the experts, blocks beyond the valid range untouched): one stable
-argsort on an int64 key, no host sync. To try it on the model: add a 20th
-bind for vllm/model_executor/layers/fused_moe/experts/marlin_moe.py to the
-launcher, set the variable, restart, and run
-`python3 tools/nd_probe.py <tag> --sets shape,batch` (expect `differ 0`).
+FIX, first form (IN PRODUCTION since 2026-11-30 08:25 MSK): fork branch
+jump/feat/marlin-moe-order off jump/develop 80e6dc034e (worktree
+/root/src/vllm-jump/feat-marlin-order on CT101), commits 6692c45536 (the fix)
+and 4b096dde44 (ruff only), merged --no-ff as jump/develop 048bbdcc73. In
+fused_marlin_moe(), after the alignment and behind
+VLLM_MARLIN_MOE_CANONICAL_ORDER=1 (off by default), the tokens of every expert
+are sorted (ascending, padding last; blocks beyond the valid range untouched):
+one stable argsort on an int64 key, no host sync. The launcher binds the file
+(the 20th fork bind) and sets MARLIN_ORDER=1; A/B: MARLIN_ORDER=0.
 
-VALIDATION: tests/models/qwen4_exp/test_marlin_moe_token_order.py, 11 CPU
-tests against an explicit loop reference (jump-test.sh in the image: 11
-passed; the fork suite 106 passed, qwen4_exp 146 passed). GPU
-(scripts/gpu_marlin_moe_determinism.py, real shapes, M = 16/112/720): the
-canonical order is one admissible order — the kernel returns the same bits
-for the arrival order, a frozen order and the canonical order. NOT shown in
-isolation: the order sensitivity itself (uniform and skewed random routing,
-30 calls, 1 distinct result) — only the model showed it, so only the model
-can show the fix.
+TRIAL (runs/marlin-order-trial-20261130.txt): the model confirms it - every
+single request bit-reproducible (6/6 texts x 3 cold re-reads, 12/12, 60/60,
+no history dependence; the resumed turn gives the cold turn's answer). What
+remains is batch composition (the rows a request shares its step with decide
+its rounding). The price of this form is 17.5 % of the solo decode: about 35
+small kernels per MoE layer, 80-140 us per call inside a CUDA graph, 1.4-2.3
+ms per step and rank. Concurrent decode and prefill unchanged, KV pool
+-0.17 % (the argsort's intermediates live in the graphs' pools).
+
+FIX, second form (on the branch as 0ef98d9847, NOT merged): one Triton kernel
+per layer (_canonical_order_kernel: a program per block ranks its entries
+inside the expert's block range and writes them to their place; the argsort
+path stays as the CPU fallback and the tests' reference). 2-7 us per call in
+a CUDA graph for decode shapes, 0.03-0.12 ms per step and rank - under 1 % of
+the solo decode expected. On big prefills (block 48/64) it is 0.2-1.1 ms per
+step slower than the argsort path, < 0.3 % of the step. Same order as the
+reference on moe_align_block_size output for every shape of the bench
+(scripts/gpu_canonical_order_bench.py). To try it: merge the branch, one
+restart, nd_probe -> differ 0, the price arm.
+
+`marlin-moe-canonical-order.diff` = the whole branch (three commits) against
+jump/develop 80e6dc034e; production has the first two. `jump-increment-20261129.diff`
+is regenerated for the production tree 048bbdcc73 (35 files).
+
+VALIDATION: tests/models/qwen4_exp/test_marlin_moe_token_order.py: 11 CPU
+tests of the argsort reference against an explicit loop reference, 10 of the
+Triton kernel (on CPU through Triton's interpreter, TRITON_INTERPRET=1; on a
+GPU), one Marlin-kernel test on a GPU - 21 passed on CPU, 22 on a rig GPU.
+Suites on the merged tree: fork 106 passed, qwen4_exp 146 passed / 240
+skipped. GPU (scripts/gpu_marlin_moe_determinism.py, real shapes, M =
+16/112/720): the canonical order is one admissible order - the kernel returns
+the same bits for the arrival order, a frozen order and the canonical order.
+NOT shown in isolation: the order sensitivity itself (uniform and skewed
+random routing, 30 calls, 1 distinct result) - only the model showed it, and
+only the model showed the fix. One kernel bug the interpreter hid and the GPU
+run caught: both sides of an & are evaluated in Triton, so the neighbour's
+expert id was read one element outside the array (clamped now).
 
 ## BF16 Q for QSA below sm_89 — the switch for the v0.34.1 rebase (2026-11-30)
 

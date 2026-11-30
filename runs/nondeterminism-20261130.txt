@@ -3,6 +3,12 @@
 # невоспроизводимости ... Посмотри если что может где то есть issues or pull
 # requests на это").
 #
+# UPDATE later the same day: the fix was tried on the model and is in
+# production since 08:25 MSK - single requests are bit-reproducible; the first
+# form costs 17.5 % of the solo decode, a one-kernel form is ready. That
+# story, with the numbers, is runs/marlin-order-trial-20261130.txt. The text
+# below is the record as it stood at 04:10 MSK.
+#
 # VERDICT: FOUND. Identical cold requests differ because moe_align_block_size
 # hands the Marlin MoE kernel the tokens of every expert in a random order
 # (atomic arrival), and that kernel splits the K reduction of an output tile

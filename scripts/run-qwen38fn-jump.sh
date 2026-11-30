@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Launch the Qwen3.8-Flash-Next SM80 stack on the NEW base (jump/develop).
 #
-# Not in production yet: written for the cutover window of the base jump
-# (runs/base-jump-prep-20261128.txt). The production launcher stays
-# run-qwen38fn.sh. Differences from it:
+# In production since 2026-11-29; written for the cutover window of the base
+# jump (runs/base-jump-prep-20261128.txt), before which the production
+# launcher was run-qwen38fn.sh. Differences from it:
 #   - image: the upstream nightly of main 70b67cf805 (here under the test
 #     image's tag, which is that nightly plus a few test packages);
-#   - fork tree: the worktree on jump/develop (19 changed files, one bind
+#   - fork tree: the worktree on jump/develop (20 changed files, one bind
 #     each, over the image's own package), not the 44 of the old base;
 #   - vLLM lives under python3.14 in the new image;
 #   - no PLE staging, no PLE prefill-checkpoint switch, no DFlash/SWA knobs:
@@ -14,6 +14,10 @@
 #     yml), and the DFlash lane is not carried;
 #   - VLLM_PARSER_SKIP_WITHOUT_TOOLS=1 keeps the fork's behaviour for
 #     requests that declare no tools (off by default on the new base).
+#   - VLLM_MARLIN_MOE_CANONICAL_ORDER=1 (since 2026-11-30): the tokens of
+#     every expert reach the Marlin MoE kernel in a canonical order, not in
+#     the arrival order of moe_align_block_size, which made identical
+#     requests differ from run to run (runs/nondeterminism-20261130.txt).
 #
 # All serve args live in configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml; this
 # script is only container plumbing and the env knobs that are not CLI args.
@@ -47,6 +51,7 @@ PP_INT8_HOP=${PP_INT8_HOP:-1}        # 1 = int8 PP handoff; A/B: PP_INT8_HOP=0 .
 MTP_DRAFT_HEAD=${MTP_DRAFT_HEAD:-1}  # 1 = W4A16 GPTQ-Marlin MTP draft lm_head; A/B: MTP_DRAFT_HEAD=0 ./run-qwen38fn-jump.sh
 MIXED_PREFILL_CHUNK=${MIXED_PREFILL_CHUNK:-864}  # FN12 bounded prefill beside decodes, tokens per awaiting prompt per step; 0 = off
 PARSER_SKIP_WITHOUT_TOOLS=${PARSER_SKIP_WITHOUT_TOOLS:-1}  # 1 = a request that declares no tools does not run the tool parser
+MARLIN_ORDER=${MARLIN_ORDER:-1}      # 1 = canonical token order inside every expert for the Marlin MoE kernel (bit-reproducible temp=0); A/B: MARLIN_ORDER=0 ./run-qwen38fn-jump.sh
 MODEL_DIR=${MODEL_DIR:-/home/models/qwen38fn-awq-g32}
 DRAFT_HEAD_PATH=""
 [ "$MTP_DRAFT_HEAD" = 1 ] && DRAFT_HEAD_PATH="/models/$(basename "$MODEL_DIR")/draft-lm-head-w4a16-g128.safetensors"
@@ -83,6 +88,7 @@ exec docker run -d --pull=never --name "$NAME" \
   -v "$D/v1/worker/gpu/spec_decode/mtp/speculator.py:$V/v1/worker/gpu/spec_decode/mtp/speculator.py:ro" \
   -v "$D/v1/worker/gpu/spec_decode/ngram/speculator.py:$V/v1/worker/gpu/spec_decode/ngram/speculator.py:ro" \
   -v "$D/v1/worker/gpu/spec_decode/target_dependent_ar/speculator.py:$V/v1/worker/gpu/spec_decode/target_dependent_ar/speculator.py:ro" \
+  -v "$D/model_executor/layers/fused_moe/experts/marlin_moe.py:$V/model_executor/layers/fused_moe/experts/marlin_moe.py:ro" \
   -v "$PWD/runs/triton-cache:/root/.triton:rw" \
   -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 \
   -e NCCL_P2P_DISABLE=1 -e NCCL_IB_DISABLE=1 -e NCCL_DEBUG=WARN \
@@ -96,6 +102,7 @@ exec docker run -d --pull=never --name "$NAME" \
   -e "VLLM_MTP_DRAFT_HEAD_PATH=$DRAFT_HEAD_PATH" \
   -e "VLLM_MIXED_PREFILL_CHUNK=$MIXED_PREFILL_CHUNK" \
   -e "VLLM_PARSER_SKIP_WITHOUT_TOOLS=$PARSER_SKIP_WITHOUT_TOOLS" \
+  -e "VLLM_MARLIN_MOE_CANONICAL_ORDER=$MARLIN_ORDER" \
   -v "$PWD/configs/chat_template.jinja:/opt/chat_template.jinja:ro" \
   --entrypoint vllm "$IMAGE" \
   serve --config /opt/stack.yml
