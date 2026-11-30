@@ -12,10 +12,10 @@ sm80/Ampere — see [cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx
 | | |
 |---|---|
 | Base | vLLM `main@70b67cf805` (`0.34.1rc1.dev319+g70b67cf805`) |
-| Fork | `jump/develop` @ `048bbdcc73` = base + 12 feature branches, published as one diff: [`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff) |
+| Fork | `jump/develop` @ `854442b5d3` = base + 12 feature branches, published as one diff: [`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff) |
 | Image | `vllm-jump-test:70b67cf8` — the nightly of that commit + test imports ([`docker/jump-test.Dockerfile`](docker/jump-test.Dockerfile)) |
 | Config / launcher | [`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml) / [`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) |
-| KV pool | **8,484,232 tokens / 8.09×** (45.16 GiB) — was 8,499,071 / 8.11× before the canonical token order of 2026-11-30 |
+| KV pool | **8,499,071 tokens / 8.11×** (45.16 GiB) — unchanged by the canonical token order |
 | Switch / rollback | `./switch-stack.sh jump\|old` — 3.5–4 min, falls back to the other stack if the asked-for one does not serve (§6) |
 
 Measured on 2026-11-29 against the old base with the same kit on the same day
@@ -25,8 +25,9 @@ Measured on 2026-11-29 against the old base with the same kit on the same day
 (code / prose / structured); needles 1M 18/18, teacher-forced logprobs over
 673k tokens inside the old base's own run-to-run noise, greedy ×2
 byte-identical in that run (a coin flip until the canonical token order of
-2026-11-30, §9.13). Since that switch single requests are bit-reproducible,
-at −17.5 % solo decode in its first form (183/142/210 tok/s).
+2026-11-30, §9.13). Since that switch single requests are bit-reproducible
+at −1.7 % solo decode (217/170/251 tok/s against 223/171/255 the same
+morning without it).
 
 > **The serving container runs the test image.** Since the switch it is
 > `vllm-jump-test:70b67cf8` — never `docker stop` / `docker rm` it as a "test
@@ -47,8 +48,9 @@ at −17.5 % solo decode in its first form (183/142/210 tok/s).
 > single requests are now bit-reproducible (6/6 texts, 60/60 repeats, the
 > resumed turn gives the cold turn's answer). What remains is batch
 > composition: a request decoded while others share its steps is rounded as
-> their presence dictates. The first form costs 17.5 % of the solo decode; a
-> one-kernel form is written and GPU-tested, not deployed
+> their presence dictates. The first form (one argsort per MoE layer) cost
+> 17.5 % of the solo decode for an hour; the one-kernel form in production
+> since 09:28 costs 1.7 %
 > ([`runs/marlin-order-trial-20261130.txt`](runs/marlin-order-trial-20261130.txt), §9.13).
 
 Next planned step: when the `v0.34.1` tag appears, rebase `jump/develop` onto
@@ -157,8 +159,8 @@ decode-resume fix `#70068` that `v0.34.1rc0` lacks.
 
 **Where it lives.** In the fork repo on CT 101 (the production checkout of the
 old stack is not touched), one branch per feature, merged `--no-ff`:
-`jump/base` is upstream; `jump/develop` @ `048bbdcc73` is base + 12 feature
-branches (35 files, +3,895/−103), checked out in a second worktree,
+`jump/base` is upstream; `jump/develop` @ `854442b5d3` is base + 12 feature
+branches (35 files, +4,087/−103), checked out in a second worktree,
 `/root/src/vllm-jump/develop`. Its content on GitHub is one diff:
 **[`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff)**
 (verified 2026-11-29 against the CT 101 tree and the workstation mirror;
@@ -561,19 +563,22 @@ as ±15 %.
     open). `VLLM_BATCH_INVARIANT=1` is no way out — it fails closed for GDN.
     Fix in production since 2026-11-30 08:25 MSK: fork branch
     `jump/feat/marlin-moe-order` sorts the tokens of every expert before the
-    kernel (`VLLM_MARLIN_MOE_CANONICAL_ORDER=1`, no host sync; merged as
-    `jump/develop` `048bbdcc73`, one bind in the launcher). The trial on the
+    kernel (`VLLM_MARLIN_MOE_CANONICAL_ORDER=1`, no host sync; merged into
+    `jump/develop` `854442b5d3`, one bind in the launcher). The trial on the
     model: `python3 tools/nd_probe.py <tag> --sets shape,batch` reports
     `differ 0` for every single request — 6/6 texts × 3 cold re-reads, 60/60
     repeats, no dependence on the previous request; the resumed turn gives
     the cold turn's answer (6/6). What remains is batch composition: four
     copies in one step come out in one of four layouts, each stable and
     bit-identical to itself — the rows a request shares its step with decide
-    its rounding. **The first form costs 17.5 % of the solo decode** (one
+    its rounding. **The first form cost 17.5 % of the solo decode** (one
     stable argsort per MoE layer ≈ 35 small kernels × 17 layers = 1.4–2.3 ms
-    per step; concurrent decode and prefill unchanged, KV pool −0.17 %). A
-    one-kernel form (Triton, 2–7 µs per call in a CUDA graph, 22 tests on
-    CPU and GPU) is on the branch, not merged: one more restart to try it.
+    per step; it served 08:25–09:28 MSK and also cost 0.17 % of the KV
+    pool). Since 09:28 the order is made by one Triton kernel per layer
+    (`_canonical_order_kernel`, 2–7 µs per call in a CUDA graph; the same
+    bits — the probe's logprobs are identical to the argsort build's):
+    **−1.7 % solo decode**, turn TTFT +12 ms, KV pool unchanged, concurrent
+    decode and prefill inside their noise.
     Method worth keeping: `nd_probe.py` (25 s, no restart) tells
     launch-level from history-dependent from timing-dependent noise, and
     `nd-trace-arm.sh` (eager boot with the per-op tracer) names the first
@@ -624,6 +629,7 @@ as ±15 %.
 | 11-26/27 | commercial burn + rebuild: 106–112 SM, PCIe Gen3, the A100 re-strap ([cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx-driver-fuse)) |
 | 11-28 | `decode-boundary-states` shipped (turn re-prefill 3,447 → 178 tokens); PLE autowarm; hourly tripwire; the fork published as `fork-increment-20261128.diff`; the base-jump prep (11 branches, CPU-verified) |
 | 11-29 | GPU trial → **prod switched to `main@70b67cf805`** (tag `prod-mtp4-ngram-jump-20261129`); performance recorded (`runs/perf-20261129.txt`); CT 101 → 72 GiB; host updated to PVE 9.3.1 + kernel `7.0.14-31-z2p-pve` ([`runs/host-update-20261129.txt`](runs/host-update-20261129.txt)) |
+| 11-30 | the run-to-run non-reproducibility found (Marlin MoE token order, upstream #52525) and **fixed in production** — single requests bit-reproducible at −1.7 % solo decode ([`runs/nondeterminism-20261130.txt`](runs/nondeterminism-20261130.txt), [`runs/marlin-order-trial-20261130.txt`](runs/marlin-order-trial-20261130.txt); tag `prod-mtp4-ngram-jump-marlin-order-20261130`) |
 
 Prod tags of this repo (`prod-<lane>-<date>`, annotated) mark what served
 when. The 2026-11-28 production (the rollback stack) has no tag of its own;

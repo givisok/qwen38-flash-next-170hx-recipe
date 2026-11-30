@@ -1,30 +1,35 @@
 # marlin-order-trial 2026-11-30: the canonical token order on the production model
 # (user: "Да" to the trial - merge the branch, one bind and one env in the
-# launcher, one restart, nd_probe must report differ 0, then the price).
+# launcher, one restart, nd_probe must report differ 0, then the price; then
+# "Да погнали" to the switch to the one-kernel form).
 #
-# VERDICT: THE FIX WORKS; ITS FIRST FORM IS TOO EXPENSIVE. Since 08:25:18 MSK
-# production runs with VLLM_MARLIN_MOE_CANONICAL_ORDER=1 (jump/develop
-# 048bbdcc73): identical single requests are bit-reproducible - 6/6 texts x 3
-# cold re-reads, 12/12 and 60/60 repeats, no dependence on the previous
-# request. Before, 98-100 % of the positions differed. What remains is the
-# dependence on the batch layout (which requests share a step, in what order).
-# The price of this form (one stable argsort per MoE layer) is 17.5 % of the
-# single-stream decode; concurrent decode and prefill do not move, the KV
-# pool loses 0.17 %.
-# A second form - one Triton kernel per layer - is written and GPU-tested (22
-# tests; 2-7 us per call inside a CUDA graph against 80-140 us for the argsort
-# path) and NOT deployed: that is one more restart, the user's word.
-# Open at the time of writing: switch production to the kernel (recommended),
-# keep the argsort form, or roll the fix back.
+# VERDICT: THE FIX WORKS AND IS IN PRODUCTION, in its second form. Since
+# 09:28:00 MSK production runs the canonical token order as one Triton kernel
+# per MoE layer (VLLM_MARLIN_MOE_CANONICAL_ORDER=1, jump/develop 854442b5d3):
+# identical single requests are bit-reproducible - 6/6 texts x 3 cold re-reads,
+# 60/60 repeats, no dependence on the previous request - at -1.7 % of the
+# single-stream decode (sd_bench; inside this metric's boot-to-boot noise of
+# 1-3 %), with the KV pool unchanged. Before, 98-100 % of the positions
+# differed. What remains is the dependence on the batch layout (which requests
+# share a step, in what order).
+# The first form (one stable argsort per MoE layer) served 08:25-09:24 MSK:
+# the same bits - the prompt logprobs of the probe texts are identical to the
+# kernel's - but 17.5 % of the solo decode and 0.17 % of the KV pool.
+# Sections 1-9 were written at 09:15 MSK, after the first form's trial, and
+# keep its state ("open decision" there is decided in section 10).
 
 ## Arms (Moscow time)
-  base  no fix, the production boot of 03:35, no restart
-        nd_probe 07:56:13; price arm 08:04:26 -> 08:21:26   morder-base-20261130T050426Z
-  fix   restart 08:21:47, HTTP 200 at 08:25:18 (211 s); PLE back at 100 % by 08:29
-        nd_probe 08:26:26 (morder-fix-20261130T052626Z), batch x12 08:28:14,
-        hist + converge 08:29:00; the standard arm 08:34:47 -> 09:05:07
+  base   no fix, the production boot of 03:35, no restart
+         nd_probe 07:56:13; price arm 08:04:26 -> 08:21:26   morder-base-20261130T050426Z
+  fix    the argsort form; restart 08:21:47, HTTP 200 at 08:25:18 (211 s);
+         PLE back at 100 % by 08:29
+         nd_probe 08:26:26 (morder-fix-20261130T052626Z), batch x12 08:28:14,
+         hist + converge 08:29:00; the standard arm 08:34:47 -> 09:05:07
                                                           morder-fix-20261130T053447Z
-  One restart, 3 min 32 s of downtime.
+  kernel the Triton form; restart 09:24:29, HTTP 200 at 09:28:00 (211 s)
+         nd_probe 09:28:35 (morder2-fix-20261130T062835Z);
+         price arm 09:29:27 -> 09:46:15                      morder2-20261130T062927Z
+  Two restarts, 7 min 04 s of downtime.
 
 ## 1. Determinism (scripts/nd_probe.py, HTTP only)
                                         base (no fix)            fix
@@ -141,8 +146,11 @@
   the interpreter hid: both sides of an & are evaluated in Triton, so the
   neighbour's expert id was read one element outside the array (illegal
   address on the third shape); the index is clamped now.
-  NOT merged, NOT in production. To try it: merge the branch into jump/develop,
-  one restart (about 4 min), nd_probe -> differ 0, the price arm.
+  Merged 09:17 MSK as jump/develop 854442b5d3 (048bbdcc73 + the branch at
+  0ef98d9847; its two files are the branch's blobs). Suites on the merged tree:
+  fork 117 passed / 11 skipped, qwen4exp 146 passed / 250 skipped, fork-interp
+  (the kernel through Triton's interpreter, now in that suite's list) 57
+  passed / 2 skipped. In production since 09:28 - section 10.
 
 ## 7. Timeline (Moscow time)
   07:52   state check for "did you make the fix or not": branch there, not in production
@@ -163,7 +171,9 @@
   scripts/nd_probe.py   prints which copy of the batch set sits on rows 0..P-1; its
                         JSON had kept only the first logprob of every copy (fixed)
   Raw on CT 101: runs/nd/morder-*.{status,out}, runs/ssm-ab/morder-*.{json,out},
-  runs/mnbt-ab/morder-*.{log,json}, runs/ssm-ab/switch-20261130T052146Z.status.
+  runs/mnbt-ab/morder-*.{log,json}, runs/ssm-ab/switch-20261130T052146Z.status;
+  the same with the prefix morder2- for the kernel arm, and
+  runs/ssm-ab/switch-20261130T062427Z.status.
 
 ## 9. Method notes
   - A price of a few percent needs repeated runs: the six sd_bench runs of one
@@ -181,3 +191,68 @@
     experts): the kernel pads the block to the next power of two and masks.
   - The build of jump/develop (jump-lint.sh) rejects long lines, an unsorted
     import block and a variable named I; lint a branch before merging it.
+
+The second switch:
+  - A file bind keeps the inode it bound at container start: the merge changed
+    the tree on disk at 09:17 and the running container went on seeing the
+    argsort file until the restart (checked: c57ab5a994759f66 inside, a41c1105
+    on disk). Nothing a merge does reaches a running container.
+  - The same numerics are the cheapest quality gate: compare the probe's
+    logprobs with the earlier build's (4,424 positions) and the quality
+    battery of that build carries over - no second 21-minute arm needed.
+  - sd_bench and std_battery generate text, and the two realisations (no fix,
+    kernel) generate different text, so their per-task speeds mix the price
+    with the acceptance of that text. The clean price signal is the same-text
+    pair argsort/kernel (+19.1 %); no-fix/kernel is -1.7 % with that blur.
+  - The rig's copy of jump-test-suites.sh had lagged behind the repo's by one
+    line (the token-order test was missing from the fork list): sync scripts
+    before counting on a suite.
+
+## 10. The kernel form in production (user: "Да погнали", 09:16-09:47 MSK)
+  merged   09:17  jump/develop 854442b5d3 = 048bbdcc73 + the branch at 0ef98d9847;
+                  the tests of section 6 on the merged tree (117 / 146 / 57 passed)
+  restart  09:24:29 -> HTTP 200 at 09:28:00 (211 s; the kernel's compile adds
+           nothing to the boot); the bound file in the container is the branch's
+           (a41c11055325d32c); 0 errors; PLE 100 % by 09:29
+  determinism (nd_probe morder2-fix-20261130T062835Z): shape 6/6 differ 0, hist 0,
+           converge 60/60 -> 1 result; the batch set shows the layouts of section 2
+           again (run 0 with the same signature as the most frequent one of 08:28)
+  same numerics as the argsort form: the prompt logprobs of the six probe texts are
+           identical position by position (4,424 positions, 0 differ, 0 top-1 flips);
+           the logprob gate of ab_batt repeats the argsort arm's figures to every
+           digit (mean -2.5707 / -2.7996); std_battery's greedy x2 text has the same
+           length (1195). The quality battery of section 4 was run on exactly these
+           numerics and carries over.
+  KV pool  8,499,071 tokens / 8.11x again - "Graph capturing ... took 0.30 GiB" and
+           "Extended KV cache to 5155 blocks", as without the fix
+  price, no fix -> kernel (the same battery as section 3)
+     solo decode, sd_bench N=1, median of 6 runs [min..max]
+        code         222.9 [222.6..223.7] -> 216.5 [215.4..217.2]   -2.9 %
+        prose        170.9 [170.7..171.6] -> 169.6 [168.3..170.0]   -0.8 %
+        structured   255.0 [254.2..255.7] -> 251.2 [248.9..251.9]   -1.5 %
+        mean -1.7 %  (the argsort form: -17.5 %; kernel against argsort, same text:
+        +18.6 / +19.3 / +19.4 %, mean +19.1 %)
+     std_battery solo TG   py 160.3 -> 165.5, rust 199.6 -> 209.0, edit 198.1 -> 189.1,
+                           sql 334.3 -> 293.9 tok/s: +3 / +5 / -4 / -12 % in both
+                           directions - the text differs between the two realisations
+                           (the kernel arm's text is the argsort arm's: 140.7 / 177.4 /
+                           160.6 / 249.9 there)
+     N=6 aggregate         577 -> 593 tok/s (+2.8 %); acceptance 66.7 -> 67.8 %,
+                           emitted/step 3.67 -> 3.71
+     turn TTFT             +0.5..+2.6 %; fit 0.536 s + 0.083 ms/token -> 0.548 s + 0.083
+     parallel turns        N=4 all-served 2.831 -> 2.870 s, aggregate 8233 -> 8094 tok/s;
+                           N=8 4.874 -> 4.973 s, 9656 -> 9376 tok/s (the argsort arm
+                           read -2.4 / -2.7 % here: noise of this section)
+     cold prefill          8k / 32k / 120k / 256k: -0.9 / -0.3 / -0.8 / -0.3 %
+     contention            decode A 24.6 -> 26.7 s, prefill B TTFT 22.2 -> 23.9 s
+                           (single reps; the argsort arm read 27.5 / 24.2 s: one 2-7 us
+                           kernel per layer cannot cost 2 s, this is the section's noise)
+     needle_1m 18/18; needle 64k found; greedy x2 byte-identical
+  What the 1.7 % is: not isolated. In a graph the kernel is 2-7 us per call
+  (section 6), under 0.5 % of a step; the solo decode moves 1-3 % from boot to
+  boot (last night's base: 220.7 / 176.6 / 254.3); and a Triton launch costs
+  ~45 us in eager mode, which every step that is not graph-captured pays per
+  layer. Separating these needs a same-text pair against the no-fix build,
+  which would be a third restart; not worth it for a number inside the noise.
+  State at 09:47: qwen-intel up since 09:24:29, 0 restarts, 0 errors, HTTP 200,
+  PLE 100 %, A100 250 W, tripwire OK.

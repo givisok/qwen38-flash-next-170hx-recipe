@@ -700,7 +700,8 @@ the second MoE block, where only sorted_token_ids differs and the output does
 (runs/nondeterminism-20261130.txt). Effect: identical cold requests differ at
 ~98 % of the positions, mean |dlogprob| 0.04-0.28 nats, greedy x2 a coin flip.
 
-FIX, first form (IN PRODUCTION since 2026-11-30 08:25 MSK): fork branch
+FIX, first form (served 2026-11-30 08:25-09:28 MSK, replaced by the second
+form below): fork branch
 jump/feat/marlin-moe-order off jump/develop 80e6dc034e (worktree
 /root/src/vllm-jump/feat-marlin-order on CT101), commits 6692c45536 (the fix)
 and 4b096dde44 (ruff only), merged --no-ff as jump/develop 048bbdcc73. In
@@ -714,25 +715,32 @@ TRIAL (runs/marlin-order-trial-20261130.txt): the model confirms it - every
 single request bit-reproducible (6/6 texts x 3 cold re-reads, 12/12, 60/60,
 no history dependence; the resumed turn gives the cold turn's answer). What
 remains is batch composition (the rows a request shares its step with decide
-its rounding). The price of this form is 17.5 % of the solo decode: about 35
+its rounding). The price of this form was 17.5 % of the solo decode: about 35
 small kernels per MoE layer, 80-140 us per call inside a CUDA graph, 1.4-2.3
 ms per step and rank. Concurrent decode and prefill unchanged, KV pool
 -0.17 % (the argsort's intermediates live in the graphs' pools).
 
-FIX, second form (on the branch as 0ef98d9847, NOT merged): one Triton kernel
+FIX, second form (IN PRODUCTION since 2026-11-30 09:28 MSK; the branch at
+0ef98d9847 merged as jump/develop 854442b5d3): one Triton kernel
 per layer (_canonical_order_kernel: a program per block ranks its entries
 inside the expert's block range and writes them to their place; the argsort
 path stays as the CPU fallback and the tests' reference). 2-7 us per call in
-a CUDA graph for decode shapes, 0.03-0.12 ms per step and rank - under 1 % of
-the solo decode expected. On big prefills (block 48/64) it is 0.2-1.1 ms per
-step slower than the argsort path, < 0.3 % of the step. Same order as the
-reference on moe_align_block_size output for every shape of the bench
-(scripts/gpu_canonical_order_bench.py). To try it: merge the branch, one
-restart, nd_probe -> differ 0, the price arm.
+a CUDA graph for decode shapes, 0.03-0.12 ms per step and rank. On big
+prefills (block 48/64) it is 0.2-1.1 ms per step slower than the argsort
+path, < 0.3 % of the step. Same order as the reference on
+moe_align_block_size output for every shape of the bench
+(scripts/gpu_canonical_order_bench.py), and the same bits in the model: the
+prompt logprobs of the probe texts are identical to the argsort build's, so
+the quality battery run on that build carries over. Measured against the
+no-fix build of the same morning: solo decode -1.7 % (222.9 / 170.9 / 255.0
+-> 216.5 / 169.6 / 251.2 tok/s; sd_bench, inside the metric's 1-3 % boot-to-
+boot noise), turn TTFT +12 ms, KV pool unchanged, needle_1m 18/18.
+Suites on the merged tree: fork 117 passed / 11 skipped, qwen4exp 146
+passed / 250 skipped, fork-interp 57 passed / 2 skipped.
 
 `marlin-moe-canonical-order.diff` = the whole branch (three commits) against
-jump/develop 80e6dc034e; production has the first two. `jump-increment-20261129.diff`
-is regenerated for the production tree 048bbdcc73 (35 files).
+jump/develop 80e6dc034e - what production runs. `jump-increment-20261129.diff`
+is regenerated for the production tree 854442b5d3 (35 files, +4,087/-103).
 
 VALIDATION: tests/models/qwen4_exp/test_marlin_moe_token_order.py: 11 CPU
 tests of the argsort reference against an explicit loop reference, 10 of the

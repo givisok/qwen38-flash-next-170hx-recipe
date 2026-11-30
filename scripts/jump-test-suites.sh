@@ -37,8 +37,9 @@ for k in ${SUITES:-parser core-cache sched spec qwen4exp config fork fork-interp
     config)    A="tests/compile/test_config.py tests/models/test_qwen3_5_mtp_config.py" ;;
     # the fork's own tests (no GPU needed); absent on the stock tree
     fork)      A="tests/parser/test_parser_canaries.py tests/parser/test_tools_less_request.py tests/v1/core/prefix_cache/test_block_pool_promotion_guard.py tests/v1/core/prefix_cache/test_decode_resume_fine_hash_unit.py tests/v1/core/test_scheduler_mixed_prefill_chunk.py tests/models/qwen4_exp/test_precision.py tests/models/qwen4_exp/test_pp_hop.py tests/models/qwen4_exp/test_mtp_draft_weight_names.py tests/models/qwen4_exp/test_draft_head.py tests/models/qwen4_exp/test_marlin_moe_token_order.py tests/v1/spec_decode/test_ngram_mtp_config.py" ;;
-    # their Triton kernels, through the interpreter on CPU
-    fork-interp) A="tests/models/qwen4_exp/test_qsa_topk_tiefix.py tests/v1/spec_decode/test_ngram_gpu.py" ;;
+    # their Triton kernels, through the interpreter on CPU (the token-order
+    # file: its kernel tests need a GPU or the interpreter)
+    fork-interp) A="tests/models/qwen4_exp/test_qsa_topk_tiefix.py tests/v1/spec_decode/test_ngram_gpu.py tests/models/qwen4_exp/test_marlin_moe_token_order.py" ;;
     *)         A="$k" ;;
   esac
   [ "$k" = fork-interp ] && export INTERP=1 || unset INTERP
