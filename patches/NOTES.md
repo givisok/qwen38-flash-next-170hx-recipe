@@ -720,3 +720,34 @@ for the arrival order, a frozen order and the canonical order. NOT shown in
 isolation: the order sensitivity itself (uniform and skewed random routing,
 30 calls, 1 distinct result) — only the model showed it, so only the model
 can show the fix.
+
+## BF16 Q for QSA below sm_89 — the switch for the v0.34.1 rebase (2026-11-30)
+
+`qsa-bf16-q-sm80.diff` = commit cf1bb10f60 on `qsa-bf16-q-sm80` in the
+workstation clone (/home/givis/Projects/vllm/rebase-rc0/wt-qsa-bf16q), based
+on upstream main 6d779a4ff1 (after #70349; the prod base 70b67cf805 does not
+have #70349, so the patch is for the rebase target, not for jump/develop).
+
+WHY: #70349 gives the QSA attention kernel FP8 Q whenever the KV cache is
+FP8-e4m3. Below sm_89 there is no FP8 matrix multiply: the kernel upcasts
+that Q to fp16 again — same FLOPs, 3 mantissa bits instead of BF16's 8 on
+every Q.K product of the sparse-attention layers. Accuracy has priority on
+this rig ("нам важна точность").
+
+WHAT: `qsa_q_dtype()` (nvidia/qsa.py) picks the Q dtype of a
+Qwen4ExpQSAAttention from VLLM_QWEN4_QSA_FP8_Q: "1" = FP8 Q always (what
+upstream does), "0" = never, "auto" (default) = FP8 Q only from sm_89 up.
+Everything downstream follows `layer.q_dtype`: the fused prepare
+(`main_q_dtype`), the kernel wrapper (`qsa_scales()`: with BF16 Q on raw
+e4m3 bytes 2^8 is folded into the score and output scales once — for K and V
+— not 2^16 for Q too), the kernel (dequantized K is rounded to Q's dtype,
+the line before #70349), and the warmup (the BF16-Q variant of the
+byte-decoding kernel).
+
+VALIDATED: 22 CPU tests (tests/models/qwen4_exp/test_qsa_q_dtype.py) in the
+nightly image; the qwen4_exp suite on that tree 115 passed / 243 skipped / 0
+failed. The prepare call reads q_dtype with getattr, so callers that pass an
+object without it (upstream's tests do) keep the cache dtype as before. NOT validated on a GPU
+(there is no image for main 6d779a4ff1 yet): at the rebase, put the switch
+in the launcher explicitly (auto keeps BF16 on sm80 by default) and run the
+long-context gates.

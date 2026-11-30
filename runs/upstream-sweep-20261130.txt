@@ -46,7 +46,24 @@
       trial-new-20261129T124815Z / prod-jump. If they drift: a small branch that keeps
       BF16 Q below sm_89 (q_dtype stays bf16 when the device is < 8.9, and the kernel
       keeps `.to(query.dtype)` for a bf16 Q over a uint8 cache: 2 hunks in ops/qsa.py
-      + 1 in nvidia/qsa.py). Not written yet - CPU-only work, no downtime, on request.
+      + 1 in nvidia/qsa.py).
+      WRITTEN 2026-11-30 04:10 MSK (user: "дальше все что тут у тебя описано 2 и 3"):
+      patches/qsa-bf16-q-sm80.diff = commit cf1bb10f60 on branch qsa-bf16-q-sm80 in
+      the workstation clone (/home/givis/Projects/vllm/rebase-rc0/wt-qsa-bf16q), based
+      on origin/main 6d779a4ff1 (27 past the prod base, i.e. after #70349). An env
+      switch instead of a hard default: VLLM_QWEN4_QSA_FP8_Q = 1 (FP8 Q always =
+      upstream) | 0 (never) | auto (default: FP8 Q only from sm_89 up, BF16 below
+      = the numerics of today's prod on sm80). One q_dtype for the whole layer:
+      qsa_q_dtype() in nvidia/qsa.py; the fused prepare (main_q_dtype), the
+      kernel wrapper (qsa_scales: with BF16 Q on raw e4m3 bytes 2^8 is folded
+      once, not 2^16), the kernel (dequantized K rounded to Q's dtype, as before
+      #70349) and the warmup all follow it. 22 CPU tests
+      (tests/models/qwen4_exp/test_qsa_q_dtype.py) pass in the image; the
+      qwen4_exp suite on that tree: 115 passed, 243 skipped, 0 failed (the
+      first run broke one upstream test that passes a SimpleNamespace as the
+      attention layer; the prepare call now reads q_dtype with getattr).
+      Not tried on a GPU (needs the v0.34.1 image): at the rebase, set the
+      switch explicitly and pair the long-context gates.
 3. The other 26 commits: #70329 (HC up-gate kernel: SM100 .cu + a PDL-only Triton
    trigger, sm80 untouched), #65182 (Mamba2 builders; the one shared buffer it adds
    is created for any hybrid with prefix caching + spec decode, only Mamba2 builders
@@ -136,4 +153,4 @@ one that touches us (#70349) is a reason to prepare, not to move: on Ampere it o
 costs precision, and the first peer long-context probe under it was 1 low of 2.
 The fork is textually clean over the whole new main, so when v0.34.1 is tagged the
 rebase is a rebuild + gates; budget >= 2-3 draws on the long-context gates and keep
-the BF16-Q-on-sm80 branch as the fallback. Prod unchanged; no tag.
+the BF16-Q-on-sm80 branch as the fallback (written, see 2). Prod unchanged; no tag.

@@ -1,0 +1,451 @@
+From cf1bb10f60ae1331a6831b9c04727e0b58bb19e2 Mon Sep 17 00:00:00 2001
+From: givis <givis@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 04:04:36 +0300
+Subject: [PATCH] Qwen4Exp QSA: keep BF16 Q on an FP8 cache below sm_89
+ (VLLM_QWEN4_QSA_FP8_Q)
+
+#70349 gives the QSA attention kernel FP8 Q (unit scale) whenever the KV
+cache is FP8-e4m3. Below sm_89 Triton has no FP8 matrix multiply: the
+kernel upcasts that Q to fp16 again, so the FLOPs are the same as with the
+BF16 Q of before #70349 and only precision is lost (3 mantissa bits instead
+of 8, on every Q.K product of the 12 sparse-attention layers).
+
+qsa_q_dtype() picks the Q dtype of a Qwen4ExpQSAAttention from
+VLLM_QWEN4_QSA_FP8_Q: "1" = FP8 Q always (upstream's behaviour), "0" = never,
+"auto" (default) = FP8 Q only from sm_89 up, where the cache is handed to
+the kernel as float8. Everything downstream follows layer.q_dtype: the
+fused prepare (main_q_dtype), the kernel wrapper's scales (qsa_scales: with
+BF16 Q on raw e4m3 bytes 2^8 is folded once for K and V, not 2^16 for Q
+too), the kernel (dequantized K is rounded to Q's dtype, as before
+#70349), and the warmup (the BF16-Q variant of the byte-decoding kernel).
+
+Tests: tests/models/qwen4_exp/test_qsa_q_dtype.py (CPU): the dtype per
+mode and capability, the scales per Q/cache dtype pair, invalid pairs, and
+that the layer, the prepare and the warmup take the dtype from one place.
+---
+ tests/models/qwen4_exp/test_qsa_q_dtype.py    | 152 ++++++++++++++++++
+ .../warmup/qwen4_exp_qsa_warmup.py            |   2 +
+ vllm/models/qwen4_exp/nvidia/ops/qsa.py       |  83 +++++++---
+ .../qwen4_exp/nvidia/ops/qsa_prepare.py       |   9 +-
+ vllm/models/qwen4_exp/nvidia/qsa.py           |  37 ++++-
+ vllm/models/qwen4_exp/nvidia/qsa_indexer.py   |   2 +
+ 6 files changed, 252 insertions(+), 33 deletions(-)
+ create mode 100644 tests/models/qwen4_exp/test_qsa_q_dtype.py
+
+diff --git a/tests/models/qwen4_exp/test_qsa_q_dtype.py b/tests/models/qwen4_exp/test_qsa_q_dtype.py
+new file mode 100644
+index 0000000000..b0a4576bdf
+--- /dev/null
++++ b/tests/models/qwen4_exp/test_qsa_q_dtype.py
+@@ -0,0 +1,152 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""BF16 Q for QSA on an FP8 cache where the kernel has no FP8 matrix multiply
++(VLLM_QWEN4_QSA_FP8_Q): the Q dtype of the layer, the scales the kernel
++wrapper folds, and the warmup's choice. CPU only."""
++
++import pytest
++import torch
++
++# the model package first: qsa.py imports its siblings
++from vllm.models.qwen4_exp.nvidia import model  # noqa: F401
++from vllm.models.qwen4_exp.nvidia import qsa as qsa_host
++from vllm.models.qwen4_exp.nvidia.ops import qsa as qsa_ops
++
++
++class _Platform:
++    def __init__(self, capability):
++        self.capability = capability
++
++    def has_device_capability(self, cap):
++        return self.capability >= cap
++
++
++@pytest.fixture
++def platform(monkeypatch):
++    def set_(capability):
++        monkeypatch.setattr(qsa_host, "current_platform", _Platform(capability))
++
++    return set_
++
++
++@pytest.mark.parametrize(
++    "env,sm,expected",
++    [
++        # the default: FP8 Q only from sm_89 up (where the cache is float8 for the kernel)
++        ("auto", 80, torch.bfloat16),
++        ("auto", 86, torch.bfloat16),
++        ("auto", 89, torch.float8_e4m3fn),
++        ("auto", 90, torch.float8_e4m3fn),
++        ("auto", 100, torch.float8_e4m3fn),
++        ("auto", 120, torch.float8_e4m3fn),
++        # explicit
++        ("0", 100, torch.bfloat16),
++        ("1", 80, torch.float8_e4m3fn),
++        ("1", 75, torch.float8_e4m3fn),
++        ("", 100, torch.float8_e4m3fn),  # empty = auto
++    ],
++)
++def test_q_dtype_on_an_fp8_cache(monkeypatch, platform, env, sm, expected):
++    monkeypatch.setenv("VLLM_QWEN4_QSA_FP8_Q", env)
++    platform(sm)
++    assert qsa_host.qsa_q_dtype(torch.uint8) == expected
++
++
++def test_q_dtype_ignores_the_switch_with_a_bf16_cache(monkeypatch, platform):
++    monkeypatch.setenv("VLLM_QWEN4_QSA_FP8_Q", "1")
++    platform(100)
++    assert qsa_host.qsa_q_dtype(torch.bfloat16) == torch.bfloat16
++
++
++def test_q_dtype_unset_means_auto(monkeypatch, platform):
++    monkeypatch.delenv("VLLM_QWEN4_QSA_FP8_Q", raising=False)
++    platform(80)
++    assert qsa_host.qsa_q_dtype(torch.uint8) == torch.bfloat16
++    platform(90)
++    assert qsa_host.qsa_q_dtype(torch.uint8) == torch.float8_e4m3fn
++
++
++def test_q_dtype_rejects_an_unknown_value(monkeypatch, platform):
++    monkeypatch.setenv("VLLM_QWEN4_QSA_FP8_Q", "maybe")
++    platform(90)
++    with pytest.raises(ValueError, match="VLLM_QWEN4_QSA_FP8_Q"):
++        qsa_host.qsa_q_dtype(torch.uint8)
++
++
++def _q(dtype, n=4):
++    g = torch.Generator().manual_seed(0)
++    return torch.randn(n, dtype=torch.float32, generator=g).to(dtype)
++
++
++@pytest.mark.parametrize("head_dim", [64, 128, 256])
++def test_scales_bf16_q_on_raw_e4m3_bytes_folds_one_2pow8(head_dim):
++    """Below sm_89: K and V come as x * 2^-8, Q stays BF16 - the numerics of
++    the pre-#70349 kernel."""
++    q = _q(torch.bfloat16, 8)
++    cache = _q(torch.uint8, 8)
++    out, score, output = qsa_ops.qsa_scales(q, cache, head_dim, 1.5, 0.25)
++    assert out.dtype == torch.bfloat16 and out.data_ptr() == q.data_ptr()
++    assert score == pytest.approx(head_dim**-0.5 * 1.5 * 256.0)
++    assert output == pytest.approx(0.25 * 256.0)
++
++
++def test_scales_fp8_q_on_raw_e4m3_bytes_folds_2pow16():
++    q = _q(torch.float8_e4m3fn, 8)
++    cache = _q(torch.uint8, 8)
++    out, score, output = qsa_ops.qsa_scales(q, cache, 128, 1.5, 0.25)
++    assert out.dtype == torch.uint8 and out.data_ptr() == q.data_ptr()  # a view
++    assert score == pytest.approx(128**-0.5 * 1.5 * 256.0 * 256.0)
++    assert output == pytest.approx(0.25 * 256.0)
++
++
++def test_scales_float8_cache_takes_either_q():
++    for q_dtype in (torch.bfloat16, torch.float8_e4m3fn):
++        q = _q(q_dtype, 8)
++        cache = _q(torch.float8_e4m3fn, 8)
++        out, score, output = qsa_ops.qsa_scales(q, cache, 128, 1.5, 0.25)
++        assert out.dtype == q_dtype
++        assert score == pytest.approx(128**-0.5 * 1.5)
++        assert output == pytest.approx(0.25)
++
++
++def test_scales_bf16_cache_is_untouched():
++    q = _q(torch.bfloat16, 8)
++    out, score, output = qsa_ops.qsa_scales(q, _q(torch.bfloat16, 8), 128, None, None)
++    assert out.data_ptr() == q.data_ptr()
++    assert score == pytest.approx(128**-0.5) and output == 1.0
++
++
++def test_scales_reject_what_the_kernel_cannot_run():
++    with pytest.raises(ValueError, match="BF16 cache takes BF16 Q"):
++        qsa_ops.qsa_scales(_q(torch.float8_e4m3fn, 8), _q(torch.bfloat16, 8), 128, 1.0, 1.0)
++    with pytest.raises(ValueError, match="BF16 or FP8-e4m3"):
++        qsa_ops.qsa_scales(_q(torch.float16, 8), _q(torch.uint8, 8), 128, 1.0, 1.0)
++    with pytest.raises(ValueError, match="BF16 or FP8-e4m3"):
++        qsa_ops.qsa_scales(_q(torch.bfloat16, 8), _q(torch.float16, 8), 128, 1.0, 1.0)
++
++
++def test_layer_uses_the_switch(monkeypatch, platform):
++    """Qwen4ExpQSAAttention.q_dtype comes from qsa_q_dtype: nothing else in
++    the layer picks a Q dtype."""
++    import inspect
++
++    monkeypatch.setenv("VLLM_QWEN4_QSA_FP8_Q", "0")
++    platform(100)
++    assert qsa_host.qsa_q_dtype(torch.uint8) == torch.bfloat16
++    source = inspect.getsource(qsa_host.Qwen4ExpQSAAttention.__init__)
++    assert "qsa_q_dtype(self.kv_cache_torch_dtype)" in source
++    assert "torch.float8_e4m3fn" not in source
++
++
++def test_prepare_takes_the_q_dtype_from_the_caller():
++    import inspect
++
++    from vllm.models.qwen4_exp.nvidia.ops import qsa_prepare
++    from vllm.models.qwen4_exp.nvidia import qsa_indexer
++
++    sig = inspect.signature(qsa_prepare.qsa_prepare)
++    assert sig.parameters["main_q_dtype"].default is None
++    source = inspect.getsource(qsa_prepare.qsa_prepare)
++    assert "dtype=main_q_dtype or main_kv_cache.dtype" in source
++    call = inspect.getsource(qsa_indexer)
++    assert 'main_q_dtype=getattr(attn, "q_dtype", None)' in call
+diff --git a/vllm/model_executor/warmup/qwen4_exp_qsa_warmup.py b/vllm/model_executor/warmup/qwen4_exp_qsa_warmup.py
+index 4845a320ef..330803f233 100644
+--- a/vllm/model_executor/warmup/qwen4_exp_qsa_warmup.py
++++ b/vllm/model_executor/warmup/qwen4_exp_qsa_warmup.py
+@@ -100,6 +100,7 @@ def qwen4_exp_qsa_triton_warmup(worker: "Worker") -> None:
+         block_table_for(owner.layer_name),
+         num_query_heads=owner.num_heads,
+         selection_width=indexer.output_width,
++        q_dtype=owner.q_dtype,
+     )
+     logger.info(
+         "Warmed up Qwen4Exp QSA sparse attention kernels: %s.",
+@@ -112,5 +113,6 @@ def qwen4_exp_qsa_triton_warmup(worker: "Worker") -> None:
+             num_query_heads=owner.num_heads,
+             selection_width=indexer.output_width,
+             physical_indices=True,
++            q_dtype=owner.q_dtype,
+         )
+         logger.info("Warmed up Qwen4Exp QSA HiSparse decode kernels: %s.", hot_profiles)
+diff --git a/vllm/models/qwen4_exp/nvidia/ops/qsa.py b/vllm/models/qwen4_exp/nvidia/ops/qsa.py
+index 90c234e990..9fd047fa87 100644
+--- a/vllm/models/qwen4_exp/nvidia/ops/qsa.py
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa.py
+@@ -201,7 +201,10 @@ def _qsa_sparse_paged_gqa_splitk_kernel(
+         # larger than BLOCK_M here, so Triton upcasts both to fp16 (exact).
+         # Below sm_89, dequant K to fp16 to match the upcast Q.
+         if keys.dtype != query.dtype:
+-            keys = _maybe_dequant(keys)
++            # Below sm_89, dequant K to fp16 to match the upcast Q. With BF16 Q
++            # on an FP8 cache (VLLM_QWEN4_QSA_FP8_Q=0, or auto below sm_89)
++            # round it to Q's dtype as before #70349: e4m3 -> BF16 is exact.
++            keys = _maybe_dequant(keys).to(query.dtype)
+         values = tl.load(
+             v_cache_ptr
+             + safe_page[:, None] * stride_v_block
+@@ -689,6 +692,50 @@ def _select_config(
+     return BLOCK_N, num_warps, num_tiles, num_splits
+ 
+ 
++def qsa_scales(
++    q: torch.Tensor,
++    k_cache: torch.Tensor,
++    head_dim: int,
++    k_scale: float | None,
++    v_scale: float | None,
++) -> tuple[torch.Tensor, float, float]:
++    """Q as the kernel takes it, the score scale and the output scale.
++
++    BF16 cache: Q is BF16, the plain scales. An FP8-e4m3 cache (the per-tensor
++    `k_scale` / `v_scale` folded into the attention and the output scale) is
++    handed over as float8 bytes on sm_89+ or as raw uint8 below, where the
++    kernel byte-decodes to x * 2^-8 and 2^8 is folded into both scales. With
++    FP8 Q (#70349: unit scale) on raw bytes another 2^8 goes into the score
++    scale and Q is viewed as uint8; with BF16 Q (VLLM_QWEN4_QSA_FP8_Q=0, or
++    auto below sm_89 - the numerics before #70349) Q stays as it is.
++    """
++    if k_cache.dtype == torch.bfloat16:
++        if q.dtype != torch.bfloat16:
++            raise ValueError(f"QSA with a BF16 cache takes BF16 Q, got {q.dtype}")
++        return q, head_dim**-0.5, 1.0
++    if k_cache.dtype not in (torch.uint8, torch.float8_e4m3fn) or q.dtype not in (
++        torch.bfloat16,
++        torch.float8_e4m3fn,
++    ):
++        raise ValueError(
++            f"QSA takes BF16 or FP8-e4m3 Q and K/V, got Q {q.dtype}, cache {k_cache.dtype}"
++        )
++    assert k_scale is not None and v_scale is not None
++    # Host pre-multiply: fold the K dequant scale into the attention scale
++    # and pass V's dequant scale as the kernel's output scale.
++    softmax_scale = (head_dim**-0.5) * float(k_scale)
++    output_scale = float(v_scale)
++    if k_cache.dtype == torch.uint8:
++        softmax_scale *= 256.0
++        output_scale *= 256.0
++        if q.dtype == torch.float8_e4m3fn:
++            # Below sm_89 Triton lacks fp8e4nv pointers, so Q goes as raw bytes
++            # too: _maybe_dequant yields x * 2^-8 for Q as well.
++            q = q.view(torch.uint8)
++            softmax_scale *= 256.0
++    return q, softmax_scale, output_scale
++
++
+ def qsa_sparse_paged_attention(
+     q: torch.Tensor,
+     k_cache: torch.Tensor,
+@@ -742,28 +789,8 @@ def qsa_sparse_paged_attention(
+     head_dim = q.shape[2]
+     assert head_dim >= 16 and (head_dim & (head_dim - 1)) == 0
+     assert k_cache.dtype == v_cache.dtype
++    q, softmax_scale, output_scale = qsa_scales(q, k_cache, head_dim, k_scale, v_scale)
+     is_fp8 = k_cache.dtype != torch.bfloat16
+-    if is_fp8:
+-        assert k_scale is not None and v_scale is not None
+-        # Host pre-multiply: fold the K dequant scale into the attention scale
+-        # and pass V's dequant scale as the kernel's output scale.
+-        softmax_scale = (head_dim**-0.5) * float(k_scale)
+-        output_scale = float(v_scale)
+-        if k_cache.dtype == torch.uint8:
+-            # Below sm_89 Triton lacks fp8e4nv pointers, so Q goes as raw bytes
+-            # too. _maybe_dequant yields x * 2^-8 for Q, K and V: fold 2^16
+-            # into the scores and 2^8 into the output.
+-            assert q.dtype == torch.float8_e4m3fn
+-            q = q.view(torch.uint8)
+-            softmax_scale *= 256.0 * 256.0
+-            output_scale *= 256.0
+-        else:
+-            assert k_cache.dtype == torch.float8_e4m3fn
+-            assert q.dtype == torch.float8_e4m3fn
+-    else:
+-        assert q.dtype == torch.bfloat16
+-        softmax_scale = head_dim**-0.5
+-        output_scale = 1.0
+     assert indices.dtype == block_table.dtype == torch.int32
+     assert token_to_req.dtype == torch.int32
+     assert q.device == k_cache.device == v_cache.device
+@@ -943,8 +970,13 @@ def warmup_qsa_sparse_paged_attention(
+     num_query_heads: int,
+     selection_width: int,
+     physical_indices: bool = False,
++    q_dtype: torch.dtype | None = None,
+ ) -> tuple[tuple[int | str, ...], ...]:
+-    """Warm split-K/merge and, for logical indices, the Blackwell FP8 kernel."""
++    """Warm split-K/merge and, for logical indices, the Blackwell FP8 kernel.
++
++    `q_dtype`: what the layer hands over. None = FP8 Q with an FP8 cache
++    (#70349); BF16 Q with an FP8 cache (VLLM_QWEN4_QSA_FP8_Q) warms the
++    BF16-Q variant of the byte-decoding kernel instead."""
+     head_dim = kv_cache.shape[-1] // 2
+     key_cache, value_cache = kv_cache.transpose(1, 2).split(head_dim, dim=-1)
+     # An fp8 cache is allocated as uint8 storage; warm the dtype the impl hands
+@@ -956,8 +988,9 @@ def warmup_qsa_sparse_paged_attention(
+         else torch.uint8
+     )
+     cache_dtype = fp8_dtype if is_fp8 else key_cache.dtype
++    fp8_q = is_fp8 and (q_dtype is None or q_dtype == torch.float8_e4m3fn)
+     # physical_indices=True (HiSparse) bypasses block_table and stays on split-K.
+-    if not physical_indices and qsa_fp8.use_fp8_decode_kernel(1, cache_dtype):
++    if fp8_q and not physical_indices and qsa_fp8.use_fp8_decode_kernel(1, cache_dtype):
+         return qsa_fp8.warmup_qsa_fp8_decode(
+             kv_cache,
+             block_table,
+@@ -982,7 +1015,7 @@ def warmup_qsa_sparse_paged_attention(
+     num_rows = 16
+     num_requests = 16
+     q_ptr = TritonWarmupTensor(
+-        cache_dtype if is_fp8 else torch.bfloat16,
++        (q_dtype or cache_dtype) if is_fp8 else torch.bfloat16,
+         shape=(num_rows, num_query_heads, head_dim),
+     )
+     k_cache_ptr = TritonWarmupTensor(
+diff --git a/vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py b/vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py
+index 322c66d32d..8c0423f134 100644
+--- a/vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py
+@@ -531,18 +531,23 @@ def qsa_prepare(
+     main_slot_mapping: torch.Tensor,
+     main_k_scale: float,
+     main_v_scale: float,
++    main_q_dtype: torch.dtype | None = None,
+ ) -> tuple[torch.Tensor, torch.Tensor]:
+     """Normalize Q, compress K, then update the circular raw state.
+ 
+     Also prepares the main attention (QK-norm/RoPE, gate copy, K/V cache write)
+-    and returns its Q (in the cache's dtype, so FP8 with an FP8 cache) and gate.
++    and returns its Q and gate. `main_q_dtype` is the dtype of that Q: None =
++    the cache's dtype (FP8 with an FP8 cache, #70349); the layer passes BF16
++    where VLLM_QWEN4_QSA_FP8_Q keeps BF16 Q on an FP8 cache.
+     """
+     num_tokens = q.shape[0]
+     main_head_dim = main_kv_cache.shape[-1] // 2
+     num_main_kv_heads = main_kv_cache.shape[2]
+     num_main_q_heads = main_qkv.shape[1] // (2 * main_head_dim) - num_main_kv_heads
+     main_gate_out = main_qkv.new_empty(num_tokens, num_main_q_heads, main_head_dim)
+-    main_q_out = torch.empty_like(main_gate_out, dtype=main_kv_cache.dtype)
++    main_q_out = torch.empty_like(
++        main_gate_out, dtype=main_q_dtype or main_kv_cache.dtype
++    )
+     if num_tokens == 0:
+         return main_q_out, main_gate_out
+     num_q_heads, head_dim = q_out.shape[1:]
+diff --git a/vllm/models/qwen4_exp/nvidia/qsa.py b/vllm/models/qwen4_exp/nvidia/qsa.py
+index b37d125b50..8ea59fbe42 100644
+--- a/vllm/models/qwen4_exp/nvidia/qsa.py
++++ b/vllm/models/qwen4_exp/nvidia/qsa.py
+@@ -4,6 +4,7 @@
+ 
+ from __future__ import annotations
+ 
++import os
+ from collections.abc import Callable, Iterable
+ from dataclasses import dataclass, replace
+ from typing import ClassVar, cast
+@@ -84,6 +85,33 @@ from .ops.qsa_indexer import _TOPK_WORKSPACE_BYTES
+ from .qsa_indexer import QSAIndexer
+ 
+ 
++def qsa_q_dtype(kv_cache_torch_dtype: torch.dtype) -> torch.dtype:
++    """The dtype of Q for the QSA attention kernel.
++
++    An FP8-e4m3 cache (uint8 storage) takes FP8 Q with unit scale (#70349).
++    VLLM_QWEN4_QSA_FP8_Q selects it: "1" always, "0" never (BF16 Q, the
++    numerics before #70349), "auto" (the default) only where the cache is
++    handed over as float8, i.e. sm_89 and up. Below sm_89 the kernel upcasts
++    an FP8 Q to fp16 anyway: the same FLOPs with 3 mantissa bits instead
++    of BF16's 8, so there the default keeps BF16 Q. A BF16 cache always
++    takes BF16 Q.
++    """
++    if kv_cache_torch_dtype != torch.uint8:
++        return torch.bfloat16
++    mode = os.environ.get("VLLM_QWEN4_QSA_FP8_Q", "auto").strip().lower() or "auto"
++    if mode not in ("auto", "0", "1"):
++        raise ValueError(f"VLLM_QWEN4_QSA_FP8_Q must be auto, 0 or 1, got {mode!r}")
++    if mode == "1":
++        return torch.float8_e4m3fn
++    if mode == "0":
++        return torch.bfloat16
++    return (
++        torch.float8_e4m3fn
++        if current_platform.has_device_capability(89)
++        else torch.bfloat16
++    )
++
++
+ @dataclass
+ class Qwen4ExpQSAHiSparsePrefillMetadata:
+     host_staging_plan: HiSparsePrefillStagingPlan
+@@ -843,12 +871,9 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
+             prefix=f"{prefix}.indexer",
+         )
+         self.block_topk = self.indexer.token_topk // self.indexer.compress_ratio
+-        # An FP8 cache (uint8 storage) takes FP8 Q, with unit scale.
+-        self.q_dtype = (
+-            torch.float8_e4m3fn
+-            if self.kv_cache_torch_dtype == torch.uint8
+-            else torch.bfloat16
+-        )
++        # An FP8 cache (uint8 storage) takes FP8 Q, unit scale (#70349) -
++        # unless VLLM_QWEN4_QSA_FP8_Q keeps BF16 Q here (see qsa_q_dtype).
++        self.q_dtype = qsa_q_dtype(self.kv_cache_torch_dtype)
+         self.flashinfer_qsa_supported = (
+             index_group is None
+             and is_flashinfer_qsa_supported(
+diff --git a/vllm/models/qwen4_exp/nvidia/qsa_indexer.py b/vllm/models/qwen4_exp/nvidia/qsa_indexer.py
+index 776845c6ec..bbf04316e8 100644
+--- a/vllm/models/qwen4_exp/nvidia/qsa_indexer.py
++++ b/vllm/models/qwen4_exp/nvidia/qsa_indexer.py
+@@ -342,6 +342,8 @@ class QSAIndexer(nn.Module):
+                 main_slot_mapping=slot_mapping[:num_tokens],
+                 main_k_scale=attn._k_scale_float,
+                 main_v_scale=attn._v_scale_float,
++                # None (no q_dtype attribute) = the cache's dtype, as before
++                main_q_dtype=getattr(attn, "q_dtype", None),
+             )
+         else:
+             # Unfused reference path
+-- 
+2.56.1
+
