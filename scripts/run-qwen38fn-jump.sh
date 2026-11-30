@@ -6,7 +6,7 @@
 # launcher was run-qwen38fn.sh. Differences from it:
 #   - image: the upstream nightly of main 70b67cf805 (here under the test
 #     image's tag, which is that nightly plus a few test packages);
-#   - fork tree: the worktree on jump/develop (20 changed files, one bind
+#   - fork tree: the worktree on jump/develop (21 changed files, one bind
 #     each, over the image's own package), not the 44 of the old base;
 #   - vLLM lives under python3.14 in the new image;
 #   - no PLE staging, no PLE prefill-checkpoint switch, no DFlash/SWA knobs:
@@ -18,6 +18,9 @@
 #     every expert reach the Marlin MoE kernel in a canonical order, not in
 #     the arrival order of moe_align_block_size, which made identical
 #     requests differ from run to run (runs/nondeterminism-20261130.txt).
+#   - the QSA indexer's metadata builder carries upstream #58449 (since
+#     2026-11-30): the MTP drafter updates its QSA side-cache metadata in
+#     place between draft steps instead of rebuilding it on the host.
 #
 # All serve args live in configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml; this
 # script is only container plumbing and the env knobs that are not CLI args.
@@ -89,6 +92,7 @@ exec docker run -d --pull=never --name "$NAME" \
   -v "$D/v1/worker/gpu/spec_decode/ngram/speculator.py:$V/v1/worker/gpu/spec_decode/ngram/speculator.py:ro" \
   -v "$D/v1/worker/gpu/spec_decode/target_dependent_ar/speculator.py:$V/v1/worker/gpu/spec_decode/target_dependent_ar/speculator.py:ro" \
   -v "$D/model_executor/layers/fused_moe/experts/marlin_moe.py:$V/model_executor/layers/fused_moe/experts/marlin_moe.py:ro" \
+  -v "$D/models/qwen4_exp/common/qsa_indexer.py:$V/models/qwen4_exp/common/qsa_indexer.py:ro" \
   -v "$PWD/runs/triton-cache:/root/.triton:rw" \
   -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 \
   -e NCCL_P2P_DISABLE=1 -e NCCL_IB_DISABLE=1 -e NCCL_DEBUG=WARN \

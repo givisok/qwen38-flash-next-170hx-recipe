@@ -1,0 +1,187 @@
+# #58449 on the rig: the MTP drafter's QSA side-cache metadata updated in place
+# (runs/upstream-sweep-20261130b.txt, headline 2). User, 2026-11-30 ~11:35 MSK, on "two
+# restarts for a possible <= 1 % are not worth it": «давай попробуем.. че мы ничего не теряем».
+#
+# VERDICT: IN PRODUCTION since 2026-11-30 12:15:45 MSK and it is worth more here than
+# upstream's numbers suggested: solo decode +5.9 % on code, +2.8 % prose, +3.2 %
+# structured; one verification step 20.43 -> 19.46 ms (-4.7 %). Same bits: the probe's
+# prompt logprobs are identical to the previous build's at 13,290 of 13,290 positions,
+# `differ 0`, acceptance 4.11 -> 4.12, needle_1m 18/18. One restart (212 s). The build
+# stays; the rollback is one restart (section 6).
+#
+# WHY IT PAYS HERE AND NOT UPSTREAM. The sweep found the fallback line that this code
+# path prints missing from our production log and could not tell whether our drafter
+# was on the slow path at all. It was. py-spy on the last stage's worker shows the
+# frames of the non-fused path (AutoRegressiveSpeculator._multi_step_decode ->
+# _build_uniform_attn_metadata -> QSAIndexerMetadataBuilder.build) taking 1.25 ms of
+# host time per verification step (8.4 % of the worker's samples), and after the change
+# none. The line is simply not printed by this image in either build - a logging
+# quirk, not a signal; py-spy is the check.
+# On upstream's setups the same host work was hidden behind GPU time (8 x A100 TP8:
+# propose 8.7 -> 2.2 % of the samples, serving unchanged). Here it is exposed: the
+# fork's n-gram lookup makes the host wait for the GPU before the draft decode steps
+# (NgramMTPSpeculator.num_draft_steps -> Event.synchronize, 3.5 ms per step of
+# waiting), so the queue is empty when the eager rebuild runs and the GPU idles
+# through all three rebuilds. Pipeline parallel has nothing else to overlap them
+# with on that rank. Removing 1.25 ms of host time bought 0.97 ms of step time.
+
+## 1. The commit
+vLLM #58449 "[Spec Decode][Qwen3.8] Enable fused draft metadata updates for the QSA
+side cache", 94e09ea83c, merged upstream 2026-11-30 05:46 UTC (open since 09-23; author
+bilikaz / vr8vr8; a second party measured it on 8 x A100). Two files,
+vllm/models/qwen4_exp/common/qsa_indexer.py and tests/models/qwen4_exp/
+test_qsa_reference.py, +168/-16:
+  - QSAIndexerMetadataBuilder.supports_draft_decode_metadata_update = HAS_TRITON and
+    update_draft_decode_metadata(): relaunches the builder's own
+    _build_qsa_metadata_kernel in place on the metadata's tensors - the same kernel
+    build() uses, so the draft numerics do not change. The speculator then records the
+    whole multi-step draft loop in one CUDA graph (_run_fused_multi_step_decode)
+    instead of rebuilding attention metadata eagerly between the steps
+    (_multi_step_decode).
+  - The kernel reads the mapped-token count on the device (query_start_loc[num_reqs])
+    instead of a host int, so a replayed graph sees the replayed batch's padding.
+  - QSAIndexerMetadata gains the field common_slot_mapping.
+Neither file is touched by the fork, and the file is unchanged between our base
+70b67cf805 and the commit's parent, so it is a clean cherry-pick; it would also have
+arrived by itself at the v0.34.1 rebase.
+
+## 2. Build (fork repo on CT 101, /root/src/vllm-sm80)
+  - branch jump/feat/qsa-draft-meta = jump/base + ecc0086fbd (git am of the upstream
+    commit, author kept; worktree /root/src/vllm-jump/feat-qsa-draft-meta);
+  - jump/develop 854442b5d3 -> 5140704101 (--no-ff merge "Merge jump/feat/qsa-draft-meta
+    into jump/develop"; first parent 854442b5d3); diff against the tree that served:
+    exactly the two files. Versus the base now 37 files, +4,255/-119;
+  - jump-lint.sh (ruff check + format --check on the two files with the image's ruff):
+    clean;
+  - rollback handle: branch jump/prod-marlin-order-20261130 = 854442b5d3;
+  - scripts/jump-build-develop.sh: BRANCHES now ends "... marlin-moe-order qsa-draft-meta"
+    (the repo copy; on the rig the merge was done by hand, as for the kernel form);
+  - launcher scripts/run-qwen38fn-jump.sh: a 21st bind,
+    $D/models/qwen4_exp/common/qsa_indexer.py (rig copy sha256 5ca3e026f078b00e, the
+    previous one kept as runs/nd/run-qwen38fn-jump.sh.before-qsa-draft-meta,
+    9ff17991ecc065f7). No new env switch: the bind is the change.
+
+## 3. Tests (all compared as failing-id sets, never as counts)
+  - GPU, tests/models/qwen4_exp/test_qsa_reference.py, CMP 170HX (GPU 0) next to the
+    serving container, scripts/qdm-gputest.sh: before the merge 65 passed / 31 failed /
+    19 skipped, after 68 / 31 / 19 - the 31 are the same ids (fp8 variants and hisparse
+    on sm80), the 3 new ones are test_qsa_draft_decode_update_cuda_graph
+    [circular|compressed|uncompressed]: 3 passed.
+  - CPU suites on the merged tree (scripts/jump-test-suites.sh, tag
+    qdm-develop-20261130T090029Z): fork 117 passed / 11 skipped (= prod tree),
+    qwen4exp 146 passed / 253 skipped (was 250: the three new GPU tests skip on CPU),
+    fork-interp 57 / 2 (=), spec 29 failed / 204 passed / 165 skipped - the same 29
+    ids as the CT 101 baseline of 11-29 (runs/jump/logs/ct101-develop-spec.log), 0 new.
+
+## 4. The two arms (scripts/qdm-arm.sh; side by side: scripts/qdm_compare.py)
+Both on an idle server with PLE at 100 %; six sd_bench runs each (N=1 and N=4);
+the server's own counters (vllm:spec_decode_num_drafts_total = verification steps,
+..._num_accepted_tokens_total) read around every run by scripts/qdm_metrics.py.
+
+  solo decode, sd_bench N=1, median of 6 runs [min..max]      base 11:41-11:51   trial 12:17-12:26
+    code tok/s                217.25 [217.1..217.8] -> 230.00 [228.7..230.6]   +5.9 %
+    prose tok/s               170.40 [170.0..170.8] -> 175.25 [173.7..175.7]   +2.8 %
+    structured tok/s          251.30 [251.0..251.6] -> 259.40 [257.9..259.4]   +3.2 %
+    ms per verification step   20.43 [20.01..21.03] ->  19.46 [19.23..19.98]   -4.7 %
+    mean acceptance length      4.11 [4.11..4.12]   ->   4.12 [4.11..4.15]    +0.4 %
+    output over a whole run    200.30 -> 210.30 tok/s                           +5.0 %
+  The base is the same container that served since 09:24 (its morning numbers were
+  216.5 / 169.6 / 251.2: the metric is stable within a boot), the trial a new boot.
+  The metric moves 1-3 % from boot to boot; here the step-time ranges do not overlap
+  (20.01 vs 19.98) and the mechanism accounts for the size, so it is not that noise.
+  sd_bench N=4 rows swing by tens of percent on both arms and say nothing.
+
+  last stage's worker (PP2), py-spy --nonblocking, 100 Hz, 22 s, one long request:
+    on the stack                  base (1366 steps)      trial (979 steps)
+    propose (whole call)          5.18 ms per step   ->  3.50 ms per step
+      num_draft_steps (the wait)  3.53                ->  3.07
+      _multi_step_decode          1.252               ->  0
+      _build_uniform_attn_metadata 0.966              ->  0
+      _run_fused_multi_step_decode 0                  ->  0.010
+    build_attn_metadata (target + eager rebuilds) 1.618 -> 1.103
+  The trial's request ended at 18.75 s of the 22 s window, so its percentages are
+  diluted by idle samples; the ms per step are not (the functions only run under load).
+  Other boot facts: KV pool 8,499,071 -> 8,495,773 tokens (8.11x -> 8.10x; -0.04 %,
+  the multi-step graph holds more than three single-step ones - upstream's second
+  party saw -0.19 %), PP2's CUDA graphs 0.48 -> 0.50 GiB.
+
+## 5. Gates
+  prompt logprobs, nd_probe --sets shape (6 texts x 3 cold re-reads)   13,290 / 13,290
+    positions equal to the base build's JSON, top-1 equal everywhere - the target's
+    forward is untouched;
+  nd_probe shape: differ 0 (base: differ 0);
+  needle_1m 18/18, negative control OK;
+  acceptance 4.11 -> 4.12 (inside its spread);
+  errors in the log 0, restarts 0, HTTP 200.
+
+## 6. What changed where / rollback
+  prod = main 70b67cf805 + jump/develop 5140704101 since 12:15:45 MSK (restart
+  12:12:13-12:15:45, 212 s, scripts/switch-config.sh without an argument).
+  Rollback = take the 21st bind line out of the launcher (or put back
+  runs/nd/run-qwen38fn-jump.sh.before-qsa-draft-meta) and switch the develop worktree
+  to jump/prod-marlin-order-20261130 (git switch --detach 854442b5d3 is enough: the
+  launcher binds single files), then one restart (3.5-4 min).
+
+## 7. Timeline (MSK)
+  11:38-11:40  py-spy 0.4.4 (static binary from the PyPI wheel) on CT 101,
+               runs/nd/py-spy; one dump on the idle worker
+  11:41-11:51  base arm qdm-base-20261130T084132Z
+  11:53-11:57  GPU test file before the merge (31 failed = sm80's own), branch, merge,
+               lint; GPU test file after the merge
+  12:00-12:11  the three new GPU tests (3 passed); CPU suites
+  12:12-12:16  restart (212 s); PLE autowarm 100 % at 12:17:04
+  12:17-12:29  trial arm qdm-trial-20261130T091730Z (sd_bench x6, py-spy, probe,
+               needle_1m); comparison; kept
+
+## 8. Tools (repo scripts/, rig copies in runs/nd/)
+  scripts/qdm-arm.sh <tag> [needle]      one arm: marks, 6 x sd_bench between /metrics
+                                         snapshots, the py-spy window, nd_probe shape,
+                                         optional needle_1m
+  scripts/qdm_metrics.py                 snap / delta / running on the server's counters
+  scripts/qdm_load.py                    the one long request of the py-spy window
+  scripts/qdm_pyspy_report.py            shares of a worker's samples by method name
+  scripts/qdm_compare.py <base> <trial>  the two arms side by side (+ logprob compare)
+  scripts/qdm-gputest.sh <tree> <tag> [k] one test file on GPU 0 from a fork tree
+  Raw on CT 101: runs/nd/qdm-*.{status,out,json,raw,log}, runs/nd/logs/qdm-*,
+  runs/ssm-ab/qdm-*.{json,out}, runs/ssm-ab/switch-20261130T091213Z.status.
+
+## 9. Method notes
+  - py-spy 0.4.4 reads Python 3.14.10 frames; `--nonblocking` never stops the process
+    (it reads memory; 175 of 10,120 samples came back inconsistent and were dropped).
+    Frames come out as "Class.method", so match by the last dotted component.
+    Without `--native` a blocking C call shows as its Python caller: Event.synchronize
+    and recv are waits, not work - read the leaves before calling anything "host time".
+  - "Which path does the drafter take" has no log signal in this image. The cheap
+    check is 20 s of py-spy on the last stage's worker under one request.
+  - ms per verification step from the spec-decode counters is the number to compare:
+    it does not move with acceptance the way tok/s does (tok/s = ms/step x tokens
+    per step, and here acceptance added +0.4 % on top of the step-time gain).
+  - A guard "no test container is running" must exclude qwen-intel by NAME: the
+    serving container runs the test image, so `--filter ancestor=<test image>` counts
+    production as a test container.
+  - GPU tests from a worktree need the image's vllm/third_party (FlashMLA is a git
+    submodule the worktrees do not hold): copy it in, as the .so files.
+  - The launcher lint gap: scripts/jump-build-develop.sh lints only merges that
+    conflicted; after a clean merge run jump-lint.sh <tree> <previous develop>.
+
+## 10. Open leads (not done)
+  - First request after every boot: the JIT monitor reports 4 kernels compiled
+    "during inference" (_canonical_order_kernel, _fill_num_accepted_kernel,
+    _compress_qsa_groups_kernel, _qsa_sparse_paged_gqa_splitk_kernel) at the first
+    request of every boot, as before the kernel; the persistent Triton cache does not
+    cover them and the warmup does not run them. One-off latency for the first
+    request. Add them to the JIT warmup at the next fork change (needs a restart to
+    take effect, so not on its own). The sweep record's "look at the next restart"
+    is answered: it recurs.
+  - `Unknown vLLM environment variable detected: VLLM_MARLIN_MOE_CANONICAL_ORDER` at
+    every boot: the kernel form's switch is read with os.environ in marlin_moe.py, not
+    declared in envs.py. Cosmetic; declare it in the fork's envs.py at the same time.
+  - First stage's worker (PP0): stage_host_rows of the PLE disk-offload embedding
+    (ngram_embedding.py:789) holds 61.8 % of its main-thread samples in the base
+    window = 9.3 ms per verification step, the same 9.3 after the change. Not looked
+    at: it may be host work on the critical path of the first stage (the step is
+    19.5 ms) or a wait. A lead for the next solo-decode investigation.
+  - Concurrency: not measured beyond sd_bench's N=4 rows (noise). Upstream saw +2 % at
+    2-12 requests on a GB10 and nothing on A100 TP8; here the same host work sits
+    after the same sync point at any batch size, so no regression is expected, but it
+    is not shown. std_battery N=6 at the next regular arm will tell.

@@ -1,0 +1,184 @@
+# Sweep 2026-11-30, second pass (sweep time 2026-11-30 08:00-08:20 UTC = 11:00-11:20 MSK;
+# 10 hours after upstream-sweep-20261130.txt, user: "посмотри main ветку может быть есть
+# что то новое для нас которое нам подойдет"). No release. Nothing pulled, prod untouched
+# (main 70b67cf805 + jump/develop 854442b5d3 = kernel form, up since 09:24:29 MSK, HTTP 200,
+# 0 errors in the log, A100 at 250 W; tripwire's 2 ALERT lines are both from the host reboot
+# of 11-29/30 - logged 23:38 and 00:38 MSK, the errors inside them at 23:39 and 23:44 MSK -
+# and every line since is OK).
+#
+# ANSWER: one merged commit touches our lane (#58449, MTP draft metadata) and is worth
+# having, but by upstream's own A100 measurement it changes no serving number; one open PR
+# is a real candidate for later (#70750), one a small precision item that rides a jump
+# (#52905). Nothing justifies a restart today.
+#
+# UPDATE later the same day: the user read headline 2 and said «давай попробуем.. че мы
+# ничего не теряем». #58449 was tried on the model and is IN PRODUCTION since 12:15:45
+# MSK: solo decode +5.9 % on code, one verification step -4.7 %, same bits. Our
+# production WAS on the eager path (py-spy showed _multi_step_decode at 1.25 ms of host
+# time per step); the fallback line is simply never printed by this image. The "no
+# serving change" of the A100 run does not transfer to PP=3 with the fork's n-gram
+# lookup, which syncs the host with the GPU right before the draft steps. Record:
+# runs/qsa-draft-meta-trial-20261130.txt.
+
+## Headlines
+1. RELEASE: still nothing. Newest tag = v0.34.1rc0 (f2f9edcac3, 2026-11-24 14:01 UTC), 5.8
+   days old; no rc1, no releases/v0.34.1 branch. Main at sweep = 612b02ef61 (2026-11-30
+   07:56 UTC): 45 commits past the prod base 70b67cf805, 18 past the morning's sweep point
+   6d779a4ff1 (11-29 14:02 UTC), no merges in between.
+2. #58449 "[Spec Decode][Qwen3.8] Enable fused draft metadata updates for the QSA side
+   cache" (94e09ea83c, merged 11-30 05:46 UTC; open since 09-23; +168/-16 in
+   vllm/models/qwen4_exp/common/qsa_indexer.py + tests/models/qwen4_exp/
+   test_qsa_reference.py). What it does: Qwen3.8's MTP drafter owns a QSA layer with the
+   indexer side cache; its metadata builder (QSAIndexerMetadataBuilder, backend
+   QWEN4_EXP_QSA_INDEXER) had no update_draft_decode_metadata, so the speculator took the
+   non-fused path (_multi_step_decode): attention metadata rebuilt eagerly between draft
+   steps. The commit opts the builder in (supports_draft_decode_metadata_update =
+   HAS_TRITON), relaunches the builder's own kernel in place, and reads the mapped-token
+   count on the device (query_start_loc[num_reqs]) so a replayed CUDA graph sees the
+   replayed batch's padding. Draft numerics are unchanged (the same kernel as build()).
+   - Author, GB10 SM121, TP=2, MTP-4, bf16 KV: decode steps/s +1.2 % at c=1, +2.1..2.8 %
+     at c=2..12, -1.1..-1.3 % at c=32..64 (the in-place refresh costs more than the host
+     rebuild it replaces once steps are long). GSM8K 400 seeded questions: 97.75/98.00 vs
+     97.75/97.25 = inside the 7-8 of 400 run-to-run disagreement.
+   - Second party (kimseunghyun-kr, 8 x A100-SXM4-40GB, TP8+EP, MTP 3, FP8 checkpoint,
+     nightly 2b009fc6d1 = the same qsa_indexer.py as our base, agentic load): the fallback
+     line "Attention backend(s) QWEN4_EXP_QSA_INDEXER cannot update draft decode metadata
+     in place; falling back to rebuilding attention metadata eagerly." IS in their control
+     startup logs and is gone with the PR. py-spy over the workers: MTP propose 8.7 -> 2.2 %
+     of samples, _build_uniform_attn_metadata 5.3 -> 0 %, sample_tokens 15.3 -> 8.8 %.
+     Serving, 30 min per arm, c=8: TPOT P50 7.29 -> 7.25 ms, 593 -> 579 tok/s = inside
+     their run-to-run spread (7.23 vs 7.30 ms, 582 vs 575). c=32, both orders: no
+     difference beyond noise. The PR makes their KV cache 0.19 % smaller (graph memory).
+     Their reading: at c=8 and c=32 decode is GPU-bound and the host time was hidden.
+   - FOR US: the same code, the same model, MTP-4. Our log: THE FALLBACK LINE IS ABSENT
+     (the whole container log holds one speculator.py line, "Capturing autoregressive
+     speculator..."; info_once prints correctly in the image, checked; the nine
+     speculator/builder files in the image are byte-identical to the base). By the code
+     the drafter's indexer groups should be flagged; I could not find why they are not
+     (PP=3 is the visible difference from both upstream setups; not proven). So for us the
+     gain is either 0 (if our drafter already runs the fused loop) or what the A100 party
+     measured (no serving change). The only place it could show is solo decode, where the
+     author saw +1.2 % on a much smaller GPU. Unresolved, low value - and wrong on
+     the value: tried at 12:17 MSK, it is worth 4.7 % of the step here (see UPDATE).
+   - It is one Python/Triton file that neither the fork nor any of the 45 commits touches
+     (the file is unchanged between 70b67cf805 and the commit's parent), so it is a clean
+     cherry-pick onto a fork branch if ever wanted; it arrives by itself at the v0.34.1
+     rebase. Not worth two restarts on its own.
+3. #65708 "[Triton] Enable tunable BLOCK_SIZEs based on current platform" (bb77062e33):
+   the top-k/top-p, penalties and grammar-bitmask kernels take their launch values from
+   @triton.heuristics instead of module constants, and a new
+   dispatcher.override_kernel_heuristics() lets a platform replace them. Only CpuPlatform
+   and XpuPlatform call it. The CUDA values are the same as before (8192/4096/8 warps for
+   top-k/top-p; 8192 for the other two), so nothing changes on sm80 beyond a recompile.
+4. The other 16: #70362 (MiniMaxText01 linear attention removed, its helpers moved into
+   bailing_linear_attn.py; our GDN path is qwen_gdn_linear_attn.py), #70532/#70533 (vllm
+   preload / weight-cache daemon: we do not run it), #68635 (DP coordinator timeout: no
+   DP), #68178/#70522 (KV offload), #68598 (XPU DSpark sampling; on CUDA it adds a
+   property and a shortcut in CudaCommunicator.all_gather for dim=0 with the same result),
+   #70161 (compressed-tensors W8A8 INT8), #69793 (model loader num_threads), #70553 (Kimi
+   K3 csrc), #70710 (LoRA), #70737 (Rust tokenizer), #69128 (MiniCPM5 tool parser),
+   #69211 (Responses API tool search), #70365/#70011 (EPD / multimodal). Nothing for the
+   rig.
+5. FORK OVER THE NEW MAIN: `git merge-tree --write-tree --merge-base=70b67cf805
+   854442b5d3 612b02ef61` -> tree 93075d855e, no conflicts; zero common files between the
+   fork's 35+ files and the 45 commits. Same picture as the morning: when v0.34.1 is
+   tagged, the rebase is a new image + gates, not a port.
+6. #70469 "Support internal checkpoints in all prefill chunks" (the PR that would let the
+   PP microbatch cap arm for hybrids = the turn-TTFT lever on PP=3): still a DRAFT. New
+   since the morning: main merged into it 11-30 02:38 UTC (conflicts cleared, label
+   needs-rebase gone), no code commit after 9a9df3561b (11-27). The author on 11-30 04:05
+   UTC: "The PR is still in draft, and I'm still adjusting the implementation." The thread
+   with their Kimi-Linear tester settled that a first sibling hitting zero cached tokens
+   under the default --prefix-cache-retention-interval 0 is main's behaviour too (ours is
+   17280). Out of v0.34.1.
+7. #70726 (issue, 11-30 03:24 UTC): Kimi-Linear on v0.32.0 gave different greedy tokens
+   with prefix caching on vs off at ZERO cache hits, traced to a different scheduler
+   split; not reproduced on main 1687c2e0aa; test PR #70727 (draft). Not our model, but
+   it is upstream's own write-up of "the chunk split decides the rounding" - the class we
+   recorded as batch-composition dependence.
+
+## Tracked (no motion since the morning)
+#63361 tokenizer reuse (11-29), #66787 Qwen4Exp PP DFlash aux states (11-29), #67590
+RecoverSSM (needs prefix caching off: closed for us), #60615, #67164, #67427, #69638,
+#69287, #70079, #69177, #69318, #70254, #68337, #68633, #58851, #63934/#70587, #62878.
+#66792 exact top-k/top-p kernel: now labelled needs-rebase (11-30 07:55 UTC). Marlin MoE
+token order: #52525 open (11-22), #52532 draft (11-13), #48032 (11-02) - our fix stays
+ours. Peer g4bwy/qwen3.8-flash-next-cmp-170hx: head still 6748d00 (11-29 16:12 UTC).
+
+## New open PRs read this sweep
+- #70750 "[Perf][Qwen4Exp] Fuse small-M HC up-projection and gate mix in CuTe-DSL"
+  (gau-nernst, DRAFT, opened 11-30, 0 comments). Ports the hc_up_mix kernel
+  from #66865 (GB300 specialized decode) into the stock GatedResidual._up_gate_mix path
+  for SM80+ and M = 1..48: one kernel for the HC up-projection GEMM + sigmoid gate +
+  4-stream gated mean, instead of F.linear + _hc_gate_mix_kernel. Their chain timing on a
+  B300: the up/gate-mix stage 1.06-1.13x faster before a GDN input GEMM, 1.01-1.17x
+  before an MoE router. That stage runs in every one of our 48 layers on every decode
+  step at M=1..4, i.e. it is exactly our regime, but nobody has measured it on sm80 and
+  it needs nvidia-cutlass-dsl in the image. WATCH; a candidate to cherry-pick onto a fork
+  branch for a side-container microbenchmark on GPU 0 (no restart needed) once it leaves
+  draft or gets a second data point.
+- #52905 "[Bugfix][Kernel] Promote BF16 causal-conv operands before accumulation" (open
+  since 08-19, updated 11-30; fixes #52887). The Triton causal-conv kernels do
+  `acc += matrix_x * matrix_w` with bf16 operands: the product is rounded to bf16 before
+  the fp32 accumulate. The PR casts the operands to fp32 first; state and output dtypes
+  stay bf16; 169 kernel tests pass. OUR PATH USES THESE KERNELS: qwen_gdn_linear_attn.py
+  calls causal_conv1d_fn / causal_conv1d_update (lines 2052, 2107, 2120, 2669, 2771 on
+  the base), prefill, decode and the spec step. Precision-positive, one bf16 rounding
+  less per tap; below what our logprob bands resolve, and no speed to gain. Take it when
+  it merges (it rides the rebase) or as a cherry-pick at the next restart we make for
+  another reason. Not a reason for a restart.
+- #59848 "Pin the offloaded PLE table at its exact size" (47.7 GiB table: 65.2 -> 47.8 GiB
+  host memory on GB10): the pinned-tensor path (pin_memory=True rounds a large pinned
+  allocation up). N/A for us: our table is file-backed (the init line says
+  weight_device=cuda:0, pinned=False; CT101 now anon 12.1 GiB + page cache 51.1 GiB).
+- #69775 ReplaySSM for GDN spec decode (supersedes #49887) and #65510 (its ring
+  trackers): --use-replayssm --mamba-backend triton --no-enable-prefix-caching. Needs
+  prefix caching off, measured on a B300. N/A like #67590.
+- #69448: a startup line when a Qwen GDN verify window exceeds the fused MTP kernel limit
+  (9 tokens). Ours is 1 + 4 = 5 and the prod log says "GDN spec decode kernel: cuda", so
+  we are on the fused kernel with room to spare.
+- #45819 "Add batch invariance support to GDN_ATTN backend" (yuvalluria, open since
+  06-16, 31 comments): makes VLLM_BATCH_INVARIANT=1 boot for the GDN_ATTN base class
+  (Qwen3.5/3.6 multimodal), by dispatching each sequence on its own. Related to the
+  question "why is batch-invariant off": even with it, our model cannot take the mode -
+  on our base supports_batch_invariance is declared by flash_attn, flex_attention,
+  flashattn_mla, triton_mla, triton_attn, rocm_rdna_attn and short_conv_attn only; the
+  QSA_TRITON, QSA_INDEXER and GDN backends have none, and _supports_batch_invariance is
+  declared for the aiter_mxfp8, cutlass, humming and triton experts only, not Marlin.
+  Watch only.
+- #65962 (docs): upstream's written position - identical temp=0 requests that differ
+  between a cold prefill and a cache hit are "expected floating-point non-associativity"
+  (Llama-3.2-1B on an H100: request 0 differs from requests 1-4; VLLM_BATCH_INVARIANT=1
+  or --no-enable-prefix-caching makes them equal). Cross-links from batch_invariance.md.
+- #55985 fastsafetensors fit planner (device memory at load): we load with the default
+  loader, 104 s, no OOM. N/A. #70705 vectorized rotary (csrc): we run M-RoPE through
+  Triton, and it needs a new image. N/A. #69609 (GDN cache binding refactor, draft),
+  #70703 (FlashInfer CP prefill route), #69812 / #70028 (FP8 input quant), #66865
+  (GB300), #70326 (Qwen4Exp prefill CP), #67811 (adaptive prefill budget RFC), #70647 /
+  #70744 / #70653 / #70584 / #70303 (DFlash2 / DSpark): N/A.
+
+## Side observation (from the prod log, no action)
+The JIT monitor compiled our `_canonical_order_kernel` "during inference" at the first
+request after the 09:24 MSK boot (06:28:35 UTC), next to `_compress_qsa_groups_kernel`
+and `_fill_num_accepted_kernel`, which did the same before our change. One Triton compile
+at the first request after a boot. It recurs: the 12:12 MSK restart of the #58449
+trial compiled it again at the first request, together with the three older ones.
+Add the kernel's decode shapes to the JIT warmup (small fork
+branch, no behaviour change).
+
+## Method (additions)
+- GitHub search needs `repo:vllm-project/vllm` in every query; without it the same
+  words return every repository's PRs (644 hits for "mamba" instead of 56).
+- Search items carry the body: read bodies offline from the saved s-*.json before
+  spending core budget (60/h) on single PRs.
+- `docker exec ... md5sum` of the image's files against `git show <base>:<path> |
+  md5sum` settles "is the running code the base" in one call per file.
+- tools in /home/givis/Projects/vllm/sweep-20261130b/tools (same helpers as the morning:
+  prs.py, search.py; saved issue-*.json, pr-58449.*, pr-70469.*, s-v*.json).
+
+## Verdict
+No tag, so the rebase waits, and the fork is clean over the whole new main. Of the 18
+new commits only #58449 is ours, and upstream's A100 data says it moves host time, not
+latency; our own log does not even show the fallback it removes. Keep: #70750 (HC
+small-M fusion, sm80 untested) and #52905 (fp32 conv products) on the watch list; both
+arrive by themselves if they merge before the rebase. Prod unchanged; no tag.

@@ -12,10 +12,10 @@ sm80/Ampere — see [cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx
 | | |
 |---|---|
 | Base | vLLM `main@70b67cf805` (`0.34.1rc1.dev319+g70b67cf805`) |
-| Fork | `jump/develop` @ `854442b5d3` = base + 12 feature branches, published as one diff: [`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff) |
+| Fork | `jump/develop` @ `5140704101` = base + 13 feature branches (one carries upstream #58449), published as one diff: [`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff) |
 | Image | `vllm-jump-test:70b67cf8` — the nightly of that commit + test imports ([`docker/jump-test.Dockerfile`](docker/jump-test.Dockerfile)) |
 | Config / launcher | [`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml) / [`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) |
-| KV pool | **8,499,071 tokens / 8.11×** (45.16 GiB) — unchanged by the canonical token order |
+| KV pool | **8,495,773 tokens / 8.10×** (45.11 GiB) — unchanged by the canonical token order; −0.04 % from the fused draft graph |
 | Switch / rollback | `./switch-stack.sh jump\|old` — 3.5–4 min, falls back to the other stack if the asked-for one does not serve (§6) |
 
 Measured on 2026-11-29 against the old base with the same kit on the same day
@@ -27,7 +27,9 @@ Measured on 2026-11-29 against the old base with the same kit on the same day
 byte-identical in that run (a coin flip until the canonical token order of
 2026-11-30, §9.13). Since that switch single requests are bit-reproducible
 at −1.7 % solo decode (217/170/251 tok/s against 223/171/255 the same
-morning without it).
+morning without it); since 12:15 MSK the same day the MTP drafter updates
+its QSA side-cache metadata in place (upstream #58449, §9.14): solo decode
+230/175/259 tok/s, −4.7 % per verification step, same bits.
 
 > **The serving container runs the test image.** Since the switch it is
 > `vllm-jump-test:70b67cf8` — never `docker stop` / `docker rm` it as a "test
@@ -134,7 +136,7 @@ API key (`api-key:` in the yml; the repo copies carry the placeholder
 | `speculative-config` | `method: mtp, model: …/mtp-fp8, num_speculative_tokens: 4` | MTP-4 with the author's FP8 draft: +75% single-stream vs no MTP; the FP8 draft (2026-10-28) adds +8% and pool 4.29×→4.69×; depth 4 wins at the bf16-mamba state (2026-11-01: code 195 vs 169, structured 241 vs 206, flat to 1M). **Since 2026-11-11: `ngram_lookup: true`, `prompt_lookup_min/max: 12/16`** (vllm#60615) — a prompt n-gram is proposed before the MTP draft: echo/copy +24.7%, file-edit +1.9% (noise), code −3.2%, RU −2.7% (the lookup tax); neutral over 222 turns of live agent traffic |
 | `max-num-seqs` | 16 | 8→16 raised aggregate from 360 to ~500–600 tok/s; cards sit at 84–100% utilization |
 | `cudagraph_capture_sizes` | `[1, 2, 5, 10, …, 80]` | one MTP-4 decode step carries up to 16 seqs × (1 + 4 draft) = 80 tokens; without the full lattice the tail of a batch runs without graphs |
-| `kv-cache-dtype` | fp8_e4m3 | software emulation on sm80; KV pool 8.50M tokens / 8.11× on the 80 GiB cards (5.28M / 5.04× on 64 GB) |
+| `kv-cache-dtype` | fp8_e4m3 | software emulation on sm80; KV pool 8.50M tokens / 8.10× on the 80 GiB cards (5.28M / 5.04× on 64 GB) |
 | `max-model-len` | 1,048,576 | YaRN ×4 over 262144 (in `hf-overrides`, plus `VLLM_ALLOW_LONG_MAX_MODEL_LEN=1`), `block-size: 1728`, `rope_theta 1e7` |
 | `layer_types` override | 3× linear_attention + 1× qwen_sparse_attention ×12 | bridges the transformers rename (full_attention → indexed_attention) |
 | `NCCL_P2P_DISABLE=1` + `disable-custom-all-reduce` | | P2P hangs on these cards |
@@ -159,15 +161,18 @@ decode-resume fix `#70068` that `v0.34.1rc0` lacks.
 
 **Where it lives.** In the fork repo on CT 101 (the production checkout of the
 old stack is not touched), one branch per feature, merged `--no-ff`:
-`jump/base` is upstream; `jump/develop` @ `854442b5d3` is base + 12 feature
-branches (35 files, +4,087/−103), checked out in a second worktree,
+`jump/base` is upstream; `jump/develop` @ `5140704101` is base + 13 feature
+branches (37 files, +4,255/−119), checked out in a second worktree,
 `/root/src/vllm-jump/develop`. Its content on GitHub is one diff:
 **[`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff)**
 (verified 2026-11-29 against the CT 101 tree and the workstation mirror;
-regenerated 2026-11-30 for the canonical token order, the only change since).
+regenerated 2026-11-30 twice — for the canonical token order and for upstream
+#58449 — and re-checked on a pristine `70b67cf805`; the one commit that came
+from upstream is also kept on its own,
+[`patches/upstream-58449-qsa-draft-meta.diff`](patches/upstream-58449-qsa-draft-meta.diff)).
 
 **How it serves.** The launcher
-[`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) binds the 20
+[`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) binds the 21
 changed `vllm/` files over the image `vllm-jump-test:70b67cf8` (the nightly of
 that commit plus the tests' own imports — no other version differs). Nothing is
 rebuilt. The launcher sets `VLLM_PARSER_SKIP_WITHOUT_TOOLS=1` and
@@ -435,6 +440,7 @@ Benchmarks:
 | `scripts/sd_bench.py` | sparkDash DecodeBench protocol — the canonical cross-lane decode benchmark (per-request medians, concurrency levels as args) |
 | `scripts/std_battery.py` | gate battery: solo TG on code tasks, N=6 aggregate, cold prefill TTFT, needle 64k, greedy reproducibility |
 | `scripts/ab_run.sh <tag> <yml>` + `scripts/ab_compare.py` | one A/B arm (≈ 20 min: turn ladder, concurrency, cold prefill, contention, logprob gate, `std_battery`, `sd_bench`, needle 1M) and the side-by-side of two arms |
+| `scripts/qdm-arm.sh <tag> [needle]` + `scripts/qdm_compare.py` | one decode arm in ≈ 12 min: six `sd_bench` runs between reads of the server's spec-decode counters (verification steps, ms per step, acceptance — `scripts/qdm_metrics.py`), a py-spy window on the first and the last stage's worker, `nd_probe --sets shape`; and two arms side by side incl. the logprob compare across builds (§9.14) |
 | `scripts/prefill_exact.py`, `scripts/verify16.sh`, `scripts/oomtest.py` | exact cold prefill tok/s; N=16 load + GPU utilization; pool-oversubscription stress (queues, no crash) |
 
 All `scripts/*.py` probes take the endpoint key from `QWEN38FN_API_KEY` and the
@@ -583,6 +589,27 @@ as ±15 %.
     launch-level from history-dependent from timing-dependent noise, and
     `nd-trace-arm.sh` (eager boot with the per-op tracer) names the first
     differing op.
+14. **The MTP drafter rebuilt its attention metadata on the host between
+    draft steps** (upstream #58449, in production since 2026-11-30 12:15 MSK).
+    The QSA indexer's metadata builder lacked the in-place update the
+    speculator needs, so every verification step paid three eager rebuilds on
+    the last stage — 1.25 ms of host time per step by py-spy. Upstream's own
+    A100 run of the fix showed no serving change because there the host work
+    hid behind GPU time; here the fork's n-gram lookup makes the host wait
+    for the GPU right before the draft steps, so the GPU idled through the
+    rebuilds. The production log gave no hint of the path (the fallback line
+    this code prints never appeared in this image): 20 s of py-spy on the
+    last stage's worker settled it. With the upstream commit cherry-picked as
+    `jump/feat/qsa-draft-meta` and bound as the 21st file: **solo decode
+    217/170/251 → 230/175/259 tok/s, one verification step 20.43 → 19.46 ms
+    (−4.7 %)**, the rebuilds' host time 1.25 → 0 ms per step, KV pool −0.04 %,
+    acceptance 4.11 → 4.12, prompt logprobs identical at 13,290 of 13,290
+    positions, `differ 0`, needle_1m 18/18
+    ([`runs/qsa-draft-meta-trial-20261130.txt`](runs/qsa-draft-meta-trial-20261130.txt)).
+    Method worth keeping: compare ms per verification step read from
+    `vllm:spec_decode_num_drafts_total`, not tok/s (tok/s also moves with
+    acceptance); py-spy `--nonblocking` reads the Python 3.14 frames of the
+    serving worker without stopping it.
 
 ## 10. Reproducing from scratch (short version)
 
@@ -629,7 +656,7 @@ as ±15 %.
 | 11-26/27 | commercial burn + rebuild: 106–112 SM, PCIe Gen3, the A100 re-strap ([cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx-driver-fuse)) |
 | 11-28 | `decode-boundary-states` shipped (turn re-prefill 3,447 → 178 tokens); PLE autowarm; hourly tripwire; the fork published as `fork-increment-20261128.diff`; the base-jump prep (11 branches, CPU-verified) |
 | 11-29 | GPU trial → **prod switched to `main@70b67cf805`** (tag `prod-mtp4-ngram-jump-20261129`); performance recorded (`runs/perf-20261129.txt`); CT 101 → 72 GiB; host updated to PVE 9.3.1 + kernel `7.0.14-31-z2p-pve` ([`runs/host-update-20261129.txt`](runs/host-update-20261129.txt)) |
-| 11-30 | the run-to-run non-reproducibility found (Marlin MoE token order, upstream #52525) and **fixed in production** — single requests bit-reproducible at −1.7 % solo decode ([`runs/nondeterminism-20261130.txt`](runs/nondeterminism-20261130.txt), [`runs/marlin-order-trial-20261130.txt`](runs/marlin-order-trial-20261130.txt); tag `prod-mtp4-ngram-jump-marlin-order-20261130`) |
+| 11-30 | the run-to-run non-reproducibility found (Marlin MoE token order, upstream #52525) and **fixed in production** — single requests bit-reproducible at −1.7 % solo decode ([`runs/nondeterminism-20261130.txt`](runs/nondeterminism-20261130.txt), [`runs/marlin-order-trial-20261130.txt`](runs/marlin-order-trial-20261130.txt); tag `prod-mtp4-ngram-jump-marlin-order-20261130`); upstream #58449 tried on the user's word and **kept** — the MTP drafter's host-side metadata rebuilds gone, solo decode 230/175/259 tok/s, −4.7 % per verification step ([`runs/qsa-draft-meta-trial-20261130.txt`](runs/qsa-draft-meta-trial-20261130.txt); tag `prod-mtp4-ngram-jump-marlin-order-qsa-draft-meta-20261130`) |
 
 Prod tags of this repo (`prod-<lane>-<date>`, annotated) mark what served
 when. The 2026-11-28 production (the rollback stack) has no tag of its own;

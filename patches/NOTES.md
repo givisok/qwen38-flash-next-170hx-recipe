@@ -739,8 +739,9 @@ Suites on the merged tree: fork 117 passed / 11 skipped, qwen4exp 146
 passed / 250 skipped, fork-interp 57 passed / 2 skipped.
 
 `marlin-moe-canonical-order.diff` = the whole branch (three commits) against
-jump/develop 80e6dc034e - what production runs. `jump-increment-20261129.diff`
-is regenerated for the production tree 854442b5d3 (35 files, +4,087/-103).
+jump/develop 80e6dc034e - what production ran until 854442b5d3. `jump-increment-20261129.diff`
+was regenerated for that tree (35 files, +4,087/-103); since the #58449 merge
+(next section) it is the tree 5140704101 (37 files, +4,255/-119).
 
 VALIDATION: tests/models/qwen4_exp/test_marlin_moe_token_order.py: 11 CPU
 tests of the argsort reference against an explicit loop reference, 10 of the
@@ -786,3 +787,47 @@ object without it (upstream's tests do) keep the cache dtype as before. NOT vali
 (there is no image for main 6d779a4ff1 yet): at the rebase, put the switch
 in the launcher explicitly (auto keeps BF16 on sm80 by default) and run the
 long-context gates.
+
+## QSA draft metadata in place — upstream #58449 carried ahead of the rebase (2026-11-30)
+
+`upstream-58449-qsa-draft-meta.diff` = vLLM commit 94e09ea83c ("[Spec Decode]
+[Qwen3.8] Enable fused draft metadata updates for the QSA side cache", merged
+2026-11-30 05:46 UTC) as `git format-patch`, unchanged. On CT 101 it is
+`git am`-ed as ecc0086fbd on `jump/feat/qsa-draft-meta` (= jump/base + this
+commit) and merged `--no-ff` into `jump/develop`: 5140704101. It is IN
+PRODUCTION since 2026-11-30 12:15 MSK, bound as the 21st file of the
+launcher (`$D/models/qwen4_exp/common/qsa_indexer.py`); there is no env
+switch, the bind is the change. Record: runs/qsa-draft-meta-trial-20261130.txt.
+
+WHY: the MTP drafter's QSA indexer metadata builder had no in-place update,
+so the speculator rebuilt attention metadata on the host between the draft
+steps. Here that cost 1.25 ms of host time per verification step, and it was
+on the critical path: the fork's n-gram lookup syncs the host with the GPU
+right before the draft steps. Upstream's own A100 run showed nothing because
+in TP that host time hides behind GPU time. The production log never showed
+the fallback line this code prints; py-spy on the last stage's worker did.
+
+WHAT: `supports_draft_decode_metadata_update = HAS_TRITON` on
+`QSAIndexerMetadataBuilder`, `update_draft_decode_metadata()` relaunching the
+builder's own kernel in place, the mapped-token count read on the device (a
+replayed graph sees the replayed batch's padding), a new field
+`common_slot_mapping` on `QSAIndexerMetadata`. The target model is not
+touched: the probe's prompt logprobs are identical to the previous build's.
+
+MEASURED: solo decode 217/170/251 -> 230/175/259 tok/s (code / prose /
+structured, medians of six sd_bench runs), one verification step 20.43 ->
+19.46 ms, acceptance 4.11 -> 4.12, KV pool 8,499,071 -> 8,495,773 tokens
+(-0.04 %), needle_1m 18/18, nd_probe `differ 0`.
+
+VALIDATED: GPU, tests/models/qwen4_exp/test_qsa_reference.py on a rig CMP
+170HX: +3 passed (the new test in its three layouts), the 31 failing ids the
+same before and after (sm80's own: fp8 variants, hisparse). CPU suites on the
+merged tree at parity with the production tree: fork 117/11, qwen4exp 146/253
+(+3 skipped = the new GPU tests), fork-interp 57/2, spec the same 29 failing
+ids as the 11-29 baseline.
+
+ROLLBACK: drop the 21st bind line from the launcher (previous copy kept on
+the rig as runs/nd/run-qwen38fn-jump.sh.before-qsa-draft-meta), put the
+develop worktree on `jump/prod-marlin-order-20261130` (= 854442b5d3), one
+restart. At the v0.34.1 rebase the commit is already in the base: the branch
+then becomes empty and is dropped from BRANCHES.
