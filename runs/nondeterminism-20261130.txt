@@ -1,0 +1,231 @@
+# nondeterminism 2026-11-30: where the run-to-run noise of this stack comes from
+# (user: "давай вот это сделаем. Т.е. нужно найти в чем проблема
+# невоспроизводимости ... Посмотри если что может где то есть issues or pull
+# requests на это").
+#
+# VERDICT: FOUND. Identical cold requests differ because moe_align_block_size
+# hands the Marlin MoE kernel the tokens of every expert in a random order
+# (atomic arrival), and that kernel splits the K reduction of an output tile
+# by the tile's position in the sorted list - so the same routing computes a
+# slightly different result every forward. Upstream knows it: #52525 (open),
+# fixes #52532 / #48032 (open drafts). Everything before the first MoE layer
+# (embedding, PLE n-gram rows from disk, GDN, QSA, the first MoE block itself)
+# is bitwise identical between two identical forwards.
+#
+# A fix is prepared but NOT deployed: fork branch jump/feat/marlin-moe-order
+# (canonical token order before the kernel, VLLM_MARLIN_MOE_CANONICAL_ORDER=1),
+# CPU tests pass, the kernel result is unchanged where the order does not
+# matter. Production is untouched: vLLM main@70b67cf805 + jump/develop
+# 80e6dc034e, prod config, HTTP 200 since 03:38:51 MSK.
+
+## 1. What the noise looks like (HTTP probes on the live server, no restart)
+scripts/nd_probe.py; one run = a cold re-read of fixed token ids under a fresh
+cache_salt with prompt_logprobs (nd-base-20261129T225608Z, nd-hist-...T230405Z).
+  shape     6 texts x 3 cold re-reads: 98.2-100 % of the positions differ,
+            from position 1-2; mean |dlogprob| 0.04-0.10 nats in code,
+            0.25-0.28 in prose/Russian; top-1 differs at 1.2-14.9 % of the
+            positions; the largest differences 1.3-5.8 nats.
+  length    prefixes of one text, 16 to 6144 tokens: the 16-token prompt
+            already differs at 15/15 positions. Not about length, the cache
+            block (1728) or accumulated state.
+  batch     4 near-identical prompts in ONE request (= one forward of 2880
+            tokens, the copies differ in the last token only): the copies
+            differ from each other at 705-710 of 719 positions. The noise is
+            inside one forward and independent per row - not launch-to-launch
+            state (addresses, kernel choice), not a race across launches.
+  hist      the same prompt after conditioner A and after conditioner B, 4
+            rounds: no dependence on what ran before (4 of 4 and 3 of 3
+            distinct, no clustering by conditioner).
+  converge  the same prompt 60 times: 60 distinct results. Nothing settles
+            when every recycled slot or scratch buffer holds the data of an
+            identical request - so it is not stale slot/block/scratch data
+            and not uninitialized memory: it is timing.
+The eager diagnostic stack (section 3) shows the same: 98.1-99.7 % differ.
+Production after the restore, 128-token prompt: 97.6-98.4 % differ.
+
+## 2. Kernels tested alone, next to the serving container (no downtime)
+Throwaway containers of the serving image on GPU 0 / GPU 2 (3-7 GiB free).
+  cuBLAS, scripts/gpu_gemm_determinism.py: router mm bf16xbf16->fp32 and
+    bf16->bf16, M = 5/16/64/720/2880, K 2560, N 256; HC N 4096; lm_head
+    N 151936 (M <= 720): 30 calls, 1 distinct result each, on both cards.
+  GDN fused B/A projection, scripts/gpu_linear_determinism.py: linear / mm /
+    mm->fp32, K 2560, N 96, M = 5/16/112/720/2880: 100 calls, 1 distinct
+    result each, both cards.
+  Marlin MoE (the routed experts), scripts/gpu_marlin_moe_determinism.py:
+    random AWQ int4 weights in the checkpoint layout, real shapes (512
+    experts, hidden 2560, expert intermediate 640, group 32, top-k 10),
+    M = 5/16/112/720/2880, GPU 0: the alignment output is different in
+    0 of 30 calls (the atomic order), and yet 30 of 30 results are
+    bitwise identical - also with skewed routing (SKEW=3) and with a frozen
+    alignment. In isolation this kernel build did NOT show the order
+    sensitivity that the model shows (section 3). Not reproduced on GPU 2
+    (out of memory next to the server).
+So neither cuBLAS nor Marlin MoE is nondeterministic by itself here; the
+model's forward is.
+
+## 3. The op-level trace (diagnostic boot with the per-op tracer)
+scripts/nd-trace-arm.sh: the production yml minus compilation-config plus
+enforce-eager (inside a replayed CUDA graph or a torch.compile'd region no op
+reaches the dispatcher), launcher generated from the production one with a
+$ND_EXTRA_ARGS slot and --restart no, env ND_TRACE=1 / PYTHONPATH=/nd/site
+(scripts/nd_trace/: sitecustomize.py -> nd_trace.py: an import hook patches
+GPUModelRunner.execute_model and MoERunner._forward_impl; while
+/nd/trace/armed exists every op of a forward is hashed before and after -
+all torch ops, every Triton launch, and the inside of the fused-MoE custom
+op; one file per forward, tensor digests carry the address).
+Comparison: scripts/nd_firstdiff.py (computational ops whose float output
+differs, in order - the list that settled it), scripts/nd_fpdiff.py (first
+candidate: skips caches, max-size buffers, uninitialized and overwritten
+scratch; views of one storage and garbage reads gave false positives, so
+its hits need the ordered list to confirm them).
+Six boots of the diagnostic stack between 02:17 and 03:38 MSK (the first
+tracer versions had bugs: the mode was not entered; the Triton hook popped an
+empty mode stack; digests of the first 8192 elements only; the custom op was
+opaque). Each traced forward takes 5-9 s instead of 0.3 s.
+Result, two identical cold prefills of the same 128 tokens, rank 0
+(forward 1 vs forward 11 of trace run 5, 2300 ops, same op sequence):
+  - embedding, the PLE n-gram path (ids, rows read from the safetensors with
+    preadv, the H2D staging, the short conv, the gate), the grouped norm,
+    the hyper-connection kernels, the GDN block (in_proj, conv, chunked
+    kernels, norm, out_proj) and the whole first MoE block: every float
+    tensor identical, including the Marlin MoE GEMMs of MoE layer 0 whose
+    sorted_token_ids differed (fee696a49e vs 371257d18a at layer 1; layer 0
+    the same situation) and still gave the same output.
+  - FIRST DIFFERENCE, op #568: _moe_C.moe_wna16_marlin_gemm (GEMM1 of the
+    routed experts of MoE layer 1). Inputs identical: hidden (112, 2560),
+    w13 (512, 160, 2560), scales, zeros, the Marlin workspace, topk_weights;
+    topk_ids identical (topk_softmax 92206aa97b in both), expert_ids
+    identical (3213048f85), num_tokens_post_padded identical (40f0247003).
+    The only input that differs: sorted_token_ids, i.e. the order of the
+    tokens inside each expert. Output (1120, 1280): e6822d7079 vs
+    2c4a839909. Everything after it inherits (silu_and_mul, GEMM2, moe_sum,
+    ... 545 further ops).
+  - Ranks 1 and 2 then receive different hidden states over the int8 PP hop
+    (their first differing tensor is the (T, 4) float handoff scale) - an
+    inherited difference, not a second source.
+Why the order matters, from the kernel (csrc/moe/marlin_moe_wna16/): a
+persistent grid walks the (expert block, n tile, k tile) space in stripes;
+a column that straddles a threadblock boundary is computed as 2 partial K
+sums reduced through C_tmp/locks, and where the boundary falls depends on
+the column's position in the sorted list. A token that lands in another
+block of its expert follows another reduction tree: same routing, another
+rounding. Upstream measured the same (A100, GPTQ int4: up to 4 BF16 ULP per
+element, 41 % of the elements of a call, #52525).
+Not the source, checked on the way: PLE disk offload (rows identical in
+the final traces; an earlier pair with differing row digests came from the
+first requests after a boot), the QSA indexer (logits differ only in
+columns beyond visible_blocks; persistent_topk and the tie fix give the
+same selection), the mrope kernel on an empty scratch buffer (garbage that
+nobody reads), int8 PP hop, the GDN and HC Triton kernels.
+
+## 4. What upstream knows (sweep of 2026-11-30, issues and PRs read)
+  #52525  Marlin MoE output depends on the within-expert token order from
+          moe_align_block_size - open since 2026-08-16, reproduced on A100.
+  #52532  "Canonicalize Marlin MoE token order": Python-only stable sort at
+          the Marlin call site - open draft (needs rebase). A commenter on
+          Qwen3.8-Flash-Next W4A16: bit-exact logprobs over 100-122k tokens,
+          about 2 % single-stream decode. This is what the fork branch ports.
+  #48032  "Make Marlin MoE route alignment deterministic": the CUDA-level
+          variant - open draft.
+  #54521  Qwen3.8-Flash-Next greedy decoding non-deterministic from
+          persistent_topk handing out output slots by atomicAdd order - open;
+          our fork's tie fix already sorts the selected rows, and the traces
+          show identical selections. #55122 (deterministic select) open.
+  #59764  Qwen3.6-35B-A3B (GDN + Triton MoE): a lone prompt bit-reproducible
+          there - consistent with Marlin MoE being the variable here.
+  #42960 / #48613 / #59764 / #27433: VLLM_BATCH_INVARIANT=1 fails closed for
+          GDN attention ("not supported for GDN_ATTN") and does not cover
+          Marlin MoE experts - that toggle of the original plan cannot work
+          on this model; the other two (int8 PP handoff, speculative config)
+          are deterministic operations by code and were dropped.
+  #62847  PLE host-staged rows: its own validation says the engine "is not
+          bit-deterministic here (two reference runs differ)".
+  #68337/#68338 (bf16 SSM state decode-vs-prefill drift) are a deterministic
+          precision effect, not run-to-run.
+
+## 5. The fix, prepared (fork branch, not merged, not in production)
+CT101 /root/src/vllm-jump/feat-marlin-order = branch jump/feat/marlin-moe-order
+off jump/develop 80e6dc034e:
+  vllm/model_executor/layers/fused_moe/experts/marlin_moe.py
+    canonical_token_order(): inside every expert's range of sorted_token_ids
+    the tokens ascending and the padding last, filler blocks after the
+    experts, blocks beyond the valid range untouched - one stable argsort on
+    an int64 key, no host sync (CUDA-graph safe). Applied in
+    fused_marlin_moe() after moe_align_block_size when
+    VLLM_MARLIN_MOE_CANONICAL_ORDER=1 (default off in code; the launcher
+    would set it, like QSA_CANONICAL). The batched variant is left alone
+    (not used by this model).
+  tests/models/qwen4_exp/test_marlin_moe_token_order.py: 11 CPU tests
+    against an explicit loop reference (random expert loads, block 8/16/32,
+    filler blocks, short expert_ids, idempotence, independence of the
+    arrival order) + 1 GPU test (skipped on CPU). 11 passed in the image
+    (jump-test.sh, CPU platform).
+  GPU: scripts/gpu_marlin_moe_determinism.py - the canonical order is one
+    admissible order; with the real shapes the kernel gives the same bits
+    for arrival order, frozen order and canonical order (M = 16/112/720,
+    30 calls each); scripts/gpu_marlin_moe_canonical_debug.py checks the
+    function against the loop reference on a real alignment.
+Not proven yet: that the model becomes bit-reproducible with it. In
+isolation the kernel was order-insensitive (section 2), so only the model
+can show the fix. To try it: a 20th bind in the launcher (the file) and
+MARLIN_MOE_CANONICAL_ORDER=1, one restart, nd_probe.py --sets shape,batch
+(expect "differ 0/N" and the copies in one batch identical), ab_run.sh for
+the price (about 2 % single-stream decode per #52532), one restart back.
+If differences remain, the trace is one command away: nd-trace-arm.sh with
+the branch's file bound.
+
+## 6. What this noise is and is not
+  - It is rounding: the output of every MoE layer moves by a few BF16 ULP
+    per element depending on the token order; 47 routed layers later the
+    logprobs of a cold re-read move by 0.04-0.28 nats on average and the
+    argmax at 1-15 % of the positions. No run is "more correct" than another;
+    needles, recall and acceptance are inside their own band (section 4 of
+    runs/ssm-fp32-ab-20261130.txt).
+  - It costs: reproducibility (the same prompt gives another answer at
+    temperature 0; greedy x2 is a coin flip), the floor of every accuracy
+    measurement on this rig (about 0.005 nats), and stable agent trajectories.
+  - After the fix: identical single requests should be bit-identical. What
+    stays is batch invariance - the same tokens computed in another batch
+    shape (another number of rows) still round differently (cuBLAS, GDN
+    chunking); upstream has no batch-invariant kernels for GDN or Marlin.
+
+## 7. Timeline (Moscow time)
+  01:51  start; prod idle on the standard config since 01:26
+  01:56-02:14  HTTP probes on prod (no restart): shape, length, batch, hist, converge
+  02:06-02:14  cuBLAS and Marlin MoE in throwaway containers
+  02:17  prod stopped, diagnostic stack (eager, tracer) boots; HTTP 200 at 02:20:55
+  02:17-03:35  six boots of the diagnostic stack while the tracer was fixed
+         (the server was serving in eager mode between them; each boot ~3.5 min down)
+  03:22  the inside-traced pair names op #568
+  03:35:24 restore launched; prod HTTP 200 at 03:38:51 (207 s)
+  03:47  fork branch with the fix; tests
+The plan the user approved was four restarts; this took eight (two launcher
+runs, six docker restarts of the diagnostic container) plus the restore.
+
+## 8. Tools (all in scripts/, installed in CT101 tools/ or runs/nd/)
+  nd_probe.py        the HTTP probes of section 1 (--sets shape,length,batch,hist,converge)
+  nd-trace-arm.sh    one diagnostic boot + probe + traces + first diff
+  nd_trace/          the tracer (nd_trace.py, sitecustomize.py, selftest.py)
+  nd_firstdiff.py    computational ops whose float output differs, in order
+  nd_fpdiff.py       first candidate for a differing tensor that is read (has blind spots, read with nd_firstdiff)
+  nd_diff.py         plain line diff of two traces (addresses dropped)
+  gpu_gemm_determinism.py, gpu_linear_determinism.py, gpu_marlin_moe_determinism.py,
+  gpu_marlin_moe_canonical_debug.py, gpu_determinism_check.py (plain matmul)
+Raw: CT101 runs/ssm-ab/nd-*.json|out, runs/nd/trace/*.txt (traces of the final
+inside-traced run), runs/nd/logs/.
+
+## 9. Method notes
+- Before any restart two HTTP probes had excluded everything launch-level and
+  history-dependent (batch of copies; 60 repeats). Worth doing first every
+  time: 25 seconds, zero downtime.
+- A throwaway container next to the server sees 3-7 GiB per GPU while the
+  server idles, less after an eager boot (GPU 2: 404 MB).
+- The tracer: hash whole tensors (a divergence starting in row 4 of 112 is
+  invisible in a 3-row digest), skip what nobody reads (aten.empty, the
+  stale content of a destination before copy_, views of the KV storage,
+  mrope on an empty buffer), and re-enter the mode inside custom ops
+  (MoERunner._forward_impl) - they are opaque otherwise.
+- The digests synchronise the device; a stream race would hide under them,
+  an order-dependent kernel does not. The noise did not hide.
+- Remote scripts through files; one launch script overwrote itself with
+  `cat > file` reading its own stdin (harmless, cost one round trip).

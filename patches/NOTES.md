@@ -95,6 +95,9 @@ Residual temp=0 nondeterminism (coherent rewordings only) remains and is NOT
 this defect: other sources (MoE alignment, MTP verify, batch-shape FP
 accumulation) — Morrowmake's determinism family for those lives in their
 fork's kernels and is not ported.
+2026-11-30: that residual noise is the Marlin MoE token order — see the last
+section of this file; the "numerically inert" claim above does not hold for
+the kernel of the current base.
 
 ## 5. DFlash 2 lane (2026-10-31, patches/qwen4exp-dflash2-target.diff)
 
@@ -683,3 +686,37 @@ Same commit, same reason (README catch-up from 2026-11-02 to 11-28):
 - scripts/run-qwen38fn.sh synced byte-for-byte with the rig's launcher: the
   repo copy was the 2026-11-02 one (default mtp4.yml, none of the ngram /
   parser / GDN-layer / config binds, still passing VLLM_CACHE_DIAG).
+
+## Marlin MoE token order — the source of the temp=0 non-reproducibility (2026-11-30)
+
+DEFECT: moe_align_block_size returns the tokens of an expert in the order its
+atomic ranks landed in (different for every call, 512 experts > 64), and the
+Marlin MoE kernel of the current base (csrc/moe/marlin_moe_wna16) splits the K
+reduction of an output tile by the tile's position in the sorted list: the
+same routing rounds differently every forward. Upstream: #52525 (open), fixes
+#52532 / #48032 (open drafts). On the production model an op-level trace of
+two identical cold prefills shows every tensor identical up to the GEMM1 of
+the second MoE block, where only sorted_token_ids differs and the output does
+(runs/nondeterminism-20261130.txt). Effect: identical cold requests differ at
+~98 % of the positions, mean |dlogprob| 0.04-0.28 nats, greedy x2 a coin flip.
+
+FIX (not merged, not in production): `marlin-moe-canonical-order.diff` = fork
+branch jump/feat/marlin-moe-order off jump/develop 80e6dc034e (worktree
+/root/src/vllm-jump/feat-marlin-order on CT101). In fused_marlin_moe(), after
+the alignment and behind VLLM_MARLIN_MOE_CANONICAL_ORDER=1 (off by default),
+the tokens of every expert are sorted (ascending, padding last; filler blocks
+after the experts, blocks beyond the valid range untouched): one stable
+argsort on an int64 key, no host sync. To try it on the model: add a 20th
+bind for vllm/model_executor/layers/fused_moe/experts/marlin_moe.py to the
+launcher, set the variable, restart, and run
+`python3 tools/nd_probe.py <tag> --sets shape,batch` (expect `differ 0`).
+
+VALIDATION: tests/models/qwen4_exp/test_marlin_moe_token_order.py, 11 CPU
+tests against an explicit loop reference (jump-test.sh in the image: 11
+passed; the fork suite 106 passed, qwen4_exp 146 passed). GPU
+(scripts/gpu_marlin_moe_determinism.py, real shapes, M = 16/112/720): the
+canonical order is one admissible order — the kernel returns the same bits
+for the arrival order, a frozen order and the canonical order. NOT shown in
+isolation: the order sensitivity itself (uniform and skewed random routing,
+30 calls, 1 distinct result) — only the model showed it, so only the model
+can show the fix.

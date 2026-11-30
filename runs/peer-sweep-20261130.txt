@@ -1,0 +1,49 @@
+# peer-sweep 2026-11-30 (sweep time 2026-11-29 21:10-21:45 UTC). One mover: g4bwy.
+# Nothing pulled. Their new base range carries #70349, which we do not run yet.
+
+## vLLM peers
+- g4bwy/qwen3.8-flash-next-cmp-170hx (4x CMP 170HX, PP=4, MTP-4, official FP8
+  checkpoint, --moe-backend humming): 83d73cb -> 6748d00, two commits on 11-29.
+  - f5bf883 "Rebase onto 1687c2e0aa (dev345)": base 6beda2a3ab -> 1687c2e0aa
+    (11-29 main, wheel banner 0.34.1rc1.dev345), +60 commits. ONE conflict, their
+    patch 9 (Mamba checkpoint block pin): #70289 renamed
+    get_prefill_checkpoint_alignment -> get_cache_checkpoint_alignment and added a
+    SECOND reader get_kv_cache_checkpoint_alignment() (gdn_attn / mamba_attn /
+    linear_attn + MambaBase.get_kv_cache_config). A literal re-apply would have
+    half-worked; they moved the veto into the shared
+    _get_mamba_checkpoint_alignment_info(). Patches 1-8 clean. -> For us: no fork
+    file touches the alignment interface (the fork's KV work is block_pool.py +
+    scheduler.py), and merge-tree over the same range is clean.
+  - Their CPU gate under CUDA_VISIBLE_DEVICES="" now fails ~113 GPU-hard-require
+    tests on BOTH trees (new parametrizations + 12aa0b19f8's test rewrite); they
+    switched the gate to tree parity. We run the suites inside the test image with
+    VLLM_TARGET_DEVICE=cpu and compare failing-id sets - same idea, keep it.
+  - 6748d00 "dev354 certified": all gates pass on the first live boot - NCCL PP
+    transport, groups (3232 x5, 8), pool 5,340,298 unchanged, 0 errors. Needles 9/9
+    "no NaN with FP8-Q QSA math live" (#70349). Window 4.998. Cold median-of-3:
+    TTFT 66.86 s (fastest they logged; 67.7 on dev294), in-rate 13.71-13.74k tok/s,
+    match 100 x3. n7 (long context, multi-stream): first draw sust 736.9 / acc 3.72
+    / match 79, below their 815-880 band; second draw on fresh salt 811 / 4.45 /
+    95. Verdict there: "737 was a draw", rule changed to medians of >= 2 draws.
+    -> For us: the only Ampere evidence on #70349 is 1 low of 2 on a long-context
+    probe. At our rebase run the long-context gates >= 2-3 times, or keep BF16 Q on
+    sm80 (runs/upstream-sweep-20261130.txt, headline 2).
+  - Their boot watch for the same range, taken: 1687c2e0aa is launch packing only
+    (no alignment / arithmetic change); csrc changes in the range (fused GDN MTP
+    verify windows 70b67cf805, HC kernels) only arrive with a wheel rebuild - for
+    us: a NEW IMAGE is needed for the v0.34.1 rebase, the current
+    vllm-jump-test:70b67cf8 carries the old .so files.
+  - Telemetry: "peaks 324-367 W vs 200 W cap (standing sensor question)" - the
+    same CMP power-cap behaviour we measured (345-368 W, 0 cap events).
+  - Their flags as of 6748d00: --pipeline-parallel-size 4, --moe-backend humming,
+    --kv-cache-dtype fp8, --block-size 1616 (pinned 3232), --prefix-match-unit 16,
+    --prefix-cache-retention-interval 12928, --max-num-batched-tokens 9728.
+  - "Absorption pickaxe: 0 hits ... draft-vocab program still unmerged upstream":
+    #69287 (reduced-vocabulary draft head) is still open; our shelved
+    draft-vocab idea has not landed anywhere.
+
+## Verdict
+One peer moved, by a rebase onto the same 11-29 main that is one #70349 away from
+ours. Nothing to take: their nine patches are their own lane (FP8 checkpoint,
+PP=4, block pin), and the facts worth having - #70349's first Ampere draw, the
+#70289 rename, the new-image requirement - are in upstream-sweep-20261130.txt.

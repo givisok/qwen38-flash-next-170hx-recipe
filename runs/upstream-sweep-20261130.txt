@@ -1,0 +1,139 @@
+# Sweep 2026-11-30 (sweep time 2026-11-29 21:10-21:45 UTC = 11-30 00:10-00:45 MSK;
+# 1.5-day delta, a weekend). No release: v0.34.1rc0 is still the newest tag. Nothing
+# pulled, prod untouched (on main 70b67cf805 + jump/develop 80e6dc034e, HTTP 200,
+# A100 at 250 W). One item in the 27 new main commits touches our lane: #70349, FP8 Q
+# for QSA with an FP8 KV cache. It is NOT in the prod base and will arrive with the
+# v0.34.1 rebase. On sm80 it is a precision cost with no speed to gain.
+
+## Headlines
+1. RELEASE: nothing new. Newest tag = v0.34.1rc0 (f2f9edcac3, 2026-11-24 14:01 UTC),
+   6.3 days old; latest release object = v0.34.0; no releases/v0.34.1 branch. The two
+   previous cycles went rc0 -> final in 5.6 days (v0.33.0: 10-26 -> 11-01) and 7.4 days
+   (v0.34.0: 11-08 -> 11-16), so by rhythm the tag is due now; the weekend passed
+   without it. Main at sweep = 6d779a4ff1 (2026-11-29 14:02 UTC): 27 commits past the
+   prod base 70b67cf805 (11-28 05:21 UTC), 21 past the 11-28 sweep point 8a60de0605.
+   Main's version line is 0.34.1rc1.devNNN (g4bwy's wheel: dev345 for 1687c2e0aa).
+2. #70349 "Use FP8 Q for QSA attention with an FP8 KV cache" (12aa0b19f8, merged
+   11-28 09:53 UTC, 4.5 h after our base commit). Exactly our config
+   (kv-cache-dtype fp8_e4m3). What it does: qsa_prepare stores the QSA query as e4m3
+   with unit scale, q_dtype = fp8 whenever the cache is uint8 - no opt-out; prefill
+   and decode.
+   - ON sm80 THERE IS NO FP8 MMA. By the code (nobody measured Ampere upstream:
+     B300/H200/RTX PRO 6000 only): Q is rounded bf16 -> e4m3 (3 mantissa bits instead
+     of 8), passed as raw bytes, upcast back to fp16 inside the Triton kernel
+     (`if query.dtype == tl.uint8: query = _maybe_dequant(query)`), K dequantized to
+     fp16 to match, the same dot as before. Same FLOPs, less precision in Q.
+   - Upstream's own numbers: per-layer output error 1.15-2.04 % -> 1.28-2.20 % on top
+     of the FP8 cache, MRCR -0.011 +/- 0.007; "parity or faster (1.1-1.4x at larger
+     batches)" measured on cards that do have FP8 MMA.
+   - First Ampere data point (g4bwy, dev354 = main 1687c2e0aa + 9 patches, 4x CMP
+     170HX PP=4, FP8 checkpoint): boots, needles 9/9 "no NaN with FP8-Q QSA math
+     live". Their long-context multi-stream probe n7 came out LOW on the first draw
+     (sust 736.9 / acceptance 3.72 / match 79 against a 815-880 band), normal on the
+     second (811 / 4.45 / 95); they called the first a draw and moved their rule to
+     "medians of >= 2 draws". Two draws do not separate a fluke from a 1-in-2 rate.
+   - OUR FORK MERGES CLEAN over it: `git merge-tree --write-tree --merge-base=
+     70b67cf805 jump/develop <commit>` gives tree 8e8ac63d97 for #70349 alone and
+     6da02fcd83 for the whole origin/main (27 commits), no conflicts. The fork does
+     not touch the five files (#70349: nvidia/qsa.py, ops/qsa.py, ops/qsa_fp8.py,
+     ops/qsa_flashinfer.py, ops/qsa_prepare.py; fork: qsa_indexer.py,
+     qsa_topk_tiefix.py, mtp.py, model.py, draft_head.py, precision.py, pp_hop.py).
+     Semantic check still owed at the rebase: the fork's draft QSA KV-scale remap
+     lives in mtp.py/model.py, and #70349 moves the scale folding into the kernels
+     (prefill path now reads layer._k_scale_float / _v_scale_float itself).
+   -> AT THE REBASE (whenever v0.34.1 is tagged): the long-context gates with >= 2-3
+     draws each - needle_1m, logprobs by position band, recall - against
+      trial-new-20261129T124815Z / prod-jump. If they drift: a small branch that keeps
+      BF16 Q below sm_89 (q_dtype stays bf16 when the device is < 8.9, and the kernel
+      keeps `.to(query.dtype)` for a bf16 Q over a uint8 cache: 2 hunks in ops/qsa.py
+      + 1 in nvidia/qsa.py). Not written yet - CPU-only work, no downtime, on request.
+3. The other 26 commits: #70329 (HC up-gate kernel: SM100 .cu + a PDL-only Triton
+   trigger, sm80 untouched), #65182 (Mamba2 builders; the one shared buffer it adds
+   is created for any hybrid with prefix caching + spec decode, only Mamba2 builders
+   read it), #69244 (Bailing linear attention), the rest ROCm / multimodal / DSv4.1 /
+   CPU / CI / recipes. Nothing for the rig; no reason to restart prod for them.
+4. #70469 "Support internal checkpoints in non-final align-mode prefill chunks" (the
+   PR that would let the PP microbatch cap arm for hybrids = the turn-TTFT lever on
+   PP=3): still a DRAFT, one commit 9a9df3561b from 11-27, no code change since.
+   11-28 mergify: conflicts with main (label needs-rebase). 11-29: a third-party data
+   point on Kimi-Linear-48B (H100 TP2, Triton KDA) - it works there, but the first
+   sibling after a long shared prefix only hits when
+   --prefix-cache-retention-interval is set (default 0 keeps almost nothing; ours is
+   17280) and --enable-mamba-shared-prefix-checkpoint is on. Zero reviews,
+   mergeable_state dirty. Not in v0.34.1.
+5. #67590 RecoverSSM for Qwen GDN: rebased onto main 11-26, but its PP guard now
+   reads "pipeline parallelism works only for Qwen GDN RecoverSSM with prefix
+   caching off". Our PP=3 + prefix caching cannot use it as designed. Watch item
+   closed for this rig unless the guard changes.
+
+## Tracked (no motion)
+#60615 ngram_lookup draft (stale since 10-16), #67164 hermes JSON (11-12), #67427
+skip parsing without tools (11-15), #52244 (11-12), #67547 SWA fine-grained hits
+(11-26), #67198 (11-26), #67594 draft (11-17), #56295 (11-09): all OPEN -> the
+fork diff does not shrink; our ports stay ours. #69638 detokenizer quadratic
+output: OPEN, no motion since 11-25. lm_head family: #69177 (11-28), #69434,
+#69574, #70079, #69287 all OPEN. #70426, #69020, #70439: N/A as before.
+
+## New open PRs read this sweep (none to pull today)
+- #63361 "Reuse tokenized text across session turns" (opt-in, keyed by the existing
+  session_id field; RFC #63359). Frontend CPU per request -25 %, time to first
+  output -19.7 % on growing 16K-35K histories (Qwen3-0.6B on a 3090, i.e. almost
+  all frontend). This is the first upstream item aimed at our per-turn floor (the
+  new base fits 0.54 s + 0.081 ms/token; agent turns 2-6 take 0.48-0.59 s). Needs
+  clients to send session_id. Mergeable, CI unstable, no maintainer review yet.
+  WATCH.
+- #66792 "Exact Triton top-k/top-p kernel, ~3x faster": SM80+, measured on A100
+  (112/112 cases faster, kernel time -66 %). Runs on every verify step when any
+  request uses top-k/top-p. Worst case -68 us per call over their cases (8-2048
+  rows) -> well under 1 % of a solo step (order 10-20 ms); more under load. In
+  real review (mgoin, njhill, tomasruizt; 33 commits). Rides a jump when merged.
+- #66787 "Capture Qwen4Exp auxiliary states for PP speculative decoding": the
+  target-side half of #56088, i.e. the road back for the DFlash lane on the new
+  base with PP. Their full-model run was on 2x CMP 170HX, PP 26/22: two requests
+  served, 212/897 and 234/831 drafted tokens accepted (~25 %). Early; watch.
+- #69318 "Prefer Humming over Marlin for int4 group-128 on SM80" (A100: prefill
+  +18-20 %, mixed +11-12 % on Qwen3-8B dense; MoE unchanged): our experts are
+  AWQ g32 and MoE - not covered. N/A.
+- #70254 "Export Triton prefill checkpoints inside a kernel chunk" (the Triton
+  GDN path = sm80; Qwen3.5-4B on an A6000: TTFT -16 % at c=1 with
+  --prefix-match-unit 16): only pays when a prefix hit or checkpoint lands off
+  the kernel's 64-token chunk. We do run --prefix-match-unit 16, but our hits end
+  on 1728-token block boundaries, which are on the chunk grid. N/A today.
+- #68337 "Default the Mamba ssm state cache to float32": the evidence is Mamba2
+  (Falcon-H1: bf16 state drifts decode from prefill with position); "Gated
+  DeltaNet and KDA states are unchanged". Not our GDN bf16 state. N/A.
+- #68633 "TRITON_MLA_SPARSE backend and Triton MQA logits fallback for SM80+ DSA":
+  the Ampere path for DeepSeek sparse attention (DeepSeek-V3.2 / GLM-5 class,
+  kv_lora_rank 512). Not qwen38; a re-check trigger for the ERNIE / GLM track.
+- #58851 cross-group metadata sharing: its own table has Qwen3.8-Flash-Next-FP8
+  TP2/MTP at -0.06 % [-1.40, +1.30] with CUDA API calls per step unchanged. N/A.
+- #63934 / #70587 (scheduler fast paths): scoped to pure FullAttention/SWA
+  layouts, hybrids keep the old path. N/A. #69923 (metadata without the H2D copy
+  engine): P/D with KV connectors; -0.58..+0.33 % without. N/A. #70278 cache
+  reset without developer mode (our /reset_prefix_cache 404): opt-in convenience
+  for the test kit only. #68358 detokenizer drops a trailing U+FFFD / lone byte at
+  finish: edge case, rides a jump. #62878 hybrid decode preemption under KV
+  pressure: 148-block pools, we run 18 % of 8.5M. N/A.
+
+## Method (additions)
+- The searches that work for "what is new in our lane" (search API, 10/min,
+  20 s apart after a 403): `is:pr updated:>=<date>` with mamba; gdn OR "gated
+  delta" OR kda; qwen4exp OR qwen4_exp; "pipeline parallel" OR microbatch; sm80 OR
+  ampere OR a100 OR marlin; engram OR ple OR hybrid OR "prefix caching";
+  "async scheduling" OR detokenizer OR tokenizer OR "chunked prefill"; and
+  `created:>=<date> qwen OR flash OR next` for brand-new PRs. Search items carry
+  the body -> read bodies offline from the saved JSON before spending core budget
+  (60/h) on commit lists and comments.
+- `git merge-tree --write-tree --merge-base=<base> <ours> <theirs>` in the blobless
+  clone answers "does the fork survive the new main" in one call per target, no
+  worktree; blobs lazy-fetch by git protocol, no API quota.
+- tools in /home/givis/Projects/vllm/sweep-20261130/tools: prs.py (tracked status),
+  search.py, body.py (offline bodies), commits.py + show.py.
+
+## Verdict
+No tag, so the rebase waits. Nothing in the 27 new commits is worth a restart; the
+one that touches us (#70349) is a reason to prepare, not to move: on Ampere it only
+costs precision, and the first peer long-context probe under it was 1 low of 2.
+The fork is textually clean over the whole new main, so when v0.34.1 is tagged the
+rebase is a rebuild + gates; budget >= 2-3 draws on the long-context gates and keep
+the BF16-Q-on-sm80 branch as the fallback. Prod unchanged; no tag.

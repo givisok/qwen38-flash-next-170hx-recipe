@@ -1,0 +1,160 @@
+# ssm-fp32-ab 2026-11-30: GDN SSM state float32 against the production bfloat16
+# (user: "давай Состояние linear-attention (SSM) попробуем. Кеш точно оставляем fp8").
+# VERDICT: NOT ADOPTED. On this stack the state dtype makes no measurable
+# difference to accuracy - the decode-vs-prefill discrepancy is the stack's own
+# run-to-run noise in both arms - while float32 costs 7.4 % of the KV pool and
+# doubles the cache block (turn TTFT +29 % / +33 % on short agent turns).
+# Production is back on the bfloat16 config (HTTP 200 since 01:29:36 MSK).
+#
+# Side finding, larger than the question asked: identical cold requests are NOT
+# reproducible on this stack with EITHER dtype (5 of 6 prompts diverge within
+# the first 0-75 tokens; two identical cold prefills disagree on top-1 at 2-3 %
+# of positions). The cards and plain GEMMs are bit-reproducible, so the source
+# is inside the model's forward path and is not found.
+
+## What was tried
+One line of the production config:
+   mamba-ssm-cache-dtype: bfloat16   ->  float32
+(configs/jump-1m-fp8-ssmfp32-mtp4-ngram.yml; the model's own config says
+mamba_ssm_dtype='float32' and the server warns at every bf16 boot). Everything
+else identical: image vllm-jump-test:70b67cf8, fork jump/develop 80e6dc034e,
+kernel 7.0.14-31-z2p-pve, A100 at 250 W, KV cache fp8.
+
+## Arms (Moscow time; each arm = ab_run ladder,conc,cold,logprob,contention x3
+## + std_battery + sd_bench 1 4 + needle_1m, then ab_turns, ab_recall, ssm_drift)
+  A  bf16, production server, no restart        00:35:20 -> 00:56:18   ssm-bf16-A-20261129T213520Z
+  B  float32, restart 00:56:48, HTTP 200 at 01:01:16 (268 s)
+                                               01:02:36 -> 01:23:28   ssm-fp32-B-20261129T220236Z
+  A2 bf16, production config, restart 01:26:05, HTTP 200 at 01:29:36 (211 s)
+     probes only (determinism, drift)          01:35:33 -> 01:40:18   ssm-bf16-A2-20261129T223735Z
+PLE 100 % in every arm (autowarm finished 01:30:53 after the last restart).
+Two restarts, 8 min of downtime in total.
+
+## 1. Boot on float32: the cache block doubles
+   INFO Setting attention block size to 3456 tokens to ensure that attention page size is >= mamba page size.
+   INFO Padding mamba page size by 7.60% to ensure that mamba page size and attention page size are exactly equal.
+   kv cache group sizes (3456, 3456, 3456, 3456, 8, 3456)      [prod: (1728, 1728, 1728, 1728, 8, 1728)]
+   GPU KV cache size: 7,865,894 tokens, 7.50x                   [prod: 8,499,071 tokens, 8.11x]  = -7.4 %
+   Available KV cache memory 43.7 GiB [45.16]; init engine 82 s; no dtype warning; 0 Traceback.
+Why (vllm/platforms/interface.py, the default hook): the attention page (block
+tokens x bytes/token) must be >= the Mamba page (state bytes of the largest
+Mamba group per block). The fp32 state doubles that page, it no longer fits
+under 1728 tokens, and the hook lifts the block to 3456 for every group. With
+prefix caching on, mamba_block_size = block_size, so prefix-cache hits and the
+decode-boundary states land on 3456-token boundaries instead of 1728.
+
+## 2. Accuracy: no measurable difference
+### 2a. Drift probe (scripts/ssm_drift.py): decode logprobs of greedy output against a
+cold re-read of exactly those token ids (cache_salt), per prompt; "noise" = two
+salted re-reads of the same tokens against each other.
+mean |decode - prefill| in nats (noise) | share of positions where the prefill's top-1 differs
+from the decoded token (noise)
+             A  bf16                 A2 bf16 (2nd boot)      B  float32
+ code-a    0.0144 (0.0153) 0.4 % (0.9 %)                     0.0072 (0.0065) 0.2 % (0.1 %)
+ code-b    0.0131 (0.0115) 0.6 % (0.6 %)   0.0122 (0.0127) 0.6 % (0.6 %)   0.0245 (0.0240) 1.5 % (1.4 %)
+ code-c    0.0666 (0.0558) 4.5 % (3.9 %)   0.0115 (0.0100) 0.7 % (0.7 %)   0.0183 (0.0163) 0.9 % (1.0 %)
+ prose-a   0.0427 (0.0392) 2.4 % (3.0 %)   0.1501 (0.1324) 8.1 % (8.1 %)   0.1657 (0.1352) 9.9 % (11.6 %)
+ prose-b   0.0181 (0.0152) 0.9 % (0.9 %)   0.0106 (0.0093) 0.4 % (0.5 %)   0.0175 (0.0147) 0.7 % (0.8 %)
+ ru-a      0.0777 (0.0723) 4.8 % (4.9 %)   0.0559 (0.0495) 3.8 % (3.7 %)   0.0055 (0.0052) 0.2 % (0.2 %)
+ pooled    0.0388 (0.0349) 2.3 % (2.3 %)                       0.0398 (0.0336) 2.2 % (2.5 %)
+ long 12k  0.0249 (0.0224) 1.5 % (1.4 %)   0.0583 (0.0525) 3.4 % (3.3 %)   0.0546 (0.0511) 3.4 % (3.1 %)
+   - In every prompt of every arm the decode-vs-prefill gap equals the noise.
+     The number is a property of the text region (0.001 in predictable code,
+     0.15 in Russian prose), not of the dtype.
+   - No accumulation with decode steps in bf16: long-code, arm A, bands by
+     decode step: 0-6144  0.029-0.074 (noise 0.027-0.061); 6144-12288
+     0.0002-0.0022 (noise 0.0002-0.0023). After 12k bf16-rounded steps the
+     decode still matches a cold prefill to 0.001-0.002 nats where the text is
+     predictable. The Mamba2 effect of #68337/#68338 (0.084 nats at 2-4k) would
+     have been 10x above this; for GDN on this stack it is below ~0.01.
+   - Systematic part: decode rates its own tokens higher than the prefill does
+     (+0.003..+0.07 nats per prompt) in BOTH arms - the selection effect of
+     two different kernels plus the noise, not the state dtype.
+   - Sensitivity: an effect of ~0.005 nats would be visible; none is.
+### 2b. Standard gates, same tokens in both arms
+   needle_1m        18/18 PASS both; cold 1M 68.8 s vs 68.6 s
+   logprob gate     ~24k text: mean logprob -2.5455 -> -2.5647, |d| mean 0.097, top-1 flips 4040/29040 = 13.9 %
+                    ~6k  text: -2.8386 -> -2.8952, |d| mean 0.209, flips 1242/7469 = 16.6 %
+                    = the stack's own resend band (11-29 record: 0.181/0.094, 16.5/12.9 %)
+   recall gate      A: resume (28 ok, 0 halluc, 2 miss), cold (24, 0, 6); FIRST/LAST 6/6 and 6/6
+                    B: resume (36, 0, 0), cold (30, 0, 6); FIRST/LAST 6/6 and 5/6; gate passes both
+   acceptance       std_battery 67.5 % -> 67.7 %, emitted/step 3.70 -> 3.71
+   needle 64k       found both
+
+## 3. Price of float32
+   turn TTFT (ladder, cached 74k prefix, medians)   A bf16   B fp32
+      tail   250 new tok      652 / 2380            0.459    0.594   +29.4 %
+      tail  1728 new tok     2508 / 4236            0.604    0.805   +33.3 %
+      tail  3456 new tok     4473 / 6201            0.853    0.915    +7.2 %
+      tail  5184 new tok     6676 / 8404            1.204    1.345   +11.7 %
+      tail  6912 new tok     9287 / 11015           1.388    1.441    +3.8 %
+      tail  8192 new tok    10101 / 11829           1.482    1.535    +3.6 %
+      tail 10368 new tok    13021 / 14749           1.609    1.798   +11.8 %
+      tail 13824 new tok    17014 / 18742           1.961    2.004    +2.2 %
+      tail 20736 new tok    25612 / 27340           2.495    2.569    +3.0 %
+      fit: 0.539 s + 0.081 ms/token -> 0.525 s + 0.080 ms/token (same rate; the loss is ~1700 more
+      tokens re-prefilled per turn because hits land on 3456 instead of 1728)
+   6-turn conversation (new user message 1.3-2.4k tokens per turn): turns 2-6 at 0.52-0.61 s
+      both - unchanged where each turn brings more than a block of new tokens
+   parallel turns     N=4 all-served 2.796 -> 2.956 s; N=8 4.861 -> 4.315 s (the usual wide spread)
+   cold prefill      10.5k / 15.8k / 17.6k / 17.3k tok/s - identical (0.0 +-0.4 %)
+   contention        decode A 24.9 -> 25.8 s, max gap 0.35 -> 0.45 s, prefill B TTFT 22.2 -> 23.2 s
+   solo decode       sd_bench 220.7/176.6/254.3 -> 218.1/165.8/252.9 tok/s (-1..-6 %);
+                    std_battery py 171.4 -> 162.8, rust 199.6 -> 195.4, edit 199.5 -> 197.3, sql 293.6 -> 301.8
+   KV pool           8,499,071 -> 7,865,894 tokens (-7.4 %), 8.11x -> 7.50x of the 1M context
+
+## 4. Side finding: identical requests are not reproducible (both dtypes)
+scripts/ssm_determinism.py: the same prompt generated greedily several times.
+   B float32: cold vs cold  identical 0 of 6 (diverge at token 1, 36, 16, 0, 36, 2)
+              cold vs warm  identical 0 of 6 (warm = seed served from the prefix cache)
+   A2 bf16:   cold vs cold  identical 1 of 6 (diverge at 49, 30, 0, 0, 2); unsalted repeats 1 of 6
+   mean |dlogprob| over the common prefixes 0.001-0.10 nats.
+   - Two identical COLD prefills of one text disagree on top-1 at 2-3 % of
+     positions overall (the "noise" column above), and by 0.001-0.003 nats even
+     in the quiet regions - never 0.
+   - std_battery's "GREEDY x2 byte-identical" is one prompt: True on arm A,
+     False on arm B (1174 vs 1173 chars) - a coin flip on this stack, not a gate.
+   - Not the hardware and not cuBLAS: scripts/gpu_determinism_check.py in a
+     throwaway container next to prod, the same BF16 matmul 30 times:
+     CMP0 and CMP1 (5x2560x248320, 5x2560x24576, 1728x2560x24576, 720x2560x32768)
+     and the A100 (the two 5-row shapes): 1 distinct result of 30 each, max rel
+     error vs fp32 2.1e-3..4.0e-3. No atomics in the model's own kernels
+     (qwen4_exp/nvidia, gdn, FLA ops); Marlin's atomic split-K is off
+     (VLLM_MARLIN_USE_ATOMIC_ADD unset).
+   - Source NOT found. It sits in the model's forward path and it is larger
+     than every dtype effect measured here; it also sets the floor (about 0.005
+     nats) below which this rig cannot resolve an accuracy change.
+     To bisect, one restart each (4.5 min) + this probe (2 min):
+       PP_INT8_HOP=0 ./run-qwen38fn-jump.sh            int8 PP handoff off
+       speculative-config removed                       no MTP / ngram in the step
+       VLLM_BATCH_INVARIANT=1                          deterministic kernel set (slow)
+       VLLM_MIXED_PREFILL_CHUNK=0                       unbounded prefill chunks
+
+## Verdict
+Keep bfloat16 (what production already runs): the float32 state buys nothing
+measurable here and costs the cache granularity plus 7.4 % of the pool. The
+warning "model specifies mamba_ssm_dtype='float32'" can stay. The thing worth
+the next investigation is section 4.
+
+## Method notes
+- Tripwire 00:38:16 MSK "ALERT err=2": both ERROR lines are HTTP 404s "The model
+  `Qwen 3.9 Flash Next` does not exist. Valid aliases: qwen3.8" from a client on
+  the LAN (<lan-client-ip>, /v1/chat/completions and /v1/responses at 00:45 MSK) -
+  a wrong model name in some client of the user's, not an engine error and not
+  from these probes (they run inside CT 101, behind its docker bridge
+  <ct-bridge-gateway>). 01:38 line: OK.
+- scripts/switch-config.sh <yml>: relaunch the new stack with another stack yml,
+  poll /v1/models through python (the key never on a command line), fall back to
+  the production config if the experiment does not serve. 211-268 s a switch.
+- scripts/ssm-ab-arm.sh <tag> <yml> [full|drift]: one arm, detached; marks in
+  runs/ssm-ab/<tag>.status.
+- cache_salt keys the prefix hash: a request with a salt never hits entries
+  written without one, so "warm" repeats must be unsalted and must follow an
+  unsalted run of the same prompt (A2's repeats were all cold for that reason).
+- A one-off container next to the serving one sees only 3-7 GiB free per GPU
+  (the serving process holds the rest in its allocator): keep side tests small.
+- Remote scripts always through a file (`pct exec 101 -- bash -s < file`): a
+  grep pattern with a pipe inside nested quotes broke under zsh. A typo in the
+  arm driver ($Yml under set -u) killed the first launch before anything ran.
+- Raw outputs: CT101 /root/qwen38fn/runs/ssm-ab/*.out|*.status|*.json and
+  runs/mnbt-ab/ssm-*-{A,B}-*.log|json.
