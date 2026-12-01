@@ -741,7 +741,9 @@ passed / 250 skipped, fork-interp 57 passed / 2 skipped.
 `marlin-moe-canonical-order.diff` = the whole branch (three commits) against
 jump/develop 80e6dc034e - what production ran until 854442b5d3. `jump-increment-20261129.diff`
 was regenerated for that tree (35 files, +4,087/-103); since the #58449 merge
-(next section) it is the tree 5140704101 (37 files, +4,255/-119).
+(next section) it is the tree 5140704101 (37 files, +4,255/-119); since the
+#70750 kernel on sm80 (two sections down) the tree 559a9d300e (41 files,
++4,776/-119).
 
 VALIDATION: tests/models/qwen4_exp/test_marlin_moe_token_order.py: 11 CPU
 tests of the argsort reference against an explicit loop reference, 10 of the
@@ -831,3 +833,73 @@ the rig as runs/nd/run-qwen38fn-jump.sh.before-qsa-draft-meta), put the
 develop worktree on `jump/prod-marlin-order-20261130` (= 854442b5d3), one
 restart. At the v0.34.1 rebase the commit is already in the base: the branch
 then becomes empty and is dropped from BRANCHES.
+
+## The fused small-M HC kernel taken on sm80 — upstream #70750 with a capability override (2026-12-01)
+
+`upstream-70750-hc-small-m-sm80.diff` = branch `jump/feat/hc-small-m-sm80` @
+ecc7229886 on CT 101 (= jump/base + one commit; worktree
+/root/src/vllm-jump/feat-hc-sm80), merged `--no-ff` into `jump/develop`:
+5140704101 -> 559a9d300e. Four files, +521: the kernel file
+vllm/models/qwen4_exp/nvidia/ops/cute_dsl/hc_up_gate_mix_small_m.py verbatim
+from upstream main 55298a8a22 (merged as #70750 on 2026-12-01 05:21 UTC), its
+support rule `hc_up_gate_mix_small_m_supported` verbatim in ops/hc.py, the
+dispatch in hyperconnection.py (+33), and
+tests/models/qwen4_exp/test_hc_small_m_sm80.py. IN PRODUCTION since
+2026-12-01 20:22 MSK as the launcher's 22nd-24th binds (hyperconnection.py,
+ops/hc.py, the kernel file; 24 in all, rig copy sha256 646ef8401485fa17). There
+is no env switch: the bind is the change. Record:
+runs/hc-small-m-trial-20261201.txt; the bench behind it:
+runs/hc-small-m-sm80-20261201.txt.
+
+WHY: upstream dispatches the kernel on SM90 and SM100 only. On the rig's sm80
+cards it runs, and at M = 5 (one request's MTP-4 verification rows) it does the
+HC up-projection GEMM and the gate mix in 6.06 us against 10.19 us for the
+unfused pair prod ran (F.linear + the hc_gate_mix Triton kernel): -199 us per
+48-layer verification step, about 1 %, and one Triton launch less per layer.
+
+WHAT: `GatedResidual.__init__` takes the support rule (capability >= 80,
+hc_count 4, rank % 32 == 0, width % 64 == 0, bf16/fp16; off under
+VLLM_BATCH_INVARIANT) and registers the kernel's warmup on capability 80, so
+the CuTe DSL JIT lands in the boot's warmup (0.5 s per worker with the compile
+key cached; the 5 s of the bench was the first-ever compile). `_up_gate_mix`
+gains one branch before the unfused fallback: capability 80, the rule, a plain
+ReplicatedLinear (no LoRA), rows <= 16 -> the fused kernel. Upstream's own
+SM90/SM100 dispatch is untouched, as is the base's `hc_up_gate_mix` kernel
+ahead of it in the chain (not supported on sm80). Above 16 rows the fused
+kernel loses its advantage (M = 32: 10.04 vs 10.08 us), hence the cut.
+
+MEASURED: on the serving step the gain is NOT resolved - ms per verification
+step 19.63 -> 19.59 (-0.2 %, the arms' ranges 19.16-19.78 and 18.83-19.72
+overlap; the old build's two sessions gave 19.46 and 19.63). tok/s medians
+code 226.05 -> 228.60, prose 174.30 -> 173.35, structured 257.30 -> 268.90
+(content-driven: the continuation changed). Battery acceptance 69.2 -> 69.0 %
+(3.77 -> 3.76 per step), N=6 658 -> 641 tok/s (old build 643-658), cold 32k
+TTFT 3.43/3.45 -> 3.43/3.41 s, KV pool 8,495,773 unchanged, needle_1m 18/18,
+`differ 0`, greedy x2 identical. Kept: nothing regressed and the op is the more
+accurate one (0.045 % of fp32 against the unfused path's 0.047 %); the price
+is that the forward differs from the previous build in the low bits where the
+kernel runs - every decode row and the last n mod 16 rows of a prompt (the
+scheduler leaves <= 15 rows for the second prefill chunk). The cross-build
+prompt-logprob compare showed exactly those positions (13,164/13,290 equal;
+code-a 720 rows and code-c 672 rows: 0, their lengths are multiples of 16) and
+nothing else; the battery's greedy texts: edit and sql identical across builds,
+py and rust diverge at char 121/131, both coherent.
+
+VALIDATED: GPU, tests/models/qwen4_exp/test_hc_small_m_sm80.py on a rig CMP
+170HX (GPU 1, scripts/hc-gputest.sh): 25 passed in 24 s - kernel vs unfused for
+M in {1,5,9,16,17,32,64} x two shapes, dispatch by capability and M, the
+support rule, batch-invariant and LoRA keep the unfused path. CPU 11 passed /
+14 skipped. CPU suites on the merge tree against the serving tree in the same
+session: qwen4exp 157/267 vs 146/253 (+11/+14 = the new file), fork, fork-interp
+and config with the same failing ids on both trees (HF downloads and the
+interpreter's ngram_gpu tests, none in the changed files). lint clean, the
+kernel file byte-identical to upstream's.
+
+ROLLBACK: put back runs/nd/run-qwen38fn-jump.sh.before-hc-sm80 (5ca3e026f078b00e)
+as /root/qwen38fn/run-qwen38fn-jump.sh and restart once - the previous launcher
+binds none of the three files, so the image's own hyperconnection.py and
+ops/hc.py (no dispatch) serve again whatever the worktree holds. Not the new
+launcher on the old worktree (`jump/prod-qsa-draft-meta-20261130` lacks the
+kernel file the 24th bind points at: an empty directory and a crash at import).
+At the v0.34.1 rebase the kernel file arrives from upstream and only the two
+capability conditions and the rule stay ours.

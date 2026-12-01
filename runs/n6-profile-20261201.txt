@@ -1,0 +1,103 @@
+# N=6 on the running server: draft acceptance and a py-spy profile - 2026-12-01
+# 16:24-16:28 UTC = 19:24-19:28 MSK. User: "давай дальше замеры" (the two
+# no-restart checks offered with sweep No.3/4). Prod = main 70b67cf805 +
+# jump/develop 5140704101, up since 11-30 12:12 MSK; nothing restarted (HTTP 200,
+# 0 errors after each check). Both checks ran in a quiet window (all GPUs < 70 W
+# before the start).
+#
+# ANSWER 1 (acceptance): the drafter is at least as good as before #58449 - the
+# 2.87 tokens/step seen on real traffic was the context depth, as suspected.
+#   solo battery   69.1 % accepted, 3.76 tokens/step   (old code 11-30: 67.8 %, 3.71)
+#   N=6 aggregate  66.6 % accepted, 3.66 tokens/step   (old code 11-30: 67.8 %, 3.71)
+#   N=6 aggregate  643 tok/s                            (old code 11-30: 593, +8.4 %)
+#
+# ANSWER 2 (what binds the parallel step): the GPU time of the serial
+# three-stage relay, not any stage's host work. The engine step is 30.2 ms at
+# N=6 against 19.46 ms solo; the MoE alone is ~20 ms of it (431 us per layer at
+# M = 30 from the Humming bench, 48 layers). The hosts have slack: PP1's main
+# thread is blocked 70 % of the step, PP2's 63 %, PP0's 56 %, and PP0's share of
+# real host work (13 ms per step: attention metadata 4 ms, PLE row reads 2 ms,
+# launches, copies) overlaps the other stages' GPU time through the scheduler's
+# look-ahead - the 16 ms it spends in the stream sync of stage_host_rows is the
+# wait for the previous step's sampled tokens, i.e. for the other stages.
+
+## 1. Standard battery on the running server (tools/std_battery.py on CT101, output
+##    runs/std-battery-20261201T162456Z.txt there; copy in runs/n6-profile-20261201/)
+  solo TG (decode-only tok/s, medians of 2)   py 170.9, rust 215.6, edit 195.2, sql 303.5
+        (the 11-30 marlin-order arm before #58449: 165.5 / 209.0 / 189.1 / 293.9 -> +3.3 %)
+  battery acceptance                          69.1 % | 3.76 tokens per step
+  N=6 aggregate (6 concurrent code tasks)     wall 3.7 s | 643 tok/s | 66.6 % | 3.66 per step
+  cold prefill 32k x2                         TTFT 3.44 / 3.42 s (~9.3k tok/s by tokens/TTFT)
+  needle at 64k                               found
+  greedy x2                                   byte-identical (1195 chars)
+  Counters come from /metrics deltas around each section, so a concurrent real
+  request would contaminate them; the window was quiet.
+
+## 2. py-spy at N=6 (runs/pyspy6-20261201T162704Z on CT101; copy here)
+  Load: six concurrent copies of scripts/qdm_load.py (the same 74-token prompt,
+  greedy, 6000 tokens): 39.1-40.6 s each, 147.7-153.3 tok/s per request incl.
+  prefill (decode-only ~152), ~910 tok/s aggregate; 35,898 tokens in total.
+  Sampling: py-spy 0.4.4 --nonblocking -r 100 -d 22 --threads --idle --format raw
+  on the three worker processes (PP0 pid 97271, PP1 97255, PP2 97270), started
+  5 s after the load. Metrics snapshots around the window:
+    drafts 1,150,449 -> 1,157,549 = 7,100 verification steps for 6 requests
+    = 1,183 engine steps in 35.7 s -> 30.2 ms per step (solo: 19.46);
+    accepted +24,443 -> 31,543 emitted tokens / 7,100 = 4.44 per step... the
+    window's own counter (m0..m1 spans the whole load) = 3.66 per request-step.
+  Per worker, MainThread, share of the 30.2 ms step (hb_analyze.py):
+                     blocked            of which stream sync / comms      host work
+    PP0 (CMP @05)    16.9 ms  55.9 %    16.4 / 0.5                       13.3 ms  44.1 %
+    PP1 (CMP @06)    21.1 ms  70.0 %     0.1 / 21.0 (recv 19.6)            9.1 ms  30.0 %
+    PP2 (A100 card)  19.1 ms  63.2 %    13.9 /  5.2 (recv 3.6, bcast 1.2) 11.1 ms  36.8 %
+  PP0's host work: build_attn_metadata 4.0 ms (QSA indexer build, GDN
+    update_block_table, short-conv build, split_decodes_and_prefills), PLE row
+    reads _read_rows 2.0 ms (preadv from the page cache + three .tolist()
+    syncs), Triton launches ~0.9 ms, H2D copies 0.55 ms, ngram context 0.4 ms.
+  PP0's "stage_host_rows 16.4 ms" (ngram_embedding.py:789) is the line
+    torch.accelerator.current_stream().synchronize(): the host waits for the
+    PLE ids, which are computed on the GPU from the tokens the previous step
+    sampled - so this is the wait for the rest of the pipeline, not PP0's own
+    forward and not CPU work. The 11-30 record's "PP0 stage_host_rows 9.3
+    ms/step" is the same wait at solo (9.3 of 19.46 ms) - the open lead
+    "PP0 stage_host_rows" is therefore NOT a host-side cost; it is the serial
+    relay seen from the first stage.
+  PP2's 13.5 ms in torch.cuda.streams.synchronize is inside the drafter
+    (propose / num_draft_steps): the GPU time of sampling + the 4 MTP draft
+    steps + the n-gram lookup, for which the fork syncs host and GPU before
+    the draft steps (the #58449 record).
+
+## Reading
+  (The three host profiles plus the MoE bench; no GPU timeline was taken. That
+  the host work overlaps is an inference from the step adding up: 13 + 9 + 11
+  ms of host work plus >= 24 ms of GPU cannot fit a 30 ms step otherwise.)
+  At N=6 one engine step verifies 30 rows (6 requests x 5 tokens). The MoE layer
+  costs 431 us at M = 30 against 127 us at M = 5 (Humming bench, same card),
+  x 48 layers = 20.6 ms against 6.1 ms: that growth alone is +14.5 ms, and the
+  step grew by 10.7 ms (19.46 -> 30.2). The step is GPU-bound at both sizes;
+  at N=6 the three forwards plus the drafter fill ~80 % of it. Host work is
+  overlapped and has slack (PP1/PP2 main threads blocked 63-70 %). So:
+  - host-side fixes (metadata builders, PLE reads, fewer launches) would buy
+    nothing at N=6; the 12-01 sweep's PP0 leads are downgraded;
+  - the lever at N=6 is the MoE at M = 20-40, where Marlin's small-M advantage
+    is gone (431 us for 30 rows is 3.4x the 5-row time; Humming: 434 us) - a
+    kernel question, not a scheduling one; nothing takeable is in sight;
+  - per request N=6 decodes at 152 tok/s against 230 solo (code); aggregate
+    910 tok/s on one prompt (643 on the battery's six different tasks, which
+    include their TTFT).
+  This closes the "py-spy at N=6" question; no action proposed from it.
+
+## Method
+- py-spy raw lines: "thread (tid): Name;frame (file:line);...;leaf count"; the
+  thread name follows the first ';' (no colon). A leaf's NAME does not tell
+  wait from work: classify by source line too (stage_host_rows:789 is a sync).
+  hb_analyze.py prints the split and the per-step milliseconds.
+- `wait` in the host loop makes `wait` return only when every background job
+  ends: the py-spy window (22 s) was bracketed by metric snapshots but the
+  script's `wait` also waited for the 40-s load - m1 is after the load, not
+  after the window. Next time wait on the py-spy PIDs only.
+- pct pull wants a plain destination path: `pct pull 101 "$OUT/$f" "/tmp/x_$f"`
+  with $f a bare name, not "$OUT/$f".
+- Files: runs/n6-profile-20261201/{hb_pyspy6.sh, host_pyspy6.sh, hb_metrics.py,
+  qdm_load.py, hb_analyze.py, hb_analysis.txt, hb3x_raw_Worker_PP*.txt,
+  hb3x_load_1.txt, hb3x_m0.json, hb3x_m1.json, std-battery-*.txt}.
+  Scratch removed from CT101 (/root/hb3).

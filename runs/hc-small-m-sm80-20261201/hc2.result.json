@@ -1,0 +1,206 @@
+{
+ "tag": "hc2",
+ "device": "NVIDIA CMP 170HX",
+ "ms": {
+  "1": {
+   "first_call_s": 4.8,
+   "fused_vs_fp32_rel": 0.00045,
+   "unfused_vs_fp32_rel": 0.000468,
+   "unfused_vs_fp32_bf16gate_rel": 0.00045,
+   "fused_max_abs": 0.00385,
+   "unfused_max_abs": 0.00426,
+   "fused_vs_unfused_rel": 0.000362,
+   "fused": {
+    "us_per_replay_min": 283.53,
+    "us_per_replay_median": 283.57,
+    "n": 2000,
+    "power_W": 226.38,
+    "contended": true
+   },
+   "unfused": {
+    "us_per_replay_min": 483.85,
+    "us_per_replay_median": 483.9,
+    "n": 2000,
+    "power_W": 195.36,
+    "contended": false
+   },
+   "gemm_only": {
+    "us_per_replay_min": 395.56,
+    "us_per_replay_median": 395.58,
+    "n": 2000,
+    "power_W": 223.2,
+    "contended": true
+   },
+   "gate_mix_only": {
+    "us_per_replay_min": 75.86,
+    "us_per_replay_median": 75.86,
+    "n": 2000,
+    "power_W": 72.41,
+    "contended": false
+   },
+   "fused_us_per_call": 5.907,
+   "unfused_us_per_call": 10.08,
+   "delta_us_per_step": 200.3
+  },
+  "5": {
+   "first_call_s": 0.0,
+   "fused_vs_fp32_rel": 0.000449,
+   "unfused_vs_fp32_rel": 0.000467,
+   "unfused_vs_fp32_bf16gate_rel": 0.000449,
+   "fused_max_abs": 0.0039,
+   "unfused_max_abs": 0.00405,
+   "fused_vs_unfused_rel": 0.000359,
+   "fused": {
+    "us_per_replay_min": 291.39,
+    "us_per_replay_median": 291.42,
+    "n": 2000,
+    "power_W": 133.25,
+    "contended": true
+   },
+   "unfused": {
+    "us_per_replay_min": 489.23,
+    "us_per_replay_median": 489.25,
+    "n": 2000,
+    "power_W": 99.69,
+    "contended": true
+   },
+   "gemm_only": {
+    "us_per_replay_min": 398.31,
+    "us_per_replay_median": 398.33,
+    "n": 2000,
+    "power_W": 225.68,
+    "contended": true
+   },
+   "gate_mix_only": {
+    "us_per_replay_min": 79.38,
+    "us_per_replay_median": 79.39,
+    "n": 2000,
+    "power_W": 93.45,
+    "contended": false
+   },
+   "fused_us_per_call": 6.071,
+   "unfused_us_per_call": 10.192,
+   "delta_us_per_step": 197.8
+  },
+  "10": {
+   "first_call_s": 0.0,
+   "fused_vs_fp32_rel": 0.000449,
+   "unfused_vs_fp32_rel": 0.000467,
+   "unfused_vs_fp32_bf16gate_rel": 0.000449,
+   "fused_max_abs": 0.0039,
+   "unfused_max_abs": 0.00437,
+   "fused_vs_unfused_rel": 0.000359,
+   "fused": {
+    "us_per_replay_min": 358.74,
+    "us_per_replay_median": 360.69,
+    "n": 2000,
+    "power_W": 245.89,
+    "contended": true
+   },
+   "unfused": {
+    "us_per_replay_min": 495.43,
+    "us_per_replay_median": 495.47,
+    "n": 2000,
+    "power_W": 209.49,
+    "contended": true
+   },
+   "gemm_only": {
+    "us_per_replay_min": 404.23,
+    "us_per_replay_median": 404.27,
+    "n": 2000,
+    "power_W": 238.07,
+    "contended": true
+   },
+   "gate_mix_only": {
+    "us_per_replay_min": 81.82,
+    "us_per_replay_median": 81.82,
+    "n": 2000,
+    "power_W": 106.97,
+    "contended": false
+   },
+   "fused_us_per_call": 7.474,
+   "unfused_us_per_call": 10.321,
+   "delta_us_per_step": 136.7
+  },
+  "16": {
+   "first_call_s": 0.0,
+   "fused_vs_fp32_rel": 0.00045,
+   "unfused_vs_fp32_rel": 0.000467,
+   "unfused_vs_fp32_bf16gate_rel": 0.00045,
+   "fused_max_abs": 0.0039,
+   "unfused_max_abs": 0.00439,
+   "fused_vs_unfused_rel": 0.000361,
+   "fused": {
+    "us_per_replay_min": 395.59,
+    "us_per_replay_median": 396.48,
+    "n": 2000,
+    "power_W": 239.95,
+    "contended": true
+   },
+   "unfused": {
+    "us_per_replay_min": 504.59,
+    "us_per_replay_median": 504.63,
+    "n": 2000,
+    "power_W": 222.09,
+    "contended": true
+   },
+   "gemm_only": {
+    "us_per_replay_min": 410.79,
+    "us_per_replay_median": 410.83,
+    "n": 2000,
+    "power_W": 194.53,
+    "contended": true
+   },
+   "gate_mix_only": {
+    "us_per_replay_min": 109.85,
+    "us_per_replay_median": 109.86,
+    "n": 2000,
+    "power_W": 134.23,
+    "contended": false
+   },
+   "fused_us_per_call": 8.241,
+   "unfused_us_per_call": 10.512,
+   "delta_us_per_step": 109.0
+  },
+  "32": {
+   "first_call_s": 0.6,
+   "fused_vs_fp32_rel": 0.00045,
+   "unfused_vs_fp32_rel": 0.000468,
+   "unfused_vs_fp32_bf16gate_rel": 0.00045,
+   "fused_max_abs": 0.0039,
+   "unfused_max_abs": 0.00441,
+   "fused_vs_unfused_rel": 0.000362,
+   "fused": {
+    "us_per_replay_min": 482.6,
+    "us_per_replay_median": 483.4,
+    "n": 2000,
+    "power_W": 247.32,
+    "contended": true
+   },
+   "unfused": {
+    "us_per_replay_min": 483.95,
+    "us_per_replay_median": 483.98,
+    "n": 2000,
+    "power_W": 237.16,
+    "contended": false
+   },
+   "gemm_only": {
+    "us_per_replay_min": 382.92,
+    "us_per_replay_median": 383.05,
+    "n": 2000,
+    "power_W": 253.4,
+    "contended": true
+   },
+   "gate_mix_only": {
+    "us_per_replay_min": 137.35,
+    "us_per_replay_median": 137.39,
+    "n": 2000,
+    "power_W": 163.14,
+    "contended": true
+   },
+   "fused_us_per_call": 10.054,
+   "unfused_us_per_call": 10.082,
+   "delta_us_per_step": 1.3
+  }
+ }
+}

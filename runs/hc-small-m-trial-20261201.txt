@@ -1,0 +1,226 @@
+# #70750's fused small-M HC kernel taken on sm80: in production, speed not resolved
+# (runs/hc-small-m-sm80-20261201.txt is the microbench behind it). User, 2026-12-01
+# ~20:15 MSK, on "+1.0 % solo decode at M=5, accuracy unchanged, one restart": «берем»,
+# «ну так го».
+#
+# VERDICT: IN PRODUCTION since 2026-12-01 20:22:39 MSK (jump/develop 559a9d300e, 24
+# launcher binds, restart 212 s). Every gate passed and nothing regressed - but the
+# step time did NOT show the predicted -1 %: 19.63 -> 19.59 ms per verification step
+# (-0.2 %), inside the metric's 1-3 % run-to-run spread; the old build's own two
+# sessions gave 19.46 and 19.63. So the honest number is "at most about 1 %, not
+# demonstrable with this metric". The change is kept because it costs nothing
+# measurable and the op is closer to fp32 than the path it replaces; the price is
+# that the forward now differs from the previous build in the low bits exactly where
+# the kernel runs (every decode row and the last n mod 16 rows of a prompt). Run-to-
+# run reproducibility inside the build is intact (differ 0, greedy x2 identical, three
+# cold re-reads identical). Rollback = one restart (section 6).
+#
+# WHAT WAS MEASURED, PLAINLY
+#   ms per verification step (medians of 6)   19.63 [19.16..19.78] -> 19.59 [18.83..19.72]
+#   solo decode tok/s, medians of 6           code 226.05 -> 228.60 (+1.1 %),
+#                                              prose 174.30 -> 173.35 (-0.5 %),
+#                                              structured 257.30 -> 268.90 (+4.5 %)
+#   battery acceptance                        69.2 % / 3.77 -> 69.0 % / 3.76
+#   N=6 aggregate                             658 -> 641 tok/s (old build: 643-658)
+#   cold 32k prefill TTFT                     3.43 / 3.45 -> 3.43 / 3.41 s
+#   needle_1m                                 18/18 -> 18/18
+#   KV pool                                   8,495,773 -> 8,495,773 tokens
+# tok/s moves with acceptance on the generated text, which changed (below): the
+# structured prompts accept more on the new continuation, prose less. ms per step is
+# the kernel-time metric and it says "inside the noise".
+
+## 1. The change (fork branch jump/feat/hc-small-m-sm80 = jump/base + ecc7229886)
+Upstream #70750 "[Qwen4Exp][HC] ..." merged 2026-12-01 05:21 UTC dispatches a CuTe
+DSL kernel - the HC up-projection GEMM fused with the gate mix - for M <= 16 on SM90
+and SM100 only. On sm80 it runs and gains (microbench: 6.06 vs 10.19 us per layer call
+at M = 5, -199 us per 48-layer step; accuracy vs fp32 0.045 % against the unfused
+path's 0.047 %). Four files, +521, nothing of ours touched:
+  - ops/cute_dsl/hc_up_gate_mix_small_m.py: the kernel file verbatim from main
+    55298a8a22 (sha256 c688d7a40468a445...); its two helpers under
+    model_executor/warmup/ are identical in our base and main, so nothing else is
+    overlaid;
+  - ops/hc.py: hc_up_gate_mix_small_m_supported() verbatim from main (capability
+    >= 80, hc_count 4, rank % 32 == 0, width % 64 == 0, bf16/fp16);
+  - hyperconnection.py: GatedResidual.__init__ takes the support rule (off under
+    VLLM_BATCH_INVARIANT) and registers the kernel's warmup on capability 80;
+    _up_gate_mix gains one branch before the unfused fallback: capability 80, the
+    rule, a plain ReplicatedLinear (no LoRA), rows <= 16 -> the fused kernel. The
+    base's own hc_up_gate_mix kernel stays ahead of it in the chain (it is not
+    supported on sm80, which is why prod ran the unfused path);
+  - tests/models/qwen4_exp/test_hc_small_m_sm80.py: kernel vs unfused on CUDA
+    (M in {1,5,9,16,17,32,64} x two shapes, column-sliced lowrank as in the model),
+    dispatch by capability and M (80: 1/5/16 fused, 17/48 not; 90/100/75 not),
+    the support rule, batch-invariant and LoRA keep the unfused path.
+The two "not" cases are upstream's own: above 16 rows the fused kernel loses its
+advantage (M = 32: 10.04 vs 10.08 us), and upstream's SM90/SM100 dispatch is left as
+it is.
+
+## 2. Build (fork repo on CT 101, /root/src/vllm-sm80; worktrees under vllm-jump/)
+  - jump/feat/hc-small-m-sm80 @ ecc7229886 (worktree feat-hc-sm80, kept);
+  - jump/develop 5140704101 -> 559a9d300e (--no-ff merge; first parent 5140704101,
+    tree f665d65f5b); merged in a scratch worktree on jump/tmp/develop-hc, CPU
+    suites run there and on the serving tree, then fast-forwarded;
+  - jump-lint.sh (ruff check + format --check against the previous develop): clean;
+    the kernel file stays byte-identical to upstream's;
+  - rollback handle: branch jump/prod-qsa-draft-meta-20261130 = 5140704101;
+  - scripts/jump-build-develop.sh: BRANCHES now ends "... qsa-draft-meta hc-small-m-sm80";
+  - launcher scripts/run-qwen38fn-jump.sh: three more binds - hyperconnection.py,
+    ops/hc.py, ops/cute_dsl/hc_up_gate_mix_small_m.py - 24 in all (rig copy sha256
+    646ef8401485fa17 = the repo copy; the previous one kept as
+    runs/nd/run-qwen38fn-jump.sh.before-hc-sm80, 5ca3e026f078b00e). No env switch:
+    the bind is the change, as for #58449.
+  - the diff against the base, regenerated on the serving tree: 41 files, +4,776/-119
+    (patches/jump-increment-20261129.diff, replaces the 37-file one; verified: it
+    applies on a pristine 70b67cf805 export and reproduces tree f665d65f5b); the
+    branch alone: patches/upstream-70750-hc-small-m-sm80.diff (4 files, +521).
+
+## 3. Tests (compared as failing-id sets, never as counts)
+  - GPU, tests/models/qwen4_exp/test_hc_small_m_sm80.py, CMP 170HX (GPU 1) next to
+    the serving container, scripts/hc-gputest.sh: 25 passed in 24 s. On CPU 11
+    passed / 14 skipped (the kernel tests).
+  - CPU suites, merge tree against the serving tree in the same session
+    (scripts/jump-test-suites.sh, tags hc-merge / hc-base; no HF cache, so the
+    HF-download tests fail as on 11-30):
+      qwen4exp    157 passed / 267 skipped   vs 146 / 253  (+11 / +14 = the new file)
+      fork        6 failed / 102 passed / 11 skipped / 1 error   - the same 7 ids
+      fork-interp 27 failed / 30 passed / 2 skipped               - the same 27 ids
+      config      6 failed / 12 passed / 1 error                  - the same 7 ids
+    The 7 fork ids: tests/v1/core/test_scheduler_mixed_prefill_chunk.py x6 and
+    tests/parser/test_tools_less_request.py (HF "couldn't connect"); the 7 config
+    ids: tests/compile/test_config.py and tests/models/test_qwen3_5_mtp_config.py x6
+    (HF downloads); the 27 fork-interp ids: tests/v1/spec_decode/test_ngram_gpu.py
+    under the interpreter. None touches the changed files.
+
+## 4. The two arms (scripts/hc-arm.sh; side by side: qdm_compare.py, hc_compare.py)
+Both on an idle server with PLE at 100 %; six sd_bench runs each; the server's own
+counters read around every run (qdm_metrics.py). Base = the container that served
+since 11-30 12:12 MSK; trial = a new boot.
+
+  solo decode, sd_bench N=1, median of 6 runs [min..max]      base 20:04-20:13   trial 20:25-20:34 MSK
+    code tok/s                226.05 [225.1..227.9] -> 228.60 [228.0..228.8]    +1.1 %
+    prose tok/s               174.30 [173.8..174.6] -> 173.35 [172.7..173.7]    -0.5 %
+    structured tok/s          257.30 [256.9..258.7] -> 268.90 [268.3..269.2]    +4.5 %
+    ms per verification step   19.63 [19.16..19.78] ->  19.59 [18.83..19.72]    -0.2 %
+    mean acceptance length      4.12 [4.10..4.13]   ->   4.08 [4.07..4.10]    -0.7 %
+    output over a whole run    208.95               ->  207.80                  -0.6 %
+  Per run, ms per step: base 19.61 19.78 19.47 19.74 19.66 19.16; trial 19.63
+  19.62 19.72 19.10 18.83 19.56. The old build measured 19.46 [19.23..19.98] on
+  11-30 in another boot: its session medians span 0.17 ms, the predicted gain is
+  0.20 ms. Not resolvable with six runs per boot; the tok/s columns are content-
+  driven (see 5), so they are not a cleaner signal either. Why the saving might be
+  smaller in serving than in the bench: the bench ran at the idle clock (1140 MHz),
+  where the unfused GEMM is at its slowest; in the Humming bench the same class of
+  kernel lost 9 % of its time from idle to production clocks. Not measured here.
+
+  std_battery (decode-only medians of 2; 4 tasks)    base           trial
+    py / rust / edit / sql tok/s            171.1 / 215.9 / 195.3 / 308.6 -> 179.1 / 212.8 / 200.7 / 335.9
+    battery acceptance                      69.2 % | 3.77 per step   ->  69.0 % | 3.76
+    N=6 aggregate                           658 tok/s | 67.4 % | 3.70 -> 641 tok/s | 67.0 % | 3.68
+    cold prefill 32k x2, TTFT               3.43 / 3.45 s          ->  3.43 / 3.41 s
+    needle 64k                              found                  ->  found
+    greedy x2                               byte-identical (1195)  ->  byte-identical (1177)
+  The old build's own battery earlier that evening: 69.1 % | 3.76, N=6 643 tok/s |
+  66.6 % - the trial is inside those ranges. sql is bimodal on both builds
+  ([358.9, 312.9] here).
+
+## 5. Where the bits differ from the previous build (expected: the kernel rounds
+##    differently - the gate is not rounded to bf16 before the mix)
+  nd_probe --sets shape, prompt logprobs of 6 texts x 3 cold re-reads: inside each
+  build all three reads are identical, `differ 0` in both. Across builds
+  13,164 / 13,290 positions equal; the differing ones are exactly the last rows of
+  the prompt:
+      code-a 720 rows: 0     code-b 614: last 5     prose-a 650: last 9
+      prose-b 911: last 14   ru-a 863: last 14      code-c 672: 0
+  = n mod 16 rows (the scheduler's first chunk takes the whole 16-token blocks plus
+  one row; what is left is n mod 16 rows, and a piece of <= 16 rows goes through the
+  fused kernel). Over those rows mean |dlogprob| 2.5e-5 / 0.092 / 0.155 / 0.267
+  nats, one top-1 flip in 42 positions (prose-b 904: -0.716 -> -1.103) - a tail of
+  low-probability tokens moving; the same order as the batch-composition effect the
+  canonical token order left in place (runs/marlin-order-trial-20261130.txt).
+  Greedy decode differs from the first decode row on (every decode row is <= 16):
+  the battery's four 400-token tasks - edit and sql IDENTICAL across builds, py
+  and rust diverge at char 121 and 131 (7.9 % / 10.2 % of the text shared), both
+  continuations coherent (the same plan phrased differently). sd_bench's acceptance
+  4.12 -> 4.08 is the acceptance of a different continuation of the same four
+  prompts, not of the model: the battery's (4 other tasks) is 3.77 -> 3.76.
+  Accuracy of the op itself: runs/hc-small-m-sm80-20261201.txt - the fused kernel
+  is at 0.045 % of fp32, the unfused path at 0.047 %.
+
+## 6. Gates and the boot
+  HTTP 200 after 212 s (20:19:07-20:22:39 MSK, scripts/switch-config.sh without an
+  argument); errors in the log 0 (the two standing lines: max_model_len warning,
+  "PP copy engines are not usable"); restarts 0; KV pool 8,495,773 / 8.10x = the
+  base's; 24 binds; JIT kernel warmup "HcUpGateMixSmallMKernel (1 keys)" 0.52 s on
+  each worker at boot (the 5 s of the bench was the first-ever compile); at the first
+  request only the standing four Triton kernels compiled (the open lead of
+  runs/qsa-draft-meta-trial-20261130.txt, unchanged). PLE back to 100 % at 20:23:59
+  (autowarm, 59 s); the arm started after that.
+  nd_probe `differ 0`, greedy x2 identical, needle_1m 18/18 with the negative
+  control OK.
+
+  Rollback: put back runs/nd/run-qwen38fn-jump.sh.before-hc-sm80 as
+  /root/qwen38fn/run-qwen38fn-jump.sh and restart once (3.5-4 min). The
+  previous launcher binds none of the three files (checked: 0 matches), so the
+  container then runs the image's own hyperconnection.py and ops/hc.py, which
+  have no dispatch to the kernel - the worktree may stay where it is. Do NOT
+  combine the new launcher with the old worktree (jump/prod-qsa-draft-meta-
+  20261130): its bind source ops/cute_dsl/hc_up_gate_mix_small_m.py does not
+  exist there, docker would create a directory in the worktree and the boot
+  would crash at import; with the worktree switched, drop the three bind lines
+  too.
+
+## 7. Timeline (MSK)
+  19:15-19:24  microbench (runs/hc-small-m-sm80-20261201.txt)
+  ~19:50-20:00  branch, tests (CPU + GPU 1), merge in a scratch worktree, lint,
+               launcher + patches staged
+  19:57-20:12  CPU suites on the merge tree, then on the serving tree
+  20:04-20:16  base arm hc-base-20261201T170415Z
+  20:18        fast-forward jump/develop, rollback ref, launcher installed
+  20:19-20:22  restart (212 s); PLE 100 % at 20:23:59
+  20:25-20:36  trial arm hc-trial-20261201T172452Z; comparison; kept
+  20:40        CT 101 scratch removed (merge worktree, temp branch, staged copies)
+
+## 8. Tools (repo scripts/, rig copies in runs/nd/)
+  scripts/hc-arm.sh <tag> [needle]       one arm: marks (container start, hc binds,
+                                        develop commit, KV pool, PLE, idle), 6 x
+                                        sd_bench 1 4 between /metrics snapshots,
+                                        nd_probe shape, std_battery, greedy texts of
+                                        the battery's tasks, optional needle_1m
+  scripts/hc_compare.py <base> <trial>   greedy texts across builds (first divergence,
+                                        shared %) + the battery/probe/needle lines
+  scripts/qdm_compare.py <base> <trial>  the sd_bench rows side by side (+ logprobs)
+  scripts/hc-gputest.sh <tree> <tag> <test file> [pytest args]
+                                        one test file on GPU 1 (HB_GPU) from a fork
+                                        tree, inside the test image; qdm-gputest.sh
+                                        with the file as an argument
+  Raw on CT 101: runs/nd/hc-*.{status,out,json}, runs/ssm-ab/hc-*.json,
+  runs/ssm-ab/switch-20261201T171906Z.status.
+
+## 9. Method notes
+  - A cross-build logprob compare after a change that alters rounding shows WHERE
+    the new code runs, for free: the differing positions were the last n mod 16
+    rows of each prompt, nothing else - the dispatch is exactly as wide as intended.
+    List the positions (hc_posdiff in the session log), not only the count.
+  - qdm_compare.py's py-spy block prints empty columns for arms without a py-spy
+    window (hc-arm.sh has none): read the sd_bench rows and the logprob lines.
+  - hc_compare.py's first run crashed on a '%' inside a %-formatted string (fixed in
+    the repo and on the rig before the second run); py_compile before pushing.
+  - sha256sum -c needs the full 64-hex digest: a prefix guard is
+    [ "$(sha256sum f | cut -c1-16)" = prefix ].
+  - `git branch -d` refuses a branch merged into jump/develop while the repo's HEAD
+    is the old stack (it checks against HEAD): verify the commit id against
+    jump/develop, then -D.
+  - Idle-clock benches overstate a saving next to a launch-bound GEMM: the Humming
+    record saw 9 % between idle and production clocks; count on the serving ms per
+    step, and say "not resolved" when the arms' ranges overlap.
+
+## 10. Open leads (not done)
+  - The size of the gain in serving is unknown inside +-1.5 %. A resolved number
+    would need a runtime switch (the dispatch is baked into the CUDA graphs, so an
+    env switch still means a restart) or dozens of runs across boots; not worth
+    more downtime for <= 1 %.
+  - At the v0.34.1 rebase the kernel file arrives from upstream; only the capability
+    override (hyperconnection.py's two conditions, hc.py's rule) stays ours.
+  - First-request JIT compiles of four Triton kernels: unchanged, see
+    runs/qsa-draft-meta-trial-20261130.txt (needs a restart of its own to take a
+    warmup entry; bundle it with the next fork change).

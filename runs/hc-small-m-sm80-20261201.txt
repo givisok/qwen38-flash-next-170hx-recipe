@@ -1,0 +1,73 @@
+# #70750 (fused HC up-projection + gate mix, small M) measured on sm80 - 2026-12-01
+# 16:15-16:24 UTC = 19:15-19:24 MSK. User: "давай дальше замеры" (the second of the
+# two GPU microbenches offered with sweep No.4). Side containers on GPU 1 (CMP
+# 170HX, 106 SM), prod untouched (HTTP 200, 0 errors, 0 restarts after each run).
+#
+# ANSWER: the kernel upstream merged on 12-01 for SM90/SM100 runs on sm80 and is
+# worth about 1 % of the solo decode step here: at M = 5 (one request's MTP-4
+# verification rows) 6.0 us per layer call against 10.2 us for the unfused path
+# prod runs (F.linear + the hc_gate_mix Triton kernel) = -4.1 us x 48 layers =
+# -199 us per 19.46 ms step. Accuracy unchanged (0.045 % vs fp32, the unfused path
+# 0.047 %). It needs a fork override of the arch check (upstream dispatches only
+# on SM90/SM100) and a restart to take it. TAKEN the same evening on the user's
+# word ("берем"): runs/hc-small-m-trial-20261201.txt - in production since
+# 20:22 MSK; on the serving step the gain is inside the noise (19.63 -> 19.59 ms).
+
+## Setup
+The kernel file from upstream main 55298a8a22 (ops/cute_dsl/hc_up_gate_mix_small_m.py,
+verbatim) bind-mounted into the prod image next to the base's ops/hc.py; its two
+vLLM helpers (model_executor/warmup/jit_warmup*.py) are identical in our base and
+main, so nothing else was overlaid. Shapes of the model: hidden 2560, HC rank
+320, 4 streams, bf16; 48 distinct weight matrices [10240, 320], one per decoder
+layer, so every call reads its weights cold as in the model. One CUDA graph =
+48 layer calls; time per replay = a step's worth of this op, min of 15 batches
+of >= 15 ms. Unfused = exactly the two calls of GatedResidual._up_gate_mix on
+our base: torch.nn.functional.linear (what ReplicatedLinear's unquantized method
+does) + hc_gate_mix. Two complete passes (hc1, hc2); prod traffic was on the
+card during both (power 100-250 W at the sample points), the two passes agree
+to 0.1 us per call. JIT of the CuTe DSL kernel: 4.8-5.0 s at the first call,
+one compiled variant per 16-row group.
+
+## Numbers (us per layer call; "step" = 48 calls)
+  M     fused   unfused   gemm   gate_mix   saving/call   saving/step   of 19.46 ms
+  1      5.93    10.04    8.2      1.6        -4.12        -198 us       1.02 %
+  5      6.06    10.19    8.2      1.6        -4.13        -199 us       1.02 %
+  10     7.46    10.32    8.4      1.7        -2.86        -138 us       0.71 %
+  16     8.22    10.51    8.6      2.3        -2.30        -110 us       0.57 %
+  32    10.04    10.08    7.9      2.8        -0.04          -2 us       0.00 %
+  (M = 32 is two row groups per CTA: the fused kernel loses its advantage; the
+  sm90 dispatch upstream uses it for M <= 16 only, the same cut would apply here.)
+  The unfused GEMM (cuBLAS, [M,320] x [10240,320]^T, 6.5 MB of weights) costs
+  the same 8.2 us from M = 1 to 16: launch- and latency-bound. The fused kernel
+  reads the same 6.5 MB in 6 us with 160 CTAs x 128 threads.
+
+## Accuracy (synthetic bf16 tensors, fp32 reference = sigmoid(low @ W^T) * xn
+## summed over the 4 streams and averaged)
+  fused   vs fp32 reference: 0.0450 % relative L2 (the sigmoid is computed in
+          fp32 from the fp32 accumulator, with an approximate exp/rcp)
+  unfused vs fp32 reference: 0.0467 %; 0.0450 % against the same reference with
+          the gate rounded to bf16 first - i.e. the unfused path's extra error is
+          the bf16 rounding of the gate, and the fused kernel does not have it
+  fused vs unfused: 0.036 %; identical across all M (the two paths differ by
+  rounding, not by algorithm). Greedy output on the model not measured here.
+
+## What it would take in the fork
+- The kernel file verbatim from main (it is upstream after the rebase; at the
+  v0.34.1 rebase only the override remains).
+- GatedResidual._up_gate_mix: one more branch - capability 80, M <= 16, no LoRA,
+  shapes (hc_count 4, rank % 32 == 0, width % 64 == 0, bf16/fp16) -> the fused
+  kernel; everything else as today.
+- register_warmup for the 1-row-group key on capability 80 so the 5 s JIT lands
+  in the server's warmup, not in the first request (the #58449 lesson).
+- Launcher: the kernel file and hyperconnection.py as the 22nd and 23rd binds.
+- Tests: upstream's tests/models/qwen4_exp/test_hc_ops.py has the kernel's
+  parity tests (parametrised for the arches it dispatches on); a dispatch unit
+  test for the sm80 branch; then the usual GPU gates on a trial arm.
+- One restart (3.5-4 min) to take it. Expected: solo decode +1 % (230 -> ~232
+  tok/s on code), N=2 +0.7 %, nothing at N >= 4 (M >= 20) and nothing in prefill.
+
+## Method
+- Same side-container recipe as the Humming bench (runs/humming-moe-sm80-
+  20261201.txt), memory fraction 0.02: this bench needs a few hundred MB.
+- Files: runs/hc-small-m-sm80-20261201/{hb_hc.py, run_hc.sh, host_hc.sh,
+  hc_up_gate_mix_small_m.py, hc1.*, hc2.*}. Scratch removed from CT101 (/root/hb2).

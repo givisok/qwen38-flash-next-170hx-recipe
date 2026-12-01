@@ -1,0 +1,9 @@
+=== 2026-12-01 16:15:49 UTC tag=hc1 gpu=1
+16:15:51 tag=hc1 dev=NVIDIA CMP 170HX cap=(8, 0) smi 43.26 W, 1140 MHz
+16:16:37 M=  1 first    5.0s | fused    285.1 us/48 calls ( 5.94 each) vs unfused    480.2 (10.00) -> +4.07 us/call, +195 us/step | gemm 393 + mix 75 | power 211.62/193.08 W contended True | rel vs fp32: fused 0.00045 unfused 0.000468 (bf16-gate 0.00045) f-vs-u 0.000362
+16:17:15 M=  5 first    0.0s | fused    290.0 us/48 calls ( 6.04 each) vs unfused    489.2 (10.19) -> +4.15 us/call, +199 us/step | gemm 398 + mix 79 | power 230.47/166.39 W contended True | rel vs fp32: fused 0.000449 unfused 0.000467 (bf16-gate 0.000449) f-vs-u 0.000359
+16:17:56 M= 10 first    0.0s | fused    357.7 us/48 calls ( 7.45 each) vs unfused    495.5 (10.32) -> +2.87 us/call, +138 us/step | gemm 404 + mix 82 | power 249.68/115.43 W contended True | rel vs fp32: fused 0.000449 unfused 0.000467 (bf16-gate 0.000449) f-vs-u 0.000359
+16:18:39 M= 16 first    0.0s | fused    393.3 us/48 calls ( 8.19 each) vs unfused    504.5 (10.51) -> +2.32 us/call, +111 us/step | gemm 411 + mix 110 | power 253.38/216.65 W contended True | rel vs fp32: fused 0.00045 unfused 0.000467 (bf16-gate 0.00045) f-vs-u 0.000361
+16:19:25 M= 32 first    0.6s | fused    481.6 us/48 calls (10.03 each) vs unfused    484.0 (10.08) -> +0.05 us/call, +2 us/step | gemm 381 + mix 136 | power 249.84/236.05 W contended True | rel vs fp32: fused 0.00045 unfused 0.000468 (bf16-gate 0.00045) f-vs-u 0.000362
+16:19:25 done hc1
+=== rc=0 2026-12-01 16:19:26 UTC
