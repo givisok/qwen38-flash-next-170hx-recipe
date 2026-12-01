@@ -1,0 +1,224 @@
+# Sweep 2026-12-01, fourth pass (sweep time 2026-12-01 14:43-15:25 UTC = 17:43-18:25 MSK;
+# user: "Посмотри что то есть что можно к себе закачать ?"). No release. Nothing pulled,
+# prod untouched (main 70b67cf805 + jump/develop 5140704101, container started 11-30 09:12:15 UTC
+# = 12:12:15 MSK, restarts 0, error lines in the log 0, HTTP 200, PLE 100 %, tripwire OK on every
+# hourly line; host up since 11-29 23:21 MSK; GPUs idle at 45/45/57 W, all three limits 250 W).
+#
+# ANSWER: Nothing to deploy today. 69 commits since the third pass, none changes what runs on
+# the rig; still no v0.34.1 tag, so the rebase is not triggered. New since yesterday: the first
+# textual conflict between the fork and main (trivial, rebase-time), and four open PRs in our
+# lane, of which #71075 (GDN mixed batches + fused MTP) is the only performance item. Two
+# no-downtime steps could produce something takeable before the tag: the Humming MoE
+# microbenchmark and the #70750 sm80 microbenchmark (both side containers on GPU 0).
+
+## Headlines
+1. RELEASE: still nothing. Newest tag = v0.34.1rc0 (f2f9edcac3, 2026-11-24 14:01 UTC), 7.0
+   days old; no rc1, no releases/v0.34.1 branch. Main at sweep = c98998bb4e (2026-12-01
+   12:21 UTC): 139 commits past the prod base 70b67cf805, 69 past the third pass point
+   09cfb1a603. 208 PRs were opened in the 24 h of the pass (vLLM's daily rate).
+2. Two of the 69 touch files the fork patches. None changes what runs on CUDA:
+   - #70295 "[MoE oracle][1/N] Move weight conversion onto the experts classes for the FP8
+     oracle" (10b1fed689): marlin_moe.py gets a static `MarlinExperts.prepare_fp8_weights`
+     (FP8 and MXFP8 checkpoints only; called by the FP8 oracle) and a TYPE_CHECKING import;
+     modular_kernel.py drops the unused `convert_fp8_weights`. Our AWQ int4 goes through the
+     int_wna16 oracle and never calls it.
+   - #69701 "[KV Connector] Poll for finished KV transfers between steps" (9fe4317d5d):
+     scheduler.py keeps `_kv_transfer_req_ids`, SchedulerOutput gets
+     `has_pending_kv_transfers`; both fill only on an async KV load or a connector-delayed
+     free. No connector here: always False.
+3. In our modules, checked, no behaviour change on the rig:
+   - #70750 "[Perf][Qwen4Exp] Fuse small-M HC up-projection and gate mix in CuTe-DSL" MERGED
+     05:21 UTC (55298a8a22). The merged dispatch: SM100-family -> tcgen05 kernel, or the
+     small-M CuTe-DSL kernel at M <= 32; SM90 -> small-M at M <= 16, Triton from M = 512.
+     Any other arch (ours) -> `input_mix_weight_up(lowrank)` + `hc_gate_mix`, as before.
+     `hc_up_gate_mix_small_m_supported` itself accepts capability 80, so the only thing
+     between us and the kernel is the arch check in `GatedResidual._up_gate_mix` - a fork
+     override plus a measurement. Still <= ~1 % of the step by my estimate.
+   - #69504 (per-layer host overhead in Humming MoE; touches fused_humming_moe.py and a new
+     moe_fused_mul_sum.py): Humming only, we run Marlin.
+   - #70786 (DP-shared pinned PLE tables in the preload daemon): PLE weight registration goes
+     through `PLEVocabParallelEmbedding.register_embedding_weight`, which is
+     `register_parameter` unless the tensor carries `shared_host_file`; the pinned-scale
+     check and `supports_pre_processed_weights` live under processed-weight loading. We do
+     not run the daemon and load ordinary safetensors.
+   - #68150 (ROCm): an AITER entry in the WNA16 oracle, gated on ROCm. #68467 (breakable CUDA
+     graphs for MXFP4 models): `model.quantization not in (None, "gpt_oss_mxfp4")` keeps us
+     out, as before. #70792: `_maybe_force_spawn` gets one more reason (forked from a process
+     with CUDA initialized); prod already spawns (VLLM_WORKER_MULTIPROC_METHOD=spawn).
+     #67686: instances built before the support_torch_compile decoration (Transformers
+     backend / TRL colocate). #70512: bool or non-integer float logprobs -> 400. #68320,
+     #70551: gpu_worker Triton-validation refactor, ROCm-only AITER log. #61735, #70435,
+     #67859, #70837, #70286: lightning attention, TRITON_MLA LSE, FlexAttention on hybrids,
+     profiler worker names, LoRA on MoE experts - not our paths.
+4. FORK OVER THE NEW MAIN: `git merge-tree --write-tree --merge-base=70b67cf805 5140704101
+   c98998bb4e` -> tree bedbfe0f6d with ONE conflict, the first since the jump:
+   vllm/model_executor/layers/fused_moe/experts/marlin_moe.py. Reproduced with
+   `git merge-file --diff3`: a single adjacent-insertion hunk right after the imports - the
+   fork inserts its 155-line canonical-order block (import os + the Triton kernel) at the
+   same place where #70295 inserts `from typing import TYPE_CHECKING` and a 3-line
+   TYPE_CHECKING block. Keep both, in either order; no shared line. The fork's other hunk
+   in the file (the fused_marlin_moe call site) and upstream's class change do not overlap.
+   scheduler.py and tests/models/qwen4_exp/test_qsa_reference.py auto-merged. One minute at
+   the rebase.
+
+## Open PRs read this pass (none merged)
+- #71075 "[Perf][GDN] Slice spec-prefix mixed batches to enable fused MTP decode" (wjinxu,
+  opened 14:32 UTC, 0 comments): in a step that mixes MTP decodes with prefix-cached
+  prefills (Model Runner V2's decode-first row order) the GDN layer slices the two row
+  ranges in place instead of gather/scatter, and routes the spec rows through the fused
+  CUDA MTP decode + gated RMSNorm kernel. H200, MTP-3, 4-leg ABBA: Qwen3.8-Flash-Next-FP8
+  TP=4, mixed C64_P2K_O256: +11.68 % / +4.05 % tok/s, TPOT p50 -11.15 % / -4.13 %; GDN
+  layers 1.23-1.25x, metadata build 1.62-1.72x. Pure decode 1.000x, pure prefill 1.000x,
+  non-spec mixed 0.999-1.003x. For us: only under concurrency (a turn's prefill stepping
+  with another request's decode - the N=4/N=8 agent turns), nothing for the solo stream.
+  Unknowns for the rig: whether the fused CUDA MTP GDN path exists on sm80, and whether
+  our V1 runner orders rows the same way. WATCH; a port candidate when it merges.
+- #70994 "[Core][Mamba] Normalize Mamba block-slot semantics with detached prefill
+  checkpoints" (ZJY0516, 3 comments): the next step of upstream's Mamba prefix-cache
+  rework (#70066 root cause, supersedes the #70068 blacklist patch that is in our base):
+  req_to_blocks[i] strictly owns (i*B, (i+1)*B], interior prefill checkpoints become
+  detached blocks planned by the scheduler (`SchedulerOutput.mamba_prefill_checkpoints`),
+  no tail chunk split for any prompt length. Rewrites single_type_kv_cache_manager.py
+  (-60 lines), scheduler, InputBatch and CommonAttentionMetadata - the ground of our
+  decode-boundary-states and block_pool guards. Sibling drafts from the same day:
+  #70838 "Retain decode states at common cache-block boundaries" and #70839 "Key attention
+  tails at retained decode checkpoints" (SherifWaly) - upstream's name for what our
+  11-28 decode-boundary-states patch does. Rebase-time: read all three before porting ours.
+- #70958 "[Bugfix][Core] Fix Mamba prefix-caching prefill stall with a draft model"
+  (ArchanaChetan07): with `method="draft_model"` the prefill never progresses when
+  `max_num_batched_tokens - draft_slots < block_size <= max_num_scheduled_tokens`. Our
+  budget (8192 or 3456, A/B of 11-28) is far above the 1728 block and the method is mtp:
+  not hit (1,300+ requests without a stall since yesterday's switch). Related draft #63670
+  removes the align-mode split altogether.
+- #67044 "[Determinism] Canonical sparse-indexer top-k ... behind
+  VLLM_DETERMINISTIC_SPARSE_TOPK" (aijanai, 4 comments, active): the radix top-k behind
+  the sparse indexer takes its output slots with atomicAdd, so the order - and on ties the
+  set - depends on thread scheduling; the flag rewrites every row to "above the k-th score,
+  then the lowest-index ties, ascending". That is the semantics of our own
+  `VLLM_QWEN4_QSA_TOPK_CANONICAL=1` (qsa_indexer.py: "boundary ties go to the lowest block
+  indices, rows sorted ascending"; the `qsa_topk_tiefix` branch). Harmless under plain
+  TP/PP (each rank uses the indices for its own heads), broken for reproducibility. If it
+  merges, at the rebase compare both and let the upstream flag carry our fix if equal.
+- #70993 "[Perf][Attention] Prioritize FlashInfer over FA2 for SM80 causal speculative
+  decoding" (mglyn): FLASHINFER before FLASH_ATTN for causal attention on SM80 with spec
+  decoding; A100: FlashInfer's SM80 FA2 decode 2.2-6.9x faster than vLLM FA2 at L=16K,
+  Qwen3-30B-A3B + ngram K=5 decode 184 -> 408 tok/s, 128/128 greedy parity. Our language
+  layers are QWEN4_EXP_QSA_TRITON [kv_cache=fp8_e4m3] (4 per stage) and QSA_INDEXER (8) -
+  not the causal path; the 27 FLASH_ATTN layers in the kernel table are the vision tower.
+  N/A, but a pointer for the day a dense model sits on these cards.
+- #69318 "[Quantization] Prefer Humming over Marlin for int4 group-128 linear layers on
+  SM80" (devanshi-code18, 9 comments; part 3 of #65560): the first public Ampere
+  Humming-vs-Marlin measurement. A100 40GB, Qwen3-8B w4a16 and AWQ (zero points, fp16),
+  humming-kernels 0.1.20: prefill +18-20 %, mixed +11-12 %, decode step 6.01 -> 5.96 ms at
+  batch 1 and within +-1 % to batch 16, -3-4 % at batch 32 (humming#218 open, fixes it);
+  GSM8K within 0.003, identical greedy output; first start 24 s slower on a cold JIT cache.
+  Linear layers only and group 128 only: "unchanged: MoE, other weight formats". Our
+  checkpoint has 308 unquantized bf16 linear layers and AWQ g32 MoE - outside the rule.
+  What it gives us: Humming on sm80 is at least at Marlin speed for one int4 format, so
+  the Humming MoE microbench on GPU 0 (g32, Marlin shapes) is worth its hour.
+- #69020 (Humming instead of per-forward dequantization under VLLM_BATCH_INVARIANT=1) and
+  #70920 (sum logprobs over fp32 logits under the same flag): the flag is off here (it fails
+  closed for GDN). #45819 (batch invariance for GDN_ATTN, open since June, 32 comments):
+  per-sequence loops when the flag is on - lifts the fail-closed at a per-sequence cost;
+  the remaining "batch composition is not reproducible" would get a slow, not a free, fix.
+- #70919 "[Perf][PP] Move sampled-token broadcast to copy engines" (xsxszab): on PP4 B300
+  the sampled-token NCCL kernel is resident 60-100 % of the time on the non-last stages and
+  makes prefill GEMMs run in two waves; on the copy-engine transport prefill-heavy
+  throughput +2.5-3.0 %, mixed +0.2-1.3 %. Only when the copy-engine PP transport is
+  active, and prod logs "PP transport: NCCL (PP copy engines are not usable:
+  RuntimeError('PP GPUs are not all directly connected'))" - the A100 card sits behind the
+  PLX board. N/A as written; the resident-kernel observation itself is ours to check
+  under concurrent prefill (PP0/PP1) if the N=6 profile is ever taken.
+- #54209 (exclude the compilation peak from memory profiling): with a cold compile cache
+  main counts compile temporaries as activation peak and shrinks the KV pool until the
+  cache is warm (our 11-29 "first boot 4.6 % smaller pool"). Steady state is the warm
+  pool, so nothing to gain beyond what a warm cache already gives.
+- #59848 (pin the offloaded PLE table at its exact size: 65.2 -> 47.8 GiB host memory per
+  rank when pin_memory rounds up to a power of two): the pinned path. Our table is
+  file-backed page cache (CT101 memory record of 11-29: ~12.4 GiB anon + 47.7 GiB file),
+  so not our 47.7 GiB. Open since 10-03.
+- Drafter lm_head: #69574 (select the drafter's quantized lm_head copy through
+  quantization_config targets; also fixes weight-only FP8 lm_heads on SM80/SM86) and
+  #70709 (fall back from a forced --linear-backend for that copy). Prod builds its own:
+  "MTP draft lm_head built as a W4A16 GPTQ-Marlin head" from
+  draft-lm-head-w4a16-g128.safetensors (VLLM_MTP_DRAFT_HEAD_PATH). Rebase-time look at
+  draft_head.py next to these two.
+- Not ours, read and set aside: #71051 (GDN prefill checkpoints for the CuteDSL backend),
+  #71024 (aux hidden-state dtype, fp32-residual models), #71049 (blocked grammars in PP
+  prefill estimates), #70906 (PP microbatch cap counts waiting requests - the path that
+  never arms for hybrid + prefix caching), #71057 (reject non-positive MoE align block
+  size - a guard), #71027, #71033 (deadline for waiting requests), #71010 (watchdog
+  abort_on_timeout), #71059 (DSpark at the scheduled width), #70872 (host-staged all-reduce
+  for TP), #70890 (MRV2 graph memory estimates), #67547 (fine-grained prefix hits for
+  sliding-window groups behind --prefix-match-unit), #69824 (created_cache_tokens counts
+  the moved Mamba tail - metric only), #67084 (warmup block IDs per pool - HiSparse only,
+  "configs with a single pool behave as before"), #67044/#70728/#70795/#70971 (EPLB,
+  plugins), AMD DFlash2/DSpark (#70677, #69606), the KV-offload family.
+
+## Tracked
+#70469 still draft (u 08:10 UTC). #70254 was reworked and retitled "[Core] Reject prefix
+match units off the Mamba checkpoint alignment" (u 01:07). #66792 open (u 12:27).
+#52905 no motion (11-30 05:39). #69775 no motion since the precision comment. #67590
+(u 11-30 22:01), #66787 (u 01:19), #63361 no motion (11-29), #69887 (u 11-30 15:58),
+#70816 (u 12:26), #70829, #70785 (u 11-30 10:07), #69875 got the `verified` label
+(u 09:05), #65558 and #63670 need-rebase, #70050 (u 12:19), #56088 (u 11-29), #56295
+no motion (11-09). #65560 (Marlin -> Humming RFC) updated 14:32 UTC: Phase 3 Ampere
+flip still open, #69318 is its first A100 piece (linear g128 only). Peer
+g4bwy/qwen3.8-flash-next-cmp-170hx: head still 6748d009 (11-29 16:12 UTC).
+
+## Facts about prod from its own startup log (kept for the next passes)
+- Kernel table, PP0: attention PLE_SHORT_CONV_ATTN 1, QWEN4_EXP_QSA_TRITON
+  [kv_cache=fp8_e4m3] 4, QWEN4_EXP_QSA_INDEXER 8, GDN_ATTN 13, FLASH_ATTN 27 (the vision
+  tower); linear 308 unquantized bf16 + 1 Qwen4ExpPLEFp8EmbeddingMethod; moe 17
+  MarlinExperts [w=int4, a=none]. Only the MoE is quantized in this checkpoint.
+- PP transport NCCL (copy engines not usable on this topology); all-reduce backend
+  PYNCCL for group pp:0. NCCL_P2P_DISABLE=1, NCCL_IB_DISABLE=1.
+- Fork env in the container: VLLM_MARLIN_MOE_CANONICAL_ORDER=1,
+  VLLM_QWEN4_QSA_TOPK_CANONICAL=1, VLLM_QWEN_QSA_TOPK_SORTED=1, VLLM_MIXED_PREFILL_CHUNK=864,
+  VLLM_PP_LAYER_PARTITION=17,17,14, VLLM_QWEN4EXP_PP_INT8_HOP=1,
+  VLLM_QWEN4_MTP_PER_STREAM_NORM=0, VLLM_QWEN4_ROUTER_FP32=1,
+  VLLM_PARSER_SKIP_WITHOUT_TOOLS=1, VLLM_ALLOW_LONG_MAX_MODEL_LEN=1,
+  VLLM_WORKER_MULTIPROC_METHOD=spawn, VLLM_MTP_DRAFT_HEAD_PATH=<draft head safetensors>.
+  Two "Unknown vLLM environment variable" warnings at startup (the canonical-order and
+  QSA-topk switches are not declared in envs.py) - cosmetic, the declare-in-envs.py lead.
+- jit_monitor at 09:26:43 UTC (the first request after the boot): "Triton kernel JIT
+  compilation during inference: _canonical_order_kernel" - the fork's own kernel compiles
+  on the first request, not in warmup (the JIT-warmup lead of 11-30).
+
+## Side finding: the host-update rehearsal failed (not part of the sweep)
+The nightly run of 12-01 04:32 MSK was clean (packages: nothing to upgrade; kernel:
+nothing new to try; nothing staged; GRUB default 7.0.14-31-z2p-pve). The rehearsal unit
+armed for 04:45 (`host-update run --force-kernel 7.0.14-31 --build-only`) FAILED at
+04:46:30: "/usr/local/sbin/host-update: line 411: [: : integer expression expected", then
+"FAILED: the local PCI patches are not in the prepared tree
+proxmox-kernel-7.0.14-31/ubuntu-kernel". Safety net held (GRUB default is a complete
+-z2p kernel, 3 kernels in the menu). So the real new-kernel path - the one that would
+build the -z2p twin of the next stock kernel - is still unproven, and now known broken at
+the patch step; until it is fixed a new stock kernel means "nothing staged", i.e. no
+update, never a bad boot. `host-update status` shows this rc=1 as "last run" because the
+rehearsal overwrote last-run. Not touched in this session; reported to the user at
+18:25 MSK and FIXED in a parallel session at 18:30 MSK (driver repo commit 5a0899f;
+the full compile rehearsal is re-armed for 2026-12-02 04:45 MSK).
+
+## Method (additions)
+- GitHub unauthenticated: core REST 60/h (31 used here: 19 + 12), search 10/min and a
+  separate pool - read PR status from saved search JSON first, spend core calls only on
+  what the searches did not return. `search.py` on issue queries with parenthesised OR
+  groups returned 422; keep the issue queries flat.
+- A `created:>=` PR search returns the newest-updated 100; the rest of a 208-PR day needs
+  a second query on the earlier created window.
+- `git merge-file -p --diff3 ours base theirs` on three blobs reproduces a merge-tree
+  conflict and shows the hunk without touching any worktree.
+- What a server actually runs is in its own log: the kernel table
+  ("utils.py:418") gives every backend per module, "PP transport:" gives the transport.
+  Read it before judging a PR that is gated on a backend or a transport.
+- tools in /home/givis/Projects/vllm/sweep-20261201/tools (prs.py, search.py, body.py,
+  issue-*.json, s-v*.json); the marlin_moe.py three-way files in sweep-20261201/conf.
+
+## Verdict
+No tag, nothing to pull. The fork is one trivial hunk away from clean over main
+c98998bb4e. Of the open PRs, #71075 is the one performance item in our regime (mixed
+batches, concurrency only) and #70994/#70838 the one rework to read before the rebase.
+The Humming lead got its first Ampere datapoint (#69318). Prod unchanged. Open with the
+user: the two GPU-0 microbenches (no restart), the N=6 acceptance check and the py-spy
+at N=6 (both no restart), and the host-update rehearsal failure.

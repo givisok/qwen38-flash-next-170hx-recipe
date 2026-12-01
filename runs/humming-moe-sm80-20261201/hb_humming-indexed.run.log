@@ -1,0 +1,177 @@
+=== 2026-12-01 15:45:47 UTC arm=humming-indexed backend=humming gemm=auto gpu=1
+0, 45.86 W, 75591 MiB
+1, 45.34 W, 73591 MiB
+2, 57.19 W, 77719 MiB
+15:45:50 tag=humming-indexed backend=humming torch=2.14.0+cu130 dev=NVIDIA CMP 170HX cap=8.0 mem_frac=0.065
+15:45:50 smi before: 0, 44.75 W, 1140 MHz, 1728 MHz, 35
+DeviceInfo(index=0, name='NVIDIA CMP 170HX', is_ppu=False, sm_count=106, max_threads_per_block=1024, max_threads_per_sm=2048, max_registers_per_sm=65536, sm_major=8, sm_minor=0, sm_version=80, l2_cache_size=41943040, l2_cache_size_mb=40.0, l1_cache_size=196608, l1_cache_size_kb=192.0, default_smem_size=49152, max_smem_size=166912, max_smem_size_kb=163.0, memory_clock_khz=1728000, memory_bus_width=5120, sm_clock_khz=1410000, memory_bandwidth_gbps=2211.84, tensorcore_tops={'float16': 306.09408, 'bfloat16': 306.09408, 'int8': 612.18816, 'int4': 1224.37632})
+15:45:58   w13_qweight    (512, 2560, 160) torch.int32
+15:45:58   w2_qweight     (512, 640, 320) torch.int32
+15:45:58   w13_scales     (512, 80, 1280) torch.bfloat16
+15:45:58   w2_scales      (512, 20, 2560) torch.bfloat16
+15:45:58   w13_qzeros     (512, 80, 160) torch.int32
+15:45:58   w2_qzeros      (512, 20, 320) torch.int32
+15:45:58 weights filled {'free_GiB': 5.3, 'total_GiB': 79.3, 'peak_alloc_GiB': 1.57, 'reserved_GiB': 1.65}
+15:46:01   after: w13_qweight        (512, 160, 2560) torch.int32
+15:46:01   after: w2_qweight         (512, 40, 5120) torch.int32
+15:46:01   after: w13_scales         (512, 80, 1280) torch.bfloat16
+15:46:01   after: w2_scales          (512, 20, 2560) torch.bfloat16
+15:46:01   after: w13_qzeros         (512, 80, 160) torch.int32
+15:46:01   after: w2_qzeros          (512, 20, 320) torch.int32
+15:46:01   humming config w13: LayerConfig(sm_version=80, shape_n=1280, shape_k=2560, pad_shape_n=0, pad_shape_k=0, num_experts=512, b_dtype=uint4, a_dtype=bfloat16, c_dtype=bfloat16, bs_dtype=bfloat16, as_dtype=None, input_quant_mode=<InputQuantizationMode.Disabled: 'none'>, input_scale_group_size=0, weight_scale_group_size=32, weight_scale_group_size_n=0, weight_scale_type=<WeightScaleType.GROUP: 'group'>, weight_scale_2_type=<WeightScale2Type.NONE: 'none'>, use_int_weight_scale=False, use_fused_e8m0_scale=False, has_zero_point=True, is_fp_zero_point=False, has_bias=False, use_packed_k_layout=False)
+15:46:01   humming config w2: LayerConfig(sm_version=80, shape_n=2560, shape_k=640, pad_shape_n=0, pad_shape_k=0, num_experts=512, b_dtype=uint4, a_dtype=bfloat16, c_dtype=bfloat16, bs_dtype=bfloat16, as_dtype=None, input_quant_mode=<InputQuantizationMode.Disabled: 'none'>, input_scale_group_size=0, weight_scale_group_size=32, weight_scale_group_size_n=0, weight_scale_type=<WeightScaleType.GROUP: 'group'>, weight_scale_2_type=<WeightScale2Type.NONE: 'none'>, use_int_weight_scale=False, use_fused_e8m0_scale=False, has_zero_point=True, is_fp_zero_point=False, has_bias=False, use_packed_k_layout=False)
+15:46:01   weight schema w13: HummingWeightSchema(quant_method='humming', b_dtype=uint4, bs_dtype=bfloat16, weight_scale_group_size=32, weight_scale_group_size_n=0, weight_scale_type=<WeightScaleType.GROUP: 'group'>, weight_scale_2_type=<WeightScale2Type.NONE: 'none'>, has_zero_point=True, is_fp_zero_point=False, hadamard_block_size=0)
+15:46:01   weight schema w2: HummingWeightSchema(quant_method='humming', b_dtype=uint4, bs_dtype=bfloat16, weight_scale_group_size=32, weight_scale_group_size_n=0, weight_scale_type=<WeightScaleType.GROUP: 'group'>, weight_scale_2_type=<WeightScale2Type.NONE: 'none'>, has_zero_point=True, is_fp_zero_point=False, hadamard_block_size=0)
+15:46:01 layer built {"backend_selected": "WNA16MoEBackend.HUMMING", "experts_cls": "HummingIndexedExperts", "process_weights_s": 3.4} {'free_GiB': 2.76, 'total_GiB': 79.3, 'peak_alloc_GiB': 3.28, 'reserved_GiB': 4.19}
+Traceback (most recent call last):
+  File "/bench/hb_moe.py", line 502, in <module>
+    bench(args.backend)
+    ~~~~~^^^^^^^^^^^^^^
+  File "/bench/hb_moe.py", line 381, in bench
+    res, out = time_m(method, layer, x, tw, tid)
+               ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/bench/hb_moe.py", line 275, in time_m
+    out = run()
+  File "/bench/hb_moe.py", line 273, in <lambda>
+    run = lambda: method.apply(layer, x, tw, tid, None, None)  # noqa: E731
+                  ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/quantization/auto_awq.py", line 757, in apply
+    return self.moe_kernel.apply(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        hidden_states=x,
+        ^^^^^^^^^^^^^^^^
+    ...<9 lines>...
+        shared_experts_input=shared_experts_input,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/fused_moe/modular_kernel.py", line 2063, in apply
+    return self.impl.apply(
+           ~~~~~~~~~~~~~~~^
+        hidden_states=hidden_states,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<9 lines>...
+        shared_experts_input=shared_experts_input,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/fused_moe/modular_kernel.py", line 1718, in apply
+    fused_out = self._fused_experts(
+        in_dtype=hidden_states.dtype,
+    ...<12 lines>...
+        output_alias=output,
+    )
+  File "/usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/fused_moe/modular_kernel.py", line 1539, in _fused_experts
+    unfinalized = self.fused_experts.apply(
+        output=fused_out,
+    ...<13 lines>...
+        apply_router_weight_on_input=apply_router_weight_on_input,
+    )
+  File "/usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py", line 846, in apply
+    moe_kwargs1, moe_kwargs2, scatter_idx = self.prepare_humming_moe_kwargs(
+                                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        topk_ids=topk_ids,
+        ^^^^^^^^^^^^^^^^^^
+        expert_map=expert_map,
+        ^^^^^^^^^^^^^^^^^^^^^^
+        expert_tokens_meta=expert_tokens_meta,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py", line 712, in prepare_humming_moe_kwargs
+    valid_shape_m = self.estimate_local_valid_shape_m(topk_ids)
+  File "/usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py", line 303, in estimate_local_valid_shape_m
+    global_valid_shape_m = self.get_global_valid_shape_m(topk_ids)
+  File "/usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/fused_moe/experts/fused_humming_moe.py", line 294, in get_global_valid_shape_m
+    ctx = get_forward_context()
+  File "/usr/local/lib/python3.14/dist-packages/vllm/forward_context.py", line 206, in get_forward_context
+    assert _forward_context is not None, (
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Forward context is not set. Please use `set_forward_context` to set the forward context.
+15:46:01 FAILED humming-indexed
+15:46:01 mem at failure {'free_GiB': 5.59, 'total_GiB': 79.3, 'peak_alloc_GiB': 3.28, 'reserved_GiB': 1.36}
+=== rc=1 2026-12-01 15:46:03 UTC
+0, 45.66 W, 75591 MiB
+1, 45.14 W, 73591 MiB
+2, 57.09 W, 77719 MiB
+=== 2026-12-01 15:46:48 UTC arm=humming-indexed backend=humming gemm=auto gpu=1
+0, 45.47 W, 75591 MiB
+1, 44.15 W, 73591 MiB
+2, 56.51 W, 77719 MiB
+15:46:50 tag=humming-indexed backend=humming torch=2.14.0+cu130 dev=NVIDIA CMP 170HX cap=8.0 mem_frac=0.065
+15:46:50 smi before: 0, 44.15 W, 1140 MHz, 1728 MHz, 32
+DeviceInfo(index=0, name='NVIDIA CMP 170HX', is_ppu=False, sm_count=106, max_threads_per_block=1024, max_threads_per_sm=2048, max_registers_per_sm=65536, sm_major=8, sm_minor=0, sm_version=80, l2_cache_size=41943040, l2_cache_size_mb=40.0, l1_cache_size=196608, l1_cache_size_kb=192.0, default_smem_size=49152, max_smem_size=166912, max_smem_size_kb=163.0, memory_clock_khz=1728000, memory_bus_width=5120, sm_clock_khz=1410000, memory_bandwidth_gbps=2211.84, tensorcore_tops={'float16': 306.09408, 'bfloat16': 306.09408, 'int8': 612.18816, 'int4': 1224.37632})
+15:46:58   w13_qweight    (512, 2560, 160) torch.int32
+15:46:58   w2_qweight     (512, 640, 320) torch.int32
+15:46:58   w13_scales     (512, 80, 1280) torch.bfloat16
+15:46:58   w2_scales      (512, 20, 2560) torch.bfloat16
+15:46:58   w13_qzeros     (512, 80, 160) torch.int32
+15:46:58   w2_qzeros      (512, 20, 320) torch.int32
+15:46:59 weights filled {'free_GiB': 5.3, 'total_GiB': 79.3, 'peak_alloc_GiB': 1.57, 'reserved_GiB': 1.65}
+15:47:02   after: w13_qweight        (512, 160, 2560) torch.int32
+15:47:02   after: w2_qweight         (512, 40, 5120) torch.int32
+15:47:02   after: w13_scales         (512, 80, 1280) torch.bfloat16
+15:47:02   after: w2_scales          (512, 20, 2560) torch.bfloat16
+15:47:02   after: w13_qzeros         (512, 80, 160) torch.int32
+15:47:02   after: w2_qzeros          (512, 20, 320) torch.int32
+15:47:02   humming config w13: LayerConfig(sm_version=80, shape_n=1280, shape_k=2560, pad_shape_n=0, pad_shape_k=0, num_experts=512, b_dtype=uint4, a_dtype=bfloat16, c_dtype=bfloat16, bs_dtype=bfloat16, as_dtype=None, input_quant_mode=<InputQuantizationMode.Disabled: 'none'>, input_scale_group_size=0, weight_scale_group_size=32, weight_scale_group_size_n=0, weight_scale_type=<WeightScaleType.GROUP: 'group'>, weight_scale_2_type=<WeightScale2Type.NONE: 'none'>, use_int_weight_scale=False, use_fused_e8m0_scale=False, has_zero_point=True, is_fp_zero_point=False, has_bias=False, use_packed_k_layout=False)
+15:47:02   humming config w2: LayerConfig(sm_version=80, shape_n=2560, shape_k=640, pad_shape_n=0, pad_shape_k=0, num_experts=512, b_dtype=uint4, a_dtype=bfloat16, c_dtype=bfloat16, bs_dtype=bfloat16, as_dtype=None, input_quant_mode=<InputQuantizationMode.Disabled: 'none'>, input_scale_group_size=0, weight_scale_group_size=32, weight_scale_group_size_n=0, weight_scale_type=<WeightScaleType.GROUP: 'group'>, weight_scale_2_type=<WeightScale2Type.NONE: 'none'>, use_int_weight_scale=False, use_fused_e8m0_scale=False, has_zero_point=True, is_fp_zero_point=False, has_bias=False, use_packed_k_layout=False)
+15:47:02   weight schema w13: HummingWeightSchema(quant_method='humming', b_dtype=uint4, bs_dtype=bfloat16, weight_scale_group_size=32, weight_scale_group_size_n=0, weight_scale_type=<WeightScaleType.GROUP: 'group'>, weight_scale_2_type=<WeightScale2Type.NONE: 'none'>, has_zero_point=True, is_fp_zero_point=False, hadamard_block_size=0)
+15:47:02   weight schema w2: HummingWeightSchema(quant_method='humming', b_dtype=uint4, bs_dtype=bfloat16, weight_scale_group_size=32, weight_scale_group_size_n=0, weight_scale_type=<WeightScaleType.GROUP: 'group'>, weight_scale_2_type=<WeightScale2Type.NONE: 'none'>, has_zero_point=True, is_fp_zero_point=False, hadamard_block_size=0)
+15:47:02 layer built {"backend_selected": "WNA16MoEBackend.HUMMING", "experts_cls": "HummingIndexedExperts", "process_weights_s": 3.2} {'free_GiB': 2.76, 'total_GiB': 79.3, 'peak_alloc_GiB': 3.28, 'reserved_GiB': 4.19}
+Traceback (most recent call last):
+  File "/bench/hb_moe.py", line 507, in <module>
+    bench(args.backend)
+    ~~~~~^^^^^^^^^^^^^^
+  File "/bench/hb_moe.py", line 375, in bench
+    vllm_config = VllmConfig()
+                  ^^^^^^^^^^
+NameError: name 'VllmConfig' is not defined
+15:47:02 FAILED humming-indexed
+15:47:02 mem at failure {'free_GiB': 2.76, 'total_GiB': 79.3, 'peak_alloc_GiB': 3.28, 'reserved_GiB': 4.19}
+=== rc=1 2026-12-01 15:47:03 UTC
+0, 45.28 W, 75591 MiB
+1, 45.81 W, 73591 MiB
+2, 56.61 W, 77719 MiB
+=== 2026-12-01 15:47:37 UTC arm=humming-indexed backend=humming gemm=auto gpu=1
+0, 45.28 W, 75591 MiB
+1, 44.34 W, 73591 MiB
+2, 56.80 W, 77719 MiB
+15:47:39 tag=humming-indexed backend=humming torch=2.14.0+cu130 dev=NVIDIA CMP 170HX cap=8.0 mem_frac=0.055
+15:47:39 smi before: 0, 45.23 W, 1140 MHz, 1728 MHz, 31
+DeviceInfo(index=0, name='NVIDIA CMP 170HX', is_ppu=False, sm_count=106, max_threads_per_block=1024, max_threads_per_sm=2048, max_registers_per_sm=65536, sm_major=8, sm_minor=0, sm_version=80, l2_cache_size=41943040, l2_cache_size_mb=40.0, l1_cache_size=196608, l1_cache_size_kb=192.0, default_smem_size=49152, max_smem_size=166912, max_smem_size_kb=163.0, memory_clock_khz=1728000, memory_bus_width=5120, sm_clock_khz=1410000, memory_bandwidth_gbps=2211.84, tensorcore_tops={'float16': 306.09408, 'bfloat16': 306.09408, 'int8': 612.18816, 'int4': 1224.37632})
+15:47:48   w13_qweight    (512, 2560, 160) torch.int32
+15:47:48   w2_qweight     (512, 640, 320) torch.int32
+15:47:48   w13_scales     (512, 80, 1280) torch.bfloat16
+15:47:48   w2_scales      (512, 20, 2560) torch.bfloat16
+15:47:48   w13_qzeros     (512, 80, 160) torch.int32
+15:47:48   w2_qzeros      (512, 20, 320) torch.int32
+15:47:48 weights filled {'free_GiB': 5.3, 'total_GiB': 79.3, 'peak_alloc_GiB': 1.57, 'reserved_GiB': 1.65}
+15:47:51   after: w13_qweight        (512, 160, 2560) torch.int32
+15:47:51   after: w2_qweight         (512, 40, 5120) torch.int32
+15:47:51   after: w13_scales         (512, 80, 1280) torch.bfloat16
+15:47:51   after: w2_scales          (512, 20, 2560) torch.bfloat16
+15:47:51   after: w13_qzeros         (512, 80, 160) torch.int32
+15:47:51   after: w2_qzeros          (512, 20, 320) torch.int32
+15:47:51   humming config w13: LayerConfig(sm_version=80, shape_n=1280, shape_k=2560, pad_shape_n=0, pad_shape_k=0, num_experts=512, b_dtype=uint4, a_dtype=bfloat16, c_dtype=bfloat16, bs_dtype=bfloat16, as_dtype=None, input_quant_mode=<InputQuantizationMode.Disabled: 'none'>, input_scale_group_size=0, weight_scale_group_size=32, weight_scale_group_size_n=0, weight_scale_type=<WeightScaleType.GROUP: 'group'>, weight_scale_2_type=<WeightScale2Type.NONE: 'none'>, use_int_weight_scale=False, use_fused_e8m0_scale=False, has_zero_point=True, is_fp_zero_point=False, has_bias=False, use_packed_k_layout=False)
+15:47:51   humming config w2: LayerConfig(sm_version=80, shape_n=2560, shape_k=640, pad_shape_n=0, pad_shape_k=0, num_experts=512, b_dtype=uint4, a_dtype=bfloat16, c_dtype=bfloat16, bs_dtype=bfloat16, as_dtype=None, input_quant_mode=<InputQuantizationMode.Disabled: 'none'>, input_scale_group_size=0, weight_scale_group_size=32, weight_scale_group_size_n=0, weight_scale_type=<WeightScaleType.GROUP: 'group'>, weight_scale_2_type=<WeightScale2Type.NONE: 'none'>, use_int_weight_scale=False, use_fused_e8m0_scale=False, has_zero_point=True, is_fp_zero_point=False, has_bias=False, use_packed_k_layout=False)
+15:47:51   weight schema w13: HummingWeightSchema(quant_method='humming', b_dtype=uint4, bs_dtype=bfloat16, weight_scale_group_size=32, weight_scale_group_size_n=0, weight_scale_type=<WeightScaleType.GROUP: 'group'>, weight_scale_2_type=<WeightScale2Type.NONE: 'none'>, has_zero_point=True, is_fp_zero_point=False, hadamard_block_size=0)
+15:47:51   weight schema w2: HummingWeightSchema(quant_method='humming', b_dtype=uint4, bs_dtype=bfloat16, weight_scale_group_size=32, weight_scale_group_size_n=0, weight_scale_type=<WeightScaleType.GROUP: 'group'>, weight_scale_2_type=<WeightScale2Type.NONE: 'none'>, has_zero_point=True, is_fp_zero_point=False, hadamard_block_size=0)
+15:47:51 layer built {"backend_selected": "WNA16MoEBackend.HUMMING", "experts_cls": "HummingIndexedExperts", "process_weights_s": 3.3} {'free_GiB': 4.29, 'total_GiB': 79.3, 'peak_alloc_GiB': 3.28, 'reserved_GiB': 2.66}
+15:48:11 M=    5 first  20.040s eager 818.2 graph_min 134.14 us median 134.36 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:48:12 M=   10 first   0.002s eager 777.6 graph_min 200.34 us median 200.66 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:48:12 M=   30 first   0.001s eager 772.7 graph_min 434.5 us median 435.04 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:48:12 M=   40 first   0.002s eager 802.4 graph_min 536.32 us median 536.62 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:48:13 M=   60 first   0.002s eager 774.0 graph_min 668.63 us median 676.29 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:48:13 M=  128 first   0.002s eager 933.4 graph_min 912.19 us median 929.3 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:48:14 M=  512 first   0.021s eager 1074.6 graph_min 1173.25 us median 1174.43 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:48:16 M= 2048 first   0.022s eager 2590.5 graph_min 2691.84 us median 2706.07 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:48:16 peak {"free_GiB": 5.28, "total_GiB": 79.3, "peak_alloc_GiB": 3.28, "reserved_GiB": 1.65}
+15:48:16 M=    5 vs fp32 reference (zp offset 0.0): rel 0.0047 max_abs 0.0220 exact_frac 0.0001
+15:48:17 M=   40 vs fp32 reference (zp offset 0.0): rel 0.0047 max_abs 0.0273 exact_frac 0.0
+15:48:18 M= 2048 vs fp32 reference (zp offset 0.0): rel 0.0044 max_abs 0.0466 exact_frac 0.0
+15:48:19 done humming-indexed
+=== rc=0 2026-12-01 15:48:20 UTC
+0, 44.98 W, 75591 MiB
+1, 44.85 W, 73591 MiB
+2, 56.42 W, 77719 MiB

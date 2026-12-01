@@ -1,0 +1,189 @@
+# Sweep 2026-11-30, third pass (sweep time 2026-11-30 14:20-15:00 UTC = 17:20-18:00 MSK;
+# user: "Посмотри новые комиты в мастер. что то есть для нас ?"). No release. Nothing pulled,
+# prod untouched (main 70b67cf805 + jump/develop 5140704101, container started 09:12:15 UTC =
+# 12:12:15 MSK, server ready 12:15:45; restarts 0, error lines in the log 0, HTTP 200, PLE
+# 100 %, tripwire OK on every line since the boot, its 2 ALERT lines are the 11-29/30 host
+# reboot; GPUs idle at 43-56 W, all three limits 250 W; host up 18 h).
+#
+# ANSWER: No. 25 commits since the second pass, none changes behaviour on the rig, and the
+# fork merges clean over the whole new main. One open PR moved: #70750 (HC small-M fusion)
+# left draft - small expected gain for us, sm80 unmeasured. See the side observation at the
+# end: real-traffic draft acceptance is 2.87 tokens/step, which is the context depth, not a
+# regression (most likely; one no-restart check offered).
+
+## Headlines
+1. RELEASE: still nothing. Newest tag = v0.34.1rc0 (f2f9edcac3, 2026-11-24 14:01 UTC), 6.0
+   days old; no rc1, no releases/v0.34.1 branch. Main at sweep = 09cfb1a603 (2026-11-30
+   14:20 UTC, merged the minute the sweep began): 70 commits past the prod base 70b67cf805,
+   25 past the second pass point 612b02ef61.
+2. Three of the 25 touch files we run. None changes what runs on CUDA:
+   - #69826 "[XPU][MoE][GDN] bump up kernel to 0.1.18" (9132d6aa23). In
+     qwen_gdn_linear_attn.py: an `elif gdn_prefill_backend == "sycl"` branch and a
+     `!= "sycl"` on the checkpoint-alignment condition - our Triton/FLA prefill takes the
+     same branch as before. In auto_awq.py / auto_gptq.py / moe_wna16.py / modelopt.py /
+     compressed_tensors_moe_wna16.py: `_setup_kernel` now ends with
+     `self.moe_kernel.fused_experts.process_weights_after_loading(layer)`. The base method
+     is `pass` (fused_moe/modular_kernel.py:621) and experts/marlin_moe.py does not
+     override it - a no-op on our AWQ Marlin MoE.
+   - #70190 "[Refactor][MRV2] Remove the unused warmup flag" (818543b955):
+     `create_forward_fn(desc, warmup)` becomes `create_forward_fn(desc)`; the capture
+     sequence (prepare, run eagerly, prepare again, capture) is the same steps in the same
+     order. The speculator's cudagraph_utils.py only loses the parameter.
+   - #70664 "[Perf][KDA] Export internal prefill checkpoints for FlashInfer KDA"
+     (5c71eb4fe3): the GDN base builder (attention/backends/gdn_attn.py) gets
+     `plan_flashinfer_kda_checkpoints`, true only with
+     `additional_config.kda_prefill_backend == "flashinfer"`; for the Qwen GDN layer on the
+     Triton/FLA prefill both plan flags stay False, as before.
+   Checked and not ours: #70610 (GQA/MQA checks, gated on decode context parallel > prefill
+   context parallel), #66200 (64-bit offsets in the block-FP8 Triton GEMM: block-quantized
+   weights, we run AWQ Marlin), #70581 (files under models/inkling2 only), #69540 (CPU KV
+   offload LRU policy: not used here), #70075 (FlashInfer 0.7.6: comes with the next image),
+   #65783, #69939, #63074, #70179, #68476 (Rust frontend), the rest docs, CI and recipes.
+3. FORK OVER THE NEW MAIN: zero common files between the fork's 37 and the 132 files of the
+   25 commits. Over all 70 commits the only common files are the #58449 pair, which the fork
+   carries verbatim. `git merge-tree --write-tree --merge-base=70b67cf805 5140704101
+   09cfb1a603` -> tree af700ef072, clean. Done with the real prod develop commit (brought
+   over as a bundle from CT101), not with the stale local copy. Same picture as twice
+   before: when v0.34.1 is tagged, the rebase is a new image + gates, not a port.
+
+## Open PRs read this pass (none merged)
+- #70750 "[Perf][Qwen4Exp] Fuse small-M HC up-projection and gate mix in CuTe-DSL"
+  (gau-nernst) LEFT DRAFT at 12:37 UTC: six commits 12:22-12:37 (dispatch flattened,
+  kernels named by implementation with per-arch dispatch, limits documented, main merged
+  in), 0 comments. H200 decode chain at M = 1: the GDN-layer segment 16.10 -> 13.20 us
+  (1.22x), the MoE-layer segment 12.08 -> 9.96 us (1.21x); at M = 4: 1.10x / 1.13x. The
+  author's own words: "Other archs: dispatch keeps main's unfused path. The small-M kernel
+  supports SM80+ ... but neither has been measured elsewhere." So on our cards the PR as it
+  stands would not even call the new kernel; it needs a dispatch override and a
+  measurement. Our size of it: 48 layers x 2-3 us = 0.10-0.15 ms of a 19.46 ms step =
+  0.5-0.8 %, IF sm80 behaves like H200 (there is no PDL below SM90). For comparison,
+  #58449 was worth 4.7 % of the step. The dependency is already in the prod image
+  (nvidia-cutlass-dsl 4.8.0, `import cutlass` works), so a fork branch plus a
+  side-container microbenchmark on GPU 0 needs no new image. Not a reason for a restart on
+  its own; a passenger for the next restart made for something else, after that
+  microbenchmark.
+- #69887 "[Perf][Scheduler] Skip spec padding once the batch is nonuniform" (YaoleWu,
+  open since 11-25, 1 comment): a newly admitted prefix-cache hit no longer reserves
+  speculative placeholders once the iteration cannot form a uniform decode batch. Cached
+  TTFT P95 -18 % (32.8 -> 26.8 ms) in mixed bursts (31 cache hits behind one cold
+  prefill), measured on Qwen3-0.6B / 0.32.0. For us it only exists under concurrency (a
+  cache-hit request arriving while another one decodes); sequential agent turns never hit
+  it. WATCH. It edits v1/core/sched/scheduler.py, where the fork has its own patch - a
+  port item if it merges before the rebase.
+- #70816 "[Bugfix] Make the attention block size a multiple of the QSA ring capacity"
+  (new 11-30, vadiklyutiy): with 5-8 MTP tokens the QSA raw-key ring has 12 rows and the
+  default block size fails at startup. "With 0 to 4 speculative tokens the ring is 4 or 8
+  rows. Both divide 64" - MTP-4 is not affected.
+- #70829 (draft, peakcrosser7 - the #70469 author): `disable_draft_verification` lets a
+  P/D-disaggregated prefill instance skip the per-draft-token Mamba blocks. We do not run
+  P/D. N/A.
+- #70785 "[Bugfix][Core] Refresh PP prefill estimates after prefix-cache invalidation":
+  the PPMicrobatchCap path, which never arms for hybrid + prefix caching on our base (the
+  11-28 finding). N/A.
+- #69875 "[Bugfix][Spec Decode][PP] Allocate aux hidden-state receive buffers in residual
+  dtype": only for models whose residual is wider than their dtype (Muse Spark, fp32
+  residual in a bf16 model). Qwen3.8 is not. N/A.
+- #65558 "[Kernel] Marlin: deprecate VLLM_MARLIN_USE_ATOMIC_ADD and drop the bf16 sm90
+  build" (needs-rebase): "Marlin MoE always passes use_atomic_add=False, so it was a
+  no-op there"; sm80 builds are unchanged. Part of #65560 (below); touches Marlin Python
+  paths - a rebase-time look next to our experts/marlin_moe.py patch.
+- #63670 (draft) "[Core][Mamba] Drop the align-mode prefill chunk split" and issue #69699
+  ("Migrate All Mamba Prefix-Caching Models to Internal Prefill Checkpoints"): upstream's
+  direction is "prefix-cached Mamba states come only from internal prefill checkpoints or
+  from a slot that ends on a block boundary" - the theme of our decode-boundary-states
+  patch and of #67053 / #70469 / #70254. Exploratory. Rebase-time.
+- #64987 (skip other ranks' weights before weight transforms): needs a WeightsMapper
+  transform (CSF scales, FP4 checkpoints); AWQ has none. N/A. #64500 (host-row prefetch
+  for DeepSeek's CPU-offloaded Engram tables): prefill only, another module - the
+  neighbour of our PP0 `stage_host_rows` lead, not something to take.
+- #70050 (Unicode logprob offsets for echoed prompts): offsets only, "numeric logprobs"
+  preserved. N/A for the gates. #70789 (torch allocator under gpu_memory_utilization):
+  GB10 unified memory. #70786 (PLE tables in the `vllm preload` daemon): we do not run
+  it. N/A.
+- Issues, none ours: #70730 Qwen3.8-Flash-Next-FP4-Local + MTP-4 segfaults in
+  cudaGraphLaunch with 2 requests in flight - v0.34.0 wheel, sm120, b12x MoE and linear
+  backends, `--mamba-cache-mode align`, fine without the spec config; a contributor with
+  an SM120 box is reproducing. Our configuration (main@70b67cf805, AWQ Marlin, sm80)
+  served concurrent load all week with 0 errors. #70803 Qwen3.5 + fp8 KV hangs at startup
+  in breakable graph capture on 0.34.0 (SM89, FlashInfer). #70537 BF16 Qwen3.8 fails to
+  load on 0.34.0, fine on nightly.
+
+## Tracked
+#70469 still draft, merge conflicts again (mergify 09:57 UTC). #70254 (GDN Triton
+checkpoints inside a kernel chunk) needs-rebase again (13:49). #66792 (top-k/top-p
+kernel): main merged 09:39, a ROCm gating commit 13:33; the thread is about the fallback
+on untested GPUs. #52905 no motion (05:39). #69775 (ReplaySSM) got a precision comment
+(vadiklyutiy, 14:20): with `--mamba-ssm-cache-dtype float32` the d/k rings stay fp16
+(`MambaStateDtypeCalculator.gated_delta_net_state_dtype`, mamba_utils.py:136-139); the
+PR rebuilds the fp32 state from those rings, relative state error ~3e-4 over 2000 steps
+against ~1e-6 for main's native spec decode (GB300, Qwen3.8 TP1 GDN shapes). For us: prod
+is SSM bf16, where fp16 rings are finer than the state; it matters only to the fp32-SSM
+experiment arm, and main's native path is the 1e-6 one. #67590, #66787, #63361 unchanged.
+Peer g4bwy/qwen3.8-flash-next-cmp-170hx: head still 6748d009 (11-29 16:12 UTC).
+
+## New on the radar: #65560 "Replace Marlin with Humming across NVIDIA architectures"
+RFC / tracking issue (mgoin, open since 11-04, 25 comments). Phase 1 (Humming default on
+SM90) is in our base: `vllm/model_executor/layers/quantization/utils/humming/priority.py`
+has `_HUMMING_PREFERRED_CAPABILITIES = frozenset({90})` at 70b67cf805 and at today's
+main. Phase 3 - "Benchmark Humming vs Marlin per format on A100/A10/L4/L40S/RTX 4090/T4,
+dense and MoE; flip defaults per format and arch once at parity" - is unchecked. Phase 4
+removes Marlin features later, "MoE Marlin" among the later candidates, and lists
+"Batch-invariant execution (VLLM_BATCH_INVARIANT)" under coverage to confirm.
+What it means here:
+  a) At the rebase our AWQ-g32 MoE stays on Marlin unless Phase 3 lands before the tag,
+     so the fork's canonical-order kernel stays relevant.
+  b) A lead, not started: `moe_backend: humming` is explicitly selectable on any arch
+     (`map_wna16_backend` in fused_moe/oracle/int_wna16.py), Humming experts are among
+     those that declare `_supports_batch_invariance` (second sweep), and the prod image
+     already carries humming-kernels 0.1.20 (JIT-built per native arch:
+     humming/build.py -> jit_utils.get_native_arch()). If it runs on sm80 with g32 AWQ
+     at >= Marlin speed, the MoE becomes batch-invariant natively and our Triton
+     canonical-order pre-pass (-1.7 % solo decode) becomes unnecessary. Unknown: sm80
+     support, g32 support, speed. First step would be a side-container microbenchmark on
+     GPU 0 (no restart). Nobody has measured Ampere.
+
+## Side observation: draft acceptance on real traffic (no action taken)
+Since the switch (12:26-17:30 MSK): 226k verification steps after the trial arm's own
+25.6k, 2.87 tokens per step = 47 % of drafts accepted (2.85 without my ~3k probe steps
+after the snapshot); 1,303 requests (934 stop, 369 length), 0 errors, 637k generated
+tokens, about 75k prompt tokens per request on average. That is far below the benchmark's
+4.12, and I first took it for a regression of #58449. The thought behind that: the trial's
+gates (prompt logprobs, `differ 0`, needle_1m) say nothing about draft quality - under
+greedy the target's tokens come out whatever the drafts are, so a worse drafter is
+invisible in the output and shows only as a slower decode.
+Why it is most likely the context depth: on this base, before #58449 (11-29,
+base-jump-switch-20261129.txt), acceptance by prompt depth was 3.70 per step on the
+battery (short prompts; 67.8 % = 3.71 on 11-30 09:30 MSK with the canonical-order fix),
+2.88 at 64k, 2.40 at 256k, 2.45 at 1.04M. The afternoon's traffic sits at ~75k average
+context, where the old code gives about 2.9. The morning window on the old code (boot
+09:24 -> 11:41 MSK, 37.9k steps) blends at 3.79 per step; my marlin trial's battery
+(3.71) is inside that blend, so the real traffic in it was >= 3.8 - shorter contexts.
+Not proven. The check that needs no restart: std_battery N=6 acceptance on the running
+server against the old code's 67.8 % / 3.71 per step (same battery, same day, same
+base). Announced to the user, waiting for the word. ~3.7 -> the dip is traffic; ~2.9 ->
+roll back #58449 (launcher without the 21st bind, one restart).
+Lesson: tokens/step from the prod counters is a traffic number. Read it against the
+depth curve, never against the 3k-token benchmark.
+
+## Method (additions)
+- search.py crashed on issues (no `draft` key), so v15-v18 of the first pass were
+  silently missing; `.get("draft")` and a rerun. A crashed helper looks like an empty
+  result - check the `## tag:` headers against the query list.
+- `updated:>=` searches return everything a bot touched: 162 unique PRs over 18
+  queries. The work was reading titles for our keywords, then bodies offline.
+- The real prod develop for a merge-tree: on CT101 `git bundle create /tmp/x.bundle
+  70b67cf805..refs/heads/jump/develop`, `pct pull`, scp, `git fetch <bundle>
+  refs/heads/jump/develop:refs/remotes/ct/jump-develop`. 97 KB.
+- Bind destinations are `/usr/local/lib/python3.14/dist-packages/vllm/...`; vllm/envs.py
+  sits directly under vllm/, so a filter on the subdirectories counts 20 of 21.
+- /metrics is behind the api key (401 without); the key goes into a header only.
+- Optional packages in the prod image: humming-kernels 0.1.20, nvidia-cutlass-dsl 4.8.0,
+  flashinfer; triton 3.8.0, torch 2.14.0; vllm 0.34.1rc1.dev319+g70b67cf80.
+- tools in /home/givis/Projects/vllm/sweep-20261130c/tools (prs.py, search.py, body.py,
+  saved issue-*.json, pr-*.comments/commits.json, s-v1..v19.json, peer-commits.json).
+
+## Verdict
+No tag, nothing to take, the fork clean over main 09cfb1a603. Of the open PRs only
+#70750 is in our regime and it is small (<= ~1 % by my estimate, sm80 unmeasured,
+needs a dispatch override). #69887 is the one to remember for concurrent use. Prod
+unchanged. Open with the user: the std_battery acceptance check (no restart).

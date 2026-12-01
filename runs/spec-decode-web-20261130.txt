@@ -1,0 +1,220 @@
+# Speculative decoding for Qwen3.8-Flash-Next: what the web says, MTP vs DFlash 2 vs the
+# rest (2026-11-30 18:10-19:10 MSK; user: "а поищи в интернете что пишут для qwen 3.8 какой
+# подход лучше"). Research only: nothing deployed, prod untouched. Sources and saved cards
+# in /home/givis/Projects/vllm/web-20261130-spec/ (tools/: search.py, hf.py, card.py,
+# s-g*.json, hf-*.json, card-*.md, readme-roozich_Qwen3.8-Flash-Spark.md,
+# pr-56088.comments.json).
+
+## One-paragraph answer
+On English text, code, math and list-like output DFlash 2 (the inco.ai block-diffusion
+drafter) beats the model's built-in MTP head in every published head-to-head on this
+# exact model: +13..24 % end to end at equal depth on a GB300 (SGLang), +26 % on one DGX
+# Spark (vLLM), +15..27 % on two Sparks (vLLM), +17 % geomean on an M5 Max (llama.cpp).
+# That includes prose and reasoning prompts, so "MTP tracks the target better on prose" is
+# NOT a general property of the method. DFlash 2 loses or ties on an APU with little
+# compute to spare (Strix Halo: 8-18 % slower than MTP - not an "old GPU" effect: on
+# 4x V100 the step costs the same with both methods, see the addendum), at long context
+# (llama.cpp: tie at 25k), on non-English text (the stock drafter accepts ~20 % fewer
+# tokens on Japanese, and the author of our checkpoint measured it below MTP on Chinese;
+# every Japanese gain needed a fine-tune), and its margin shrinks at high concurrency.
+# The built-in MTP is the robust default: no second model, no KV-pool or pipeline
+# complications, upstream-supported (the vLLM recipe ships MTP-3), and the peer on the
+# same silicon (g4bwy, 4x CMP 170HX PP=4) stays on fixed MTP-4.
+# In vLLM, DFlash is NOT available for this model upstream: the Qwen4Exp spec-method
+# allowlist is {mtp, ngram, ngram_gpu} on today's main; serving it takes a community
+# patch (allowlist + Eagle-3-style aux-state capture), and for PP>1 an open PR (#66787).
+# For us: keep MTP-4 + n-gram; our 11-02 result (MTP-4 wins RU analysis, DFlash wins code)
+# stands as the only Russian datapoint anywhere and is best explained by the drafter's
+# language, not by the method.
+
+## Head-to-head numbers on Qwen3.8-Flash-Next
+1. incoai/Qwen3.8-Flash-Next-DFlash2 (card; the drafter author; SGLang on one GB300,
+   TP1, official FP8 target, QSA + GDN, 3 draft tokens per step for BOTH methods, the
+   official sampling T=1.0 / top-p 0.95 / top-k 20, xhigh reasoning, 128 samples at c=1):
+   | task       | tokens/step MTP -> DFlash 2 | c=1 tok/s MTP -> DFlash 2 | c=8 | c=32 |
+   | GSM8K      | 3.08 -> 3.26 | 326.0 -> 368.2 (+13 %) | 1122.5 -> 1312.6 (+17 %) | 2027.5 -> 2907.3 (+43 %) |
+   | MATH-500   | 2.93 -> 3.17 | 325.9 -> 383.6 (+18 %) | 1248.4 -> 1473.1 (+18 %) | 2566.6 -> 3173.3 (+24 %) |
+   | HumanEval  | 2.52 -> 2.94 | 296.9 -> 363.8 (+23 %) | 1138.2 -> 1397.5 (+23 %) | 2321.2 -> 3039.6 (+31 %) |
+   | MBPP       | 2.65 -> 3.06 | 304.7 -> 378.3 (+24 %) | 1156.9 -> 1420.0 (+23 %) | 2390.8 -> 3131.0 (+31 %) |
+   | MT-Bench   | 2.50 -> 2.83 | 285.1 -> 343.8 (+21 %) | 1075.6 -> 1261.8 (+17 %) | 2201.8 -> 2695.5 (+22 %) |
+   Speedups over autoregressive at c=1: MTP 1.35-1.59x, DFlash 2 1.63-1.82x. Needs a
+   target-feature capture patch for SGLang, "validated at TP1, until support lands
+   upstream". Block size 4 (3 drafts), "limited by the current QSA implementation".
+2. roozich/Qwen3.8-Flash-Spark (vLLM 0.32.0 + its patches, one DGX Spark GB10, TP1,
+   NVFP4): profile `dflash` = +26 % single-request generation (57.0 vs 45.2 tok/s with
+   MTP=2), "more GPU memory". Their DEFAULT stays MTP=2 ("best tournament score");
+   `speed` = MTP=3, "+7 % decode for about one tournament point".
+3. vllm#56088 comment (mecworks, 11-29): 2x DGX Spark over RoCE, TP2, b12x nightly +
+   the three-part community patch, NVFP4 target, fp8 KV, prose prompts, T=1.0, 78
+   requests per sweep, all succeeded. DFlash2 k=4 vs MTP k=4, per-stream median:
+   c1 47.6 -> 58.4 (+22.7 %), c4 31.9 -> 36.8 (+15.3 %), c8 22.8 -> 27.4 (+20.0 %);
+   aggregate c4 70.2 -> 91.8, c8 107.9 -> 132.4. Cost they report: with DFlash2 the KV
+   pool fell from ~5.15M to ~370k tokens on their config (the drafter's 5 full-attention
+   layers add a KV group).
+4. nazeshinjite/Qwen3.8-Flash-Next-DFlash2-GGUF (llama.cpp v0.8.0, Apple M5 Max, UD-Q4
+   target, T=1.0 thinking off; MTP n-max 3 vs DFlash2 Q4_0 n-max 5, MTP run before and
+   after): prose 53.8 -> 51.9 (-3 %), code 80.5 -> 95.1 (+18 %), list 91.4 -> 127.0
+   (+39 %), 5.8k context 80.2 -> 95.3 (+19 %), geomean 75.1 -> 87.9 (+17 %). On Q5:
+   prose -1 %, code +14 %, list +29 %, context +18 %; 25k context n-max 8: +2 % (tie).
+   Acceptance per drafted token MTP 89.7 % vs DFlash 87.4 % - "DFlash drafts more tokens
+   per verification step, which is where the speedup comes from". Depth barely matters
+   at p-min 0.75: deeper drafts help lists (+48 % at n8) and hurt prose (-5 % at n8).
+5. Same model, other engines: san-digital (Tokspur, M5 Max, Japanese): their MTP drafts
+   only 2 tokens ahead, so the 1.4-1.5x on Japanese prose/thinking and 3.3-3.7x on Rust
+   are not equal-depth. The useful number is the stock drafter's language gap on their
+   held-out set: accepted tokens per round at depth 4 = 1.83 overall vs 1.46 on CJK
+   (depth 7: 2.27 vs 1.87); their fine-tune (2,013 self-distilled conversations, 1.75M
+   tokens, from the inco.ai drafter) adds +8..10 % (+7.5..8.6 % on CJK).
+6. Qwen3.8-27B (denser, same head family): inco blog / MindStudio (H200, 7 drafts):
+   acceptance length DFlash 2 4.10-5.46 vs MTP 4.28 mean vs DSpark 3.62; c=1 speedup
+   2.67-3.43x vs MTP 1.96-2.59x; c=8 2.27-2.85x vs 1.74-2.19x; c=32 DFlash 2 1.01-1.45x,
+   MTP and DSpark below 1.0x on some tasks. Medium (Wei Lu, llama.cpp): RTX 5090 144 ->
+   215 tok/s (+47 % over MTP); Strix Halo 8060S: DFlash 2 8-18 % SLOWER than MTP - "the
+   bandwidth-rich 5090 profits from DFlash 2's heavier draft compute, the
+   compute-constrained 8060S doesn't". Reddit r/LocalLLM (RTX 4000 Ada): 3.3x, "NextN
+   reached 80 % acceptance on reasoning". Medium (DGX Spark, long-essay probe): MTP
+   ~24, DFlash2 ~25.4, DSpark ~18 tok/s.
+7. DSpark (shadowpa0327 card, SGLang 0.5.21 + add-on, H100 TP2, NVFP4, greedy, block 7
+   which needs a patched QSA): below 32K context as fast as MTP-7 at batch 1 and faster
+   at batch 4; beyond 32K up to 13 % slower per token; accepts 3.70 vs MTP's 4.24 on
+   coding-agent sessions. Their MTP-7 acceptance by context: 0-8K 5.07, 8-16K 5.02,
+   16-32K 3.95, 32-64K 3.76, 64-96K 4.69, 96-128K 4.07.
+8. MTP itself: vLLM issue #42505 (Qwen3.5-35B, DFlash) - acceptance is a data property:
+   49-59 % on random prompts vs 75-83 % on HumanEval. MiaAI-Lab Dual-DGX-Sparks (vLLM,
+   MTP): code +6 % at 1 stream, +27 % at 8; prose within noise. NVIDIA forum MoA thread:
+   Flash-Next runs `draft-mtp,ngram-mod` in llama.cpp (n-max 3, n-match 24, n 4..32),
+   "a very cheap second path" for repetitive/structured output; median acceptance 0.634
+   at 96K context. DevDock-AI Speedy-MTP (dense part of the head fine-tuned on coding
+   sessions, Speedy engine, RTX 3080): acceptance 74-76 -> 77.6 %, decode +4..+10 %.
+   unsloth issue #17402: UD 3.1 GGUFs vs the older MTP heads - draft acceptance down
+   ~74 % relative until heads are re-published (a head/weights mismatch, not a method
+   property). Peer g4bwy experiments/0009 (adaptive MTP depth, sm_80): "no content
+   family beat fixed-4 beyond noise; mean 2-3 % below".
+
+## State in vLLM upstream (checked in the clone, main 09cfb1a603)
+- vllm/model_executor/models/config.py:1643 - Qwen4Exp raises NotImplementedError for
+  any spec method outside {mtp, ngram, ngram_gpu}. recipes/models/Qwen/
+  Qwen3.8-Flash-Next.yaml ships `{"method":"mtp","num_speculative_tokens":3}`.
+- Issue #56088 (open since 09-09, 7 comments) lists five blockers; #4 is that allowlist.
+  The community fix (roozich patch 23 + the `is not None` guard) = allowlist + the same
+  EagleModelMixin / aux-state capture at layers 6/16/26/36/46 with the HC mean that our
+  old fork commit #8 had, plus the guard in the V2 runner. Works at TP1/TP2.
+- PP>1: #66177 (generic aux relay) and #66063 (draft as a single pipeline stage) are
+  merged; the Qwen4Exp part is #66787 (open, needs-rebase). Its author's only published
+  run on our silicon class (2x CMP 170HX, PP=2, prototype capture, 11-09): two DFlash2
+  requests with 135/1,128 and 81/1,290 accepted/drafted - serving works, acceptance was
+  6-12 % in that prototype, no speedup claimed.
+- KV-pool geometry with a drafter on a hybrid is still an open bug family: #70182,
+  #70183 (lcm page inflation), #68779 (Mamba block-aligned split), RFC #59117. Our old
+  lane met the same thing (SWA_BLOCK_CAP / SWA_NO_PREFIX_CACHE; upstream twin #68533 /
+  #64109 merged).
+
+## What it means for this rig
+- Keep MTP-4 + n-gram in prod. It is upstream's recipe, the peer's choice, and the
+  baseline has moved since the 11-02 A/B (n-gram lookup 11-11, new base 11-29, #58449).
+- The 11-02 verdict needs a wording fix: "DFlash loses on reasoning/prose" is wrong in
+  general (every English source above, including reasoning at xhigh); what we measured
+  is "the stock inco.ai drafter loses on RUSSIAN analysis text" - consistent with its
+  CJK gap and with no Russian fine-tune existing (none found; no Russian-language
+  report at all). The code result (+36 % solo) matches everyone else's.
+- A DFlash revival would need: the capture port again on the new base (or #66787), the
+  drafter KV geometry under PP=3, and a Russian-capable drafter - either a fine-tune
+  (san-digital's recipe: ~2k self-distilled conversations from the inco.ai drafter) or
+  proof that our text is close enough. Before any of that, the cheap check is content
+  mix: on our 11-30 real traffic (RU analysis, ~75k context) MTP accepts 2.87 tokens/step.
+- If code-heavy work returns, the lane is worth a re-port; at 1M the old stack gave
+  DFlash +17 % over MTP-4 (141.7 vs 121.0 tok/s) where llama.cpp sees a tie at 25k.
+- Depth: fixed k=4 is right for MTP (peer + upstream k=3 recipe); deeper only pays for
+  list-like output and hurts prose.
+
+## Method
+- HF model cards: `https://huggingface.co/<repo>/raw/main/README.md` (card.py); HF
+  search API without `full=true` returns no download stats.
+- Reddit blocks the reader; Medium and Kaitchup are paywalled past the intro (the Kaitchup
+  numbers were not readable). Discourse forums answer `.json` per topic id.
+- GitHub search `repo:vllm-project/vllm Qwen3.8 DFlash` (190 hits) carried the issue that
+  matters most (#56088); read issues' comments through the API.
+
+## Addendum (same day, 19:20-19:50 MSK): the author of our checkpoint on DFlash2 vs MTP-4
+User pointed at https://huggingface.co/incoai/Qwen3.8-Flash-Next-DFlash2/discussions/5.
+The author of the post is leoncca - the author of the checkpoint we serve
+(leoncca/Qwen3.8-Flash-Next-Uncensored-AWQ-g32). Target in the post: "an AWQ W4 (group
+32) quant of a Qwen3.8-Flash-Next fine-tune"; ReVolta's docs name it: Uncensored AWQ g32.
+So this is DFlash2 against MTP-4 on our model, by its maker, on old hardware.
+
+Setup (discussion #5, 10-22): 4x Tesla V100-PCIE-32GB (SM70), TP4 + decode context
+parallel 2, 512K context, CPU KV offload; drafter incoai @ a22a1744, FP16, block 8
+(7 drafts); baseline "the model's native MTP head with 4 drafts (our production
+config)"; same engine, image and launch arguments. Greedy, thinking off, 24 random
+problems each, max 768 tokens; C1 = 12 problems one at a time, C8 = 8 client threads.
+  |                         | MTP-4  | DFlash2 (7) |
+  | GSM8K C1 acceptance     | 4.40   | 5.92        |
+  | GSM8K C1 tok/s          | 155.7  | 206.5 (+33 %) |
+  | GSM8K C8 tok/s          | 408.8  | 444.6 (+9 %)  |
+  | MBPP C1 acceptance      | 3.94   | 5.53        |
+  | MBPP C1 tok/s           | 139.2  | 192.0 (+38 %) |
+  | MBPP C8 tok/s           | 295.9  | 334.8 (+13 %) |
+- A C1 step costs about the same: 28.1 ms with MTP-4, 28.6 ms with DFlash2. "The gain
+  comes from acceptance." DFlash2 led on all 12 C1 problems in both sets; GSM8K 12/12
+  for both. On GSM8K at C8 the 7th draft was still accepted 50 % of the time
+  (per position 0.94 / 0.88 / 0.78 / 0.70 / 0.63 / 0.57 / 0.50).
+- "Chinese prompts are below MTP: greedy C1 acceptance 2.46 vs 2.76, first-draft
+  acceptance 0.56 vs 0.70. We'd be glad to see a multilingual drafter."
+- Sampling + thinking (T=1.0, top_p 0.95, top_k 20, short 512-token runs), C1
+  acceptance vs MTP-4: English 2.48 vs 2.33, code 2.57 vs 2.53, Chinese 2.02 vs 2.07.
+- Memory on their engine: the sliding-window drafter is LIGHTER than the MTP stack - KV
+  capacity 1.45M vs 1.15M tokens (+26 %) at 512K (the opposite of stock vLLM, where
+  mecworks saw the pool collapse to 370k: their fork sizes the drafter cache to its
+  window; the SGLang world hit the same bug, discussion #4: 7.4 GiB -> 235 MiB).
+- Concurrency on V100: verifying all 7 drafts "costs more than it returns on general
+  chat" at 8 requests; verifying 4 once >= 4 requests run was their best trade-off
+  (8-way greedy: English 312 vs 305, code 481 vs 468 tok/s).
+
+ReVolta docs (github.com/Leonccaa/ReVolta, docs/speculative-decoding.md,
+docs/performance.md; v0.2.0 released 11-28, 283 PRs, 80 stars, pushed today):
+- "Choosing a method. Start with MTP." Consider DFlash2 when most output is English
+  code or English reasoning ("the drafter was trained on English text"), one to four
+  requests at a time, or GPU KV capacity for long contexts is needed. Stay with MTP
+  when most text is Chinese ("DFlash2 was slower than MTP4 in almost every Chinese
+  case"), eight requests at once ("MTP4 was faster"), or "very long prompts or long
+  reasoning dominate" (replay of real agent sessions: DFlash2 ahead on tool calls,
+  answers and contexts up to 64K, "behind in reasoning and above 128K; over all
+  sessions the two methods were on par").
+- 0.1.2 on the PCIe reference system, Uncensored AWQ g32, E4M3 KV, TP4 + DCP2, greedy,
+  thinking off, 512-token responses:
+    1 request, English code      201 vs 163 tok/s (+23 %)
+    1 request, English reasoning 195 vs 163 (+20 %)
+    1 request, agent code        181 vs 158 (+15 %)
+    1 request, Chinese explanation 101 vs 105 (-4 %)
+    1 request, Chinese chat       85 vs 100 (-15 %)
+    4 requests, mixed            238 vs 236 (+1 %)
+    8 requests, mixed            331 vs 357 (-7 %)
+  0.1.4: DFlash2 ~20 % faster at 4 concurrent requests, ~9 % at 8; a replay of 90 agent
+  sessions one at a time: DFlash2 at 0.98 of MTP4, "within run-to-run variation".
+- Their reference launch is MTP4; the production config of the checkpoint's author is
+  MTP-4, like ours.
+- ReVolta itself is not for this rig: "The release builds for SM70 only", four or more
+  V100 32 GB with TP4 (+DCP2), pipeline parallelism unsupported for the spec features
+  (our 10-27 verdict on its base, 1Cat-vLLM: not portable). Ideas with measured numbers
+  on old hardware, should we ever want them: GDN state replay for MTP (2 + K state
+  blocks -> 2 per request), KV-only draft prefill during chunked prefill (TTFT of long
+  prompts), dynamic draft width by batch size, the drafter cache sized to its window in
+  the hybrid pool, INT8 KV with per-token-per-head scales (claimed KL 0.024 vs 0.061
+  for calibrated E4M3).
+
+What this changes in the assessment above:
+1. Retract "DFlash 2 loses on compute-limited GPUs". The Strix Halo result is an APU
+   with lots of bandwidth and little compute; old datacenter GPUs are fine (V100: same
+   step cost; our own 170HX: code +36 % at k=5).
+2. The language gap is now the drafter users' own statement, not my inference from
+   one CJK number: below MTP on Chinese by 4-15 %, and ReVolta's guidance says stay with
+   MTP for non-English text, for long reasoning and above 128K. Russian remains
+   unmeasured in public; our 11-02 numbers (RU analysis -19 % controlled, +15 % in one
+   clean real window, battery +1..7 %, storm -9 %) sit inside that picture.
+3. The headline +33..38 % is greedy, thinking off, one request, math and code. Under
+   sampling with thinking the English margin is +6 % acceptance; over 90 real agent
+   sessions it is 0.98x.
+Verdict unchanged: MTP-4 + n-gram for this rig's traffic. DFlash 2 would pay here only
+for English-heavy single-stream work.
+Saved: /home/givis/Projects/vllm/web-20261130-spec/tools/disc-{1..5}.json,
+readme-Leonccaa_ReVolta.md, revolta-docs/*.md.

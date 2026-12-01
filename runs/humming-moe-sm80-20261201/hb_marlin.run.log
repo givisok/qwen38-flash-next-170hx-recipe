@@ -1,0 +1,170 @@
+=== 2026-12-01 15:43:01 UTC arm=marlin backend=marlin gemm=auto gpu=1
+0, 44.87 W, 75591 MiB
+1, 43.85 W, 73591 MiB
+2, 58.17 W, 77719 MiB
+15:43:03 tag=marlin backend=marlin torch=2.14.0+cu130 dev=NVIDIA CMP 170HX cap=8.0 mem_frac=0.065
+15:43:03 smi before: 0, 43.95 W, 1140 MHz, 1728 MHz, 30
+DeviceInfo(index=0, name='NVIDIA CMP 170HX', is_ppu=False, sm_count=106, max_threads_per_block=1024, max_threads_per_sm=2048, max_registers_per_sm=65536, sm_major=8, sm_minor=0, sm_version=80, l2_cache_size=41943040, l2_cache_size_mb=40.0, l1_cache_size=196608, l1_cache_size_kb=192.0, default_smem_size=49152, max_smem_size=166912, max_smem_size_kb=163.0, memory_clock_khz=1728000, memory_bus_width=5120, sm_clock_khz=1410000, memory_bandwidth_gbps=2211.84, tensorcore_tops={'float16': 306.09408, 'bfloat16': 306.09408, 'int8': 612.18816, 'int4': 1224.37632})
+15:43:12   w13_qweight    (512, 2560, 160) torch.int32
+15:43:12   w2_qweight     (512, 640, 320) torch.int32
+15:43:12   w13_scales     (512, 80, 1280) torch.bfloat16
+15:43:12   w2_scales      (512, 20, 2560) torch.bfloat16
+15:43:12   w13_qzeros     (512, 80, 160) torch.int32
+15:43:12   w2_qzeros      (512, 20, 320) torch.int32
+15:43:12 weights filled {'free_GiB': 5.3, 'total_GiB': 79.3, 'peak_alloc_GiB': 1.57, 'reserved_GiB': 1.65}
+Traceback (most recent call last):
+  File "/bench/hb_moe.py", line 490, in <module>
+    bench(args.backend)
+    ~~~~~^^^^^^^^^^^^^^
+  File "/bench/hb_moe.py", line 356, in bench
+    layer, method, info = build_layer(backend)
+                          ~~~~~~~~~~~^^^^^^^^^
+  File "/bench/hb_moe.py", line 205, in build_layer
+    method.process_weights_after_loading(layer)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^
+  File "/usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/quantization/auto_awq.py", line 656, in process_weights_after_loading
+    converted = convert_to_wna16_moe_kernel_format(
+        backend=self.wna16_moe_backend,
+    ...<9 lines>...
+        w2_bias=getattr(layer, "w2_bias", None),
+    )
+  File "/usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/fused_moe/oracle/int_wna16.py", line 1660, in convert_to_wna16_moe_kernel_format
+    return _process_awq_weights_marlin(
+        layer,
+    ...<10 lines>...
+        w2_bias,
+    )
+  File "/usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/fused_moe/oracle/int_wna16.py", line 818, in _process_awq_weights_marlin
+    N = layer.intermediate_size_per_partition
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.14/dist-packages/torch/nn/modules/module.py", line 1972, in __getattr__
+    raise AttributeError(
+        f"'{type(self).__name__}' object has no attribute '{name}'"
+    )
+AttributeError: 'Module' object has no attribute 'intermediate_size_per_partition'
+15:43:12 FAILED marlin
+15:43:12 mem at failure {'free_GiB': 5.3, 'total_GiB': 79.3, 'peak_alloc_GiB': 1.57, 'reserved_GiB': 1.65}
+=== rc=1 2026-12-01 15:43:13 UTC
+0, 45.17 W, 75591 MiB
+1, 44.54 W, 73591 MiB
+2, 58.96 W, 77719 MiB
+=== 2026-12-01 15:44:16 UTC arm=marlin backend=marlin gemm=auto gpu=1
+0, 46.05 W, 75591 MiB
+1, 44.94 W, 73591 MiB
+2, 58.28 W, 77719 MiB
+15:44:18 tag=marlin backend=marlin torch=2.14.0+cu130 dev=NVIDIA CMP 170HX cap=8.0 mem_frac=0.065
+15:44:18 smi before: 0, 44.85 W, 1140 MHz, 1728 MHz, 33
+DeviceInfo(index=0, name='NVIDIA CMP 170HX', is_ppu=False, sm_count=106, max_threads_per_block=1024, max_threads_per_sm=2048, max_registers_per_sm=65536, sm_major=8, sm_minor=0, sm_version=80, l2_cache_size=41943040, l2_cache_size_mb=40.0, l1_cache_size=196608, l1_cache_size_kb=192.0, default_smem_size=49152, max_smem_size=166912, max_smem_size_kb=163.0, memory_clock_khz=1728000, memory_bus_width=5120, sm_clock_khz=1410000, memory_bandwidth_gbps=2211.84, tensorcore_tops={'float16': 306.09408, 'bfloat16': 306.09408, 'int8': 612.18816, 'int4': 1224.37632})
+15:44:27   w13_qweight    (512, 2560, 160) torch.int32
+15:44:27   w2_qweight     (512, 640, 320) torch.int32
+15:44:27   w13_scales     (512, 80, 1280) torch.bfloat16
+15:44:27   w2_scales      (512, 20, 2560) torch.bfloat16
+15:44:27   w13_qzeros     (512, 80, 160) torch.int32
+15:44:27   w2_qzeros      (512, 20, 320) torch.int32
+15:44:27 weights filled {'free_GiB': 5.3, 'total_GiB': 79.3, 'peak_alloc_GiB': 1.57, 'reserved_GiB': 1.65}
+15:44:28   after: w13_qweight        (512, 160, 2560) torch.int32
+15:44:28   after: w2_qweight         (512, 40, 5120) torch.int32
+15:44:28   after: w13_scales         (512, 80, 1280) torch.bfloat16
+15:44:28   after: w2_scales          (512, 20, 2560) torch.bfloat16
+15:44:28   after: w13_qzeros         (512, 80, 160) torch.int32
+15:44:28   after: w2_qzeros          (512, 20, 320) torch.int32
+15:44:28 layer built {"backend_selected": "WNA16MoEBackend.MARLIN", "experts_cls": "MarlinExperts", "process_weights_s": 1.4} {'free_GiB': 4.13, 'total_GiB': 79.3, 'peak_alloc_GiB': 2.71, 'reserved_GiB': 2.82}
+Traceback (most recent call last):
+  File "/bench/hb_moe.py", line 498, in <module>
+    bench(args.backend)
+    ~~~~~^^^^^^^^^^^^^^
+  File "/bench/hb_moe.py", line 377, in bench
+    res, out = time_m(method, layer, x, tw, tid)
+               ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/bench/hb_moe.py", line 275, in time_m
+    out = run()
+  File "/bench/hb_moe.py", line 273, in <lambda>
+    run = lambda: method.apply(layer, x, tw, tid, None, None)  # noqa: E731
+                  ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/quantization/auto_awq.py", line 757, in apply
+    return self.moe_kernel.apply(
+           ~~~~~~~~~~~~~~~~~~~~~^
+        hidden_states=x,
+        ^^^^^^^^^^^^^^^^
+    ...<9 lines>...
+        shared_experts_input=shared_experts_input,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/fused_moe/modular_kernel.py", line 2063, in apply
+    return self.impl.apply(
+           ~~~~~~~~~~~~~~~^
+        hidden_states=hidden_states,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<9 lines>...
+        shared_experts_input=shared_experts_input,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/fused_moe/modular_kernel.py", line 1718, in apply
+    fused_out = self._fused_experts(
+        in_dtype=hidden_states.dtype,
+    ...<12 lines>...
+        output_alias=output,
+    )
+  File "/usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/fused_moe/modular_kernel.py", line 1503, in _fused_experts
+    self._allocate_buffers(
+    ~~~~~~~~~~~~~~~~~~~~~~^
+        in_dtype,
+        ^^^^^^^^^
+    ...<9 lines>...
+        activation,
+        ^^^^^^^^^^^
+    )
+    ^
+  File "/usr/local/lib/python3.14/dist-packages/vllm/model_executor/layers/fused_moe/modular_kernel.py", line 1356, in _allocate_buffers
+    common_workspace, workspace2 = current_workspace_manager().get_simultaneous(
+                                   ~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/usr/local/lib/python3.14/dist-packages/vllm/v1/worker/workspace.py", line 348, in current_workspace_manager
+    assert _manager is not None, (
+           ^^^^^^^^^^^^^^^^^^^^
+AssertionError: WorkspaceManager not initialized. Call init_workspace_manager() with a device before using workspace functions.
+15:44:28 FAILED marlin
+15:44:28 mem at failure {'free_GiB': 4.13, 'total_GiB': 79.3, 'peak_alloc_GiB': 2.71, 'reserved_GiB': 2.82}
+=== rc=1 2026-12-01 15:44:30 UTC
+0, 134.29 W, 75591 MiB
+1, 97.92 W, 73591 MiB
+2, 122.55 W, 77719 MiB
+=== 2026-12-01 15:44:54 UTC arm=marlin backend=marlin gemm=auto gpu=1
+0, 45.75 W, 75591 MiB
+1, 44.65 W, 73591 MiB
+2, 57.09 W, 77719 MiB
+15:44:56 tag=marlin backend=marlin torch=2.14.0+cu130 dev=NVIDIA CMP 170HX cap=8.0 mem_frac=0.065
+15:44:56 smi before: 0, 45.14 W, 1140 MHz, 1728 MHz, 33
+DeviceInfo(index=0, name='NVIDIA CMP 170HX', is_ppu=False, sm_count=106, max_threads_per_block=1024, max_threads_per_sm=2048, max_registers_per_sm=65536, sm_major=8, sm_minor=0, sm_version=80, l2_cache_size=41943040, l2_cache_size_mb=40.0, l1_cache_size=196608, l1_cache_size_kb=192.0, default_smem_size=49152, max_smem_size=166912, max_smem_size_kb=163.0, memory_clock_khz=1728000, memory_bus_width=5120, sm_clock_khz=1410000, memory_bandwidth_gbps=2211.84, tensorcore_tops={'float16': 306.09408, 'bfloat16': 306.09408, 'int8': 612.18816, 'int4': 1224.37632})
+15:45:06   w13_qweight    (512, 2560, 160) torch.int32
+15:45:06   w2_qweight     (512, 640, 320) torch.int32
+15:45:06   w13_scales     (512, 80, 1280) torch.bfloat16
+15:45:06   w2_scales      (512, 20, 2560) torch.bfloat16
+15:45:06   w13_qzeros     (512, 80, 160) torch.int32
+15:45:06   w2_qzeros      (512, 20, 320) torch.int32
+15:45:06 weights filled {'free_GiB': 5.3, 'total_GiB': 79.3, 'peak_alloc_GiB': 1.57, 'reserved_GiB': 1.65}
+15:45:09   after: w13_qweight        (512, 160, 2560) torch.int32
+15:45:09   after: w2_qweight         (512, 40, 5120) torch.int32
+15:45:09   after: w13_scales         (512, 80, 1280) torch.bfloat16
+15:45:09   after: w2_scales          (512, 20, 2560) torch.bfloat16
+15:45:09   after: w13_qzeros         (512, 80, 160) torch.int32
+15:45:09   after: w2_qzeros          (512, 20, 320) torch.int32
+15:45:09 layer built {"backend_selected": "WNA16MoEBackend.MARLIN", "experts_cls": "MarlinExperts", "process_weights_s": 2.9} {'free_GiB': 4.13, 'total_GiB': 79.3, 'peak_alloc_GiB': 2.71, 'reserved_GiB': 2.82}
+15:45:11 M=    5 first   2.216s eager 579.7 graph_min 126.74 us median 126.86 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:45:11 M=   10 first   0.002s eager 570.2 graph_min 196.75 us median 196.93 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:45:12 M=   30 first   0.002s eager 632.7 graph_min 430.61 us median 431.17 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:45:12 M=   40 first   0.174s eager 610.3 graph_min 522.62 us median 525.92 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:45:13 M=   60 first   0.002s eager 674.0 graph_min 663.94 us median 672.2 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:45:14 M=  128 first   0.003s eager 924.5 graph_min 901.51 us median 902.83 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:45:15 M=  512 first   0.178s eager 995.1 graph_min 1209.04 us median 1213.85 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:45:16 M= 2048 first   0.336s eager 2135.3 graph_min 2321.72 us median 2323.15 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:45:16 peak {"free_GiB": 5.17, "total_GiB": 79.3, "peak_alloc_GiB": 2.71, "reserved_GiB": 1.76}
+15:45:17 M=    5 vs fp32 reference (zp offset 0.0): rel 0.0056 max_abs 0.0307 exact_frac 0.0
+15:45:18 M=   40 vs fp32 reference (zp offset 0.0): rel 0.0055 max_abs 0.0293 exact_frac 0.0
+15:45:19 M= 2048 vs fp32 reference (zp offset 0.0): rel 0.0051 max_abs 0.0589 exact_frac 0.0
+15:45:19 done marlin
+=== rc=0 2026-12-01 15:45:21 UTC
+0, 46.06 W, 75591 MiB
+1, 45.92 W, 73591 MiB
+2, 57.49 W, 77719 MiB

@@ -1,0 +1,137 @@
+# Humming MoE vs Marlin on sm80 with the Qwen3.8-Flash-Next AWQ-g32 shapes
+# 2026-12-01 15:43-16:03 UTC = 18:43-19:03 MSK. User: "давай тест прогонем. без
+# простоя." (on the two GPU-0 microbenches offered with sweep No.4). Prod untouched:
+# side containers on GPU 1 (CMP 170HX, 106 SM, the one with the most free memory),
+# the serving container qwen-intel never stopped, never addressed; HTTP 200 and
+# 0 error lines after every run; restarts 0 throughout.
+#
+# ANSWER: Humming 0.1.20 runs our MoE on sm80 - AWQ int4, group 32, zero points,
+# bf16 - and it is NOT better than Marlin: +6 % per layer at M = 5 (the solo MTP-4
+# step), parity +-(1-3) % from M = 10 to 512, +16 % at M = 2048; the same 1.355 GiB
+# of parameters per layer; 20 s of JIT at the first call; and in its default mode it
+# is no more batch-composition invariant than Marlin with our canonical-order
+# kernel (in fact less: 27 % of the elements move by up to bf16 rounding when the
+# same 5 rows sit inside a batch of 40, against 0.2 % for Marlin). The lead is
+# closed: keep Marlin + canonical order. Nothing to change in prod.
+
+## What was measured
+One routed-experts layer at the checkpoint's shapes - 512 experts, hidden 2560,
+intermediate 640, top-k 10, int4 + group-32 fp16-scaled weights + AWQ integer zero
+points, bf16 activations, SiLU gate - built through vLLM's real AutoAWQMoEMethod
+(create_weights -> process_weights_after_loading -> moe_kernel.apply), the same
+path a server takes, with the fork's marlin_moe.py and envs.py bind-mounted and
+VLLM_MARLIN_MOE_CANONICAL_ORDER=1, i.e. the Marlin arm IS the production MoE
+including the canonical-order pre-pass kernel. Weights are synthetic (seeded, both
+arms bit-identical inputs), nothing was read from the 128 GiB checkpoint.
+Time = one layer call inside a CUDA graph, min of 11-15 batches of replays.
+The layers per stage are 17 / 17 / 14 (PP0 / PP1 / PP2).
+
+## Timing, us per MoE layer call (idle card, 1140 MHz SM clock - clean runs)
+  M      Marlin+canon   Humming indexed   Humming/Marlin   Humming grouped_contiguous
+  5          126.7           134.1            +5.8 %            251.8   (2.0x)
+  10         196.8           200.3            +1.8 %            320.5
+  30         430.6           434.5            +0.9 %            660.2
+  40         522.6           536.3            +2.6 %            924.6
+  60         663.9           668.6            +0.7 %           1112.3
+  128        901.5           912.2            +1.2 %           1603.9
+  512       1209.0          1173.3            -3.0 %           2042.0
+  2048      2321.7          2691.8           +15.9 %           4966.1   (2.1x)
+  M = 5 is one request's MTP-4 verification step (1 + 4 rows); 10 = 2 requests,
+  30 = 6, 40 = 8; 2048 = a prefill chunk. (grouped_contiguous from M = 30 on was
+  taken with prod sharing the card: a lower bound on its time, 1.5-2.2x anyway.)
+  "indexed" is what vLLM picks for us (VLLM_HUMMING_MOE_GEMM_TYPE auto, no EP);
+  "grouped_contiguous" is what upstream's AWQ eval config forces.
+
+## Production clocks change the absolutes, not the verdict
+Prod traffic arrived during four of the runs. Under load the CMP 170HX runs at
+1410-1485 MHz instead of 1140, and the same kernels measured 9-24 % faster when
+they did not overlap prod's own kernels (min of batches, flag "contended"):
+  M = 5:   Marlin 115.5 us (1320 MHz) vs Humming 130.9-131.5 us (1485 MHz) -> +13-14 %
+  M = 10:  178.6-181.9 vs 199.1;  M = 30: 368-387 vs 395.5;  M = 128: 750.8 vs 747.5;
+  M = 512: 973.3 vs 944.5 -> within +-10 %, Humming behind at the small M.
+So for the solo step at production clocks: Marlin 115.5 x 48 layers = 5.5 ms of
+the 19.46 ms step; Humming would add (130.9 - 115.5) x 48 = +0.74 ms = +3.8 %,
+and at idle clocks +0.36 ms = +1.8 %. What Humming would give back is the
+canonical-order pre-pass, measured on prod at -1.7 % of solo decode (the 11-30
+record). Net: 0 to +2 % slower. The M = 5 call is memory-latency bound, not
+clock bound: 50 expert-rows read ~123 MB of weights per layer (56 us at the
+2.2 TB/s DeviceInfo reports), and Marlin at 2.3x that floor is the faster of the
+two.
+
+## Numbers and invariance (synthetic weights, fp32 reference from the same tensors)
+- vs fp32 reference (relative L2 error of the layer output): Marlin 0.56 %,
+  Humming 0.47 % - both bf16 rounding (M = 5, 40, 2048). Humming vs Marlin:
+  0.52 % relative, 33-35 % of the elements bit-identical, the rest inside bf16
+  rounding (max |diff| 0.025 at M = 5). Humming indexed and grouped_contiguous
+  produce bit-identical outputs.
+- Same input twice: identical for both (graph replay).
+- Rows permuted (the arrival order moe_align_block_size sees): identical for both.
+- The same rows inside a batch of 40 (other rows share their experts - the batch
+  composition changes): NOT identical for either.
+    Marlin+canonical: M=5 24 of 12,800 elements (0.2 %, rel 1.4e-4); M=10 482
+    (1.9 %, rel 4.3e-4); M=30 99 (rel 1.6e-4).
+    Humming indexed:   M=5 3,451 of 12,800 (27 %, rel 2.3e-3); M=10 4,979 (19 %,
+    rel 1.5e-3); M=30 9,257 (12 %, rel 1.5e-3).
+  Humming's declared batch invariance is a mode (VLLM_BATCH_INVARIANT=1, other
+  kernel configs); in the default mode it is less composition-invariant than
+  Marlin with our pre-pass. So it does not even buy the "batch composition stays
+  non-reproducible" gap.
+- The zero-point convention: with the synthetic tensors the fp32 reference fits
+  Marlin when the stored AWQ nibble is used as-is (offset 0; offset -1 is far
+  off), and Humming agrees with Marlin to bf16 rounding - both read the packed
+  zero points the same way. Not a statement about AWQ's own packing convention.
+
+## Cost side of Humming
+- Parameters per layer after processing: 1.355 GiB for both (w13 800 MiB, w2 400
+  MiB, scales 150 MiB, packed zero points 37.5 MiB) - Humming keeps the AWQ zero
+  points packed per group; no memory penalty (my mid-run "2.6 GB" reading was
+  the allocator's cache, not tensors).
+- process_weights_after_loading: Marlin 1.3-1.4 s per layer, Humming 3.3 s (the
+  AWQ -> Humming unpack/interleave/repack) -> ~+50 s per 17-layer stage at load.
+- JIT: first Humming call 19.7-21.3 s (the sm80 kernel for w13 and w2), then
+  2-30 ms per new M. In a server this lands in startup (profile run), on every
+  boot unless the Humming cache dir is mounted like the Triton cache.
+- Host overhead per eager call at M = 5: Marlin ~550-580 us, Humming ~820-1040
+  us - invisible under CUDA graphs, visible on an eager diagnostic boot.
+- Humming's Sm80Heuristics block for int4 + group scale: (64, 128, 64) tiles,
+  warp (64, 32, 64), 2 CTAs per SM; DeviceInfo: is_ppu False, L2 40 MB, 2212 GB/s.
+
+## Verdict
+Not for us. Equal memory, equal-to-worse speed at every M we run, slower load,
+a JIT step, and no determinism gain in the default mode. The Humming lead from
+sweeps No.2-No.4 is closed; #69318 (Humming ahead of Marlin for int4 g128
+LINEAR layers on A100) stays true for linear layers and says nothing about MoE
+with 512 small experts - which is now measured. The canonical-order kernel stays.
+
+## Method (worth keeping)
+- Side container recipe (run_arm.sh): docker run --rm, --network none, --memory
+  6g, --cpus 4, --gpus device=1, read-only mounts of the bench dir and the two
+  fork files, torch.cuda.set_per_process_memory_fraction(0.055) as a hard cap
+  (4.4 GiB), nothing from the prod container's env. Peak of the side process:
+  Marlin 2.71 GB allocated, Humming 3.28 GB (raw AWQ + converted + chunk
+  temporaries); free memory on the card never fell below 2.7 GiB.
+- The AWQ -> Humming conversion unpacks every expert at once (uint8 copies, ~5
+  GiB for w13 at these shapes): patched AWQWeightSchema._convert_humming to run
+  on 32-expert chunks and torch.cuda.empty_cache() after each (hb_moe.py,
+  patch_awq_chunked). Marlin's repack is per expert already.
+- A bare torch.nn.Module() stands in for RoutedExperts; it needs: moe_config,
+  params_dtype, layer_name, _expert_routing_tables, activation, global_num_experts,
+  local_num_experts, expert_map, apply_router_weight_on_input, hidden_size,
+  unpadded_hidden_size, intermediate_size_per_partition, group_size, top_k,
+  renormalize; plus set_current_vllm_config(VllmConfig()) around the build,
+  init_workspace_manager(device) before the first apply, and
+  set_forward_context(None, vllm_config) around the calls (Humming reads it).
+- The image has python3, not python. `-I` is fine (vllm is in dist-packages).
+- Clocks: an idle CMP 170HX sits at 1140 MHz and a side-container microbench
+  measures at that clock; under prod load it runs at 1410-1485 MHz and the same
+  kernel is 9-24 % faster. Read idle-clock numbers as a like-for-like comparison
+  between kernels, not as production latency. A 1.5 s ramp before the batches
+  did not hold the clock once prod went quiet again.
+- Contention: sample nvidia-smi power after every M; > 90 W = prod on the card.
+  The gate "all three GPUs < 70 W before the start" is not enough - prod traffic
+  arrives in bursts of 1-3 minutes and the runs must be repeated.
+- The reference MoE in fp32 costs 512 small dequant + matmul iterations per M
+  (~2 s at M = 2048); the AWQ nibble order is vLLM's _REVERSE_AWQ_PACK_ORDER.
+- Files: runs/humming-moe-sm80-20261201/{hb_moe.py, run_arm.sh, host_step.sh,
+  hb_compare.sh, hb_*.result.json, hb_*.run.log}. Scratch removed from CT101
+  (/root/hb) and the PVE host (/tmp/hb_*).

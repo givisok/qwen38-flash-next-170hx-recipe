@@ -1,0 +1,49 @@
+=== 2026-12-01 15:52:25 UTC arm=humming-grouped backend=humming gemm=grouped_contiguous gpu=1
+0, 46.54 W, 75591 MiB
+1, 45.81 W, 73591 MiB
+2, 58.67 W, 77719 MiB
+15:52:27 tag=humming-grouped backend=humming torch=2.14.0+cu130 dev=NVIDIA CMP 170HX cap=8.0 mem_frac=0.055
+15:52:27 smi before: 0, 46.21 W, 1140 MHz, 1728 MHz, 37
+DeviceInfo(index=0, name='NVIDIA CMP 170HX', is_ppu=False, sm_count=106, max_threads_per_block=1024, max_threads_per_sm=2048, max_registers_per_sm=65536, sm_major=8, sm_minor=0, sm_version=80, l2_cache_size=41943040, l2_cache_size_mb=40.0, l1_cache_size=196608, l1_cache_size_kb=192.0, default_smem_size=49152, max_smem_size=166912, max_smem_size_kb=163.0, memory_clock_khz=1728000, memory_bus_width=5120, sm_clock_khz=1410000, memory_bandwidth_gbps=2211.84, tensorcore_tops={'float16': 306.09408, 'bfloat16': 306.09408, 'int8': 612.18816, 'int4': 1224.37632})
+15:52:35   w13_qweight    (512, 2560, 160) torch.int32
+15:52:35   w2_qweight     (512, 640, 320) torch.int32
+15:52:35   w13_scales     (512, 80, 1280) torch.bfloat16
+15:52:35   w2_scales      (512, 20, 2560) torch.bfloat16
+15:52:35   w13_qzeros     (512, 80, 160) torch.int32
+15:52:35   w2_qzeros      (512, 20, 320) torch.int32
+15:52:35 weights filled {'free_GiB': 5.3, 'total_GiB': 79.3, 'peak_alloc_GiB': 1.57, 'reserved_GiB': 1.65}
+15:52:39   after: w13_qweight        (512, 160, 2560) torch.int32
+15:52:39   after: w2_qweight         (512, 40, 5120) torch.int32
+15:52:39   after: w13_scales         (512, 80, 1280) torch.bfloat16
+15:52:39   after: w2_scales          (512, 20, 2560) torch.bfloat16
+15:52:39   after: w13_qzeros         (512, 80, 160) torch.int32
+15:52:39   after: w2_qzeros          (512, 20, 320) torch.int32
+15:52:39   humming config w13: LayerConfig(sm_version=80, shape_n=1280, shape_k=2560, pad_shape_n=0, pad_shape_k=0, num_experts=512, b_dtype=uint4, a_dtype=bfloat16, c_dtype=bfloat16, bs_dtype=bfloat16, as_dtype=None, input_quant_mode=<InputQuantizationMode.Disabled: 'none'>, input_scale_group_size=0, weight_scale_group_size=32, weight_scale_group_size_n=0, weight_scale_type=<WeightScaleType.GROUP: 'group'>, weight_scale_2_type=<WeightScale2Type.NONE: 'none'>, use_int_weight_scale=False, use_fused_e8m0_scale=False, has_zero_point=True, is_fp_zero_point=False, has_bias=False, use_packed_k_layout=False)
+15:52:39   humming config w2: LayerConfig(sm_version=80, shape_n=2560, shape_k=640, pad_shape_n=0, pad_shape_k=0, num_experts=512, b_dtype=uint4, a_dtype=bfloat16, c_dtype=bfloat16, bs_dtype=bfloat16, as_dtype=None, input_quant_mode=<InputQuantizationMode.Disabled: 'none'>, input_scale_group_size=0, weight_scale_group_size=32, weight_scale_group_size_n=0, weight_scale_type=<WeightScaleType.GROUP: 'group'>, weight_scale_2_type=<WeightScale2Type.NONE: 'none'>, use_int_weight_scale=False, use_fused_e8m0_scale=False, has_zero_point=True, is_fp_zero_point=False, has_bias=False, use_packed_k_layout=False)
+15:52:39   weight schema w13: HummingWeightSchema(quant_method='humming', b_dtype=uint4, bs_dtype=bfloat16, weight_scale_group_size=32, weight_scale_group_size_n=0, weight_scale_type=<WeightScaleType.GROUP: 'group'>, weight_scale_2_type=<WeightScale2Type.NONE: 'none'>, has_zero_point=True, is_fp_zero_point=False, hadamard_block_size=0)
+15:52:39   weight schema w2: HummingWeightSchema(quant_method='humming', b_dtype=uint4, bs_dtype=bfloat16, weight_scale_group_size=32, weight_scale_group_size_n=0, weight_scale_type=<WeightScaleType.GROUP: 'group'>, weight_scale_2_type=<WeightScale2Type.NONE: 'none'>, has_zero_point=True, is_fp_zero_point=False, hadamard_block_size=0)
+15:52:39   GPU tensors after processing (total 1388 MiB = 1.35 GiB):
+    param  w13_qweight              (512, 160, 2560)       torch.int32          800.0 MiB
+    param  w2_qweight               (512, 40, 5120)        torch.int32          400.0 MiB
+    param  w13_scales               (512, 80, 1280)        torch.bfloat16       100.0 MiB
+    param  w2_scales                (512, 20, 2560)        torch.bfloat16        50.0 MiB
+    param  w13_qzeros               (512, 80, 160)         torch.int32           25.0 MiB
+    param  w2_qzeros                (512, 20, 320)         torch.int32           12.5 MiB
+15:52:39 layer built {"backend_selected": "WNA16MoEBackend.HUMMING", "experts_cls": "HummingGroupedExperts", "process_weights_s": 3.3, "layer_tensor_GiB": 1.355} {'free_GiB': 4.29, 'total_GiB': 79.3, 'peak_alloc_GiB': 3.28, 'reserved_GiB': 2.66}
+15:52:59 M=    5 first  19.652s eager 1020.3 graph_min 251.75 us median 252.72 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:52:59 M=   10 first   0.007s eager 1051.3 graph_min 320.51 us median 322.25 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:53:00 M=   30 first   0.005s eager 1087.6 graph_min 660.22 us median 762.16 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:53:00 M=   40 first   0.004s eager 1098.9 graph_min 924.57 us median 947.46 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:53:01 M=   60 first   0.005s eager 1309.4 graph_min 1112.32 us median 1177.24 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:53:02 M=  128 first   0.005s eager 1688.4 graph_min 1603.89 us median 1619.81 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:53:04 M=  512 first   0.031s eager 2228.2 graph_min 2041.96 us median 2095.87 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:53:07 M= 2048 first   0.029s eager 5152.9 graph_min 4966.09 us median 5022.82 rerun_identical True perm_identical True (0 elems, max 0.0)
+15:53:07 peak {"free_GiB": 5.21, "total_GiB": 79.3, "peak_alloc_GiB": 3.28, "reserved_GiB": 1.72}
+15:53:08 M=    5 vs fp32 reference (zp offset 0.0): rel 0.0047 max_abs 0.0220 exact_frac 0.0001
+15:53:09 M=   40 vs fp32 reference (zp offset 0.0): rel 0.0047 max_abs 0.0273 exact_frac 0.0
+15:53:11 M= 2048 vs fp32 reference (zp offset 0.0): rel 0.0044 max_abs 0.0466 exact_frac 0.0
+15:53:11 done humming-grouped
+=== rc=0 2026-12-01 15:53:13 UTC
+0, 100.86 W, 75591 MiB
+1, 102.34 W, 73591 MiB
+2, 134.26 W, 77719 MiB
