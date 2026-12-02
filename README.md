@@ -12,7 +12,7 @@ sm80/Ampere — see [cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx
 | | |
 |---|---|
 | Base | vLLM `main@70b67cf805` (`0.34.1rc1.dev319+g70b67cf805`) |
-| Fork | `jump/develop` @ `559a9d300e` = base + 14 feature branches (two carry upstream commits: #58449, the #70750 kernel), published as one diff: [`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff) |
+| Fork | `jump/develop` @ `2dcf6bce70` = base + 15 feature branches (three carry upstream work: #58449, the #70750 kernel, the #52905 conv fix), published as one diff: [`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff) |
 | Image | `vllm-jump-test:70b67cf8` — the nightly of that commit + test imports ([`docker/jump-test.Dockerfile`](docker/jump-test.Dockerfile)) |
 | Config / launcher | [`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml) / [`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) |
 | KV pool | **8,495,773 tokens / 8.10×** (45.11 GiB) — unchanged by the canonical token order; −0.04 % from the fused draft graph |
@@ -32,7 +32,10 @@ its QSA side-cache metadata in place (upstream #58449, §9.14): solo decode
 230/175/259 tok/s, −4.7 % per verification step, same bits. Since 20:22 MSK
 2026-12-01 the HC up-projection + gate mix runs upstream #70750's fused small-M
 kernel on sm80 (§9.15): inside the noise on the step time (≤ ~1 %), run-to-run
-reproducibility unchanged.
+reproducibility unchanged. Since 10:36 MSK 2026-12-02 the GDN causal conv of
+the decode and MTP path multiplies in fp32 (upstream #52905, §9.16): prompt
+logprobs unchanged (pure prefill is another, fp32 kernel), decode
+deterministic, solo speed flat.
 
 > **The serving container runs the test image.** Since the switch it is
 > `vllm-jump-test:70b67cf8` — never `docker stop` / `docker rm` it as a "test
@@ -164,21 +167,23 @@ decode-resume fix `#70068` that `v0.34.1rc0` lacks.
 
 **Where it lives.** In the fork repo on CT 101 (the production checkout of the
 old stack is not touched), one branch per feature, merged `--no-ff`:
-`jump/base` is upstream; `jump/develop` @ `559a9d300e` is base + 14 feature
-branches (41 files, +4,776/−119), checked out in a second worktree,
+`jump/base` is upstream; `jump/develop` @ `2dcf6bce70` is base + 15 feature
+branches (43 files, +4,813/−121), checked out in a second worktree,
 `/root/src/vllm-jump/develop`. Its content on GitHub is one diff:
 **[`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff)**
 (verified 2026-11-29 against the CT 101 tree and the workstation mirror;
 regenerated 2026-11-30 twice — for the canonical token order and for upstream
-#58449 — and 2026-12-01 for the #70750 kernel, each time re-checked on a
-pristine `70b67cf805`; the two branches that came from upstream are also kept
-on their own:
-[`patches/upstream-58449-qsa-draft-meta.diff`](patches/upstream-58449-qsa-draft-meta.diff)
-and [`patches/upstream-70750-hc-small-m-sm80.diff`](patches/upstream-70750-hc-small-m-sm80.diff)
-— upstream's kernel file verbatim plus our sm80 dispatch and tests).
+#58449 — and 2026-12-01 for the #70750 kernel and 2026-12-02 for the #52905
+conv fix, each time re-checked on a pristine `70b67cf805`; the three patches
+that came from upstream are also kept on their own:
+[`patches/upstream-58449-qsa-draft-meta.diff`](patches/upstream-58449-qsa-draft-meta.diff),
+[`patches/upstream-70750-hc-small-m-sm80.diff`](patches/upstream-70750-hc-small-m-sm80.diff)
+— upstream's kernel file verbatim plus our sm80 dispatch and tests — and
+[`patches/upstream-52905-gdn-conv-fp32.diff`](patches/upstream-52905-gdn-conv-fp32.diff)
+— that PR's diff as it is).
 
 **How it serves.** The launcher
-[`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) binds the 24
+[`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) binds the 25
 changed `vllm/` files over the image `vllm-jump-test:70b67cf8` (the nightly of
 that commit plus the tests' own imports — no other version differs). Nothing is
 rebuilt. The launcher sets `VLLM_PARSER_SKIP_WITHOUT_TOOLS=1` and
@@ -199,6 +204,10 @@ rebuilt. The launcher sets `VLLM_PARSER_SKIP_WITHOUT_TOOLS=1` and
 | `no-tools` | tools-less requests skip the tool parser — a switch (`VLLM_PARSER_SKIP_WITHOUT_TOOLS`), see below | vllm#67427 |
 | `block-pool-promotion-guard` | tolerant hash promotion (the assert behind the 2026-11-04 engine crash is still upstream) | own |
 | `stand-tests` | the rig's own tests | own |
+| `marlin-moe-order` | canonical token order inside every expert for the Marlin MoE kernel — bit-reproducible temp=0 (`VLLM_MARLIN_MOE_CANONICAL_ORDER=1`) | own (§9.13) |
+| `qsa-draft-meta` | the MTP drafter updates its QSA side-cache metadata in place instead of rebuilding it on the host | upstream #58449 (§9.14) |
+| `hc-small-m-sm80` | upstream's fused small-M HC up-projection + gate mix dispatched on sm80 for M ≤ 16 | upstream #70750's kernel + our capability-80 dispatch (§9.15) |
+| `gdn-conv-fp32` | the Triton causal conv kernels multiply in fp32 (decode, MTP rows, mixed prefill chunks) | upstream #52905 as it is (§9.16) |
 
 **Not carried — upstream has it now:** sm80 fp8 KV, PLE under PP, prefill
 checkpoints, GDN fusion, PLE staging (`engram-config: {disk_offload: true}`
@@ -447,6 +456,7 @@ Benchmarks:
 | `scripts/std_battery.py` | gate battery: solo TG on code tasks, N=6 aggregate, cold prefill TTFT, needle 64k, greedy reproducibility |
 | `scripts/ab_run.sh <tag> <yml>` + `scripts/ab_compare.py` | one A/B arm (≈ 20 min: turn ladder, concurrency, cold prefill, contention, logprob gate, `std_battery`, `sd_bench`, needle 1M) and the side-by-side of two arms |
 | `scripts/qdm-arm.sh <tag> [needle]` + `scripts/qdm_compare.py` | one decode arm in ≈ 12 min: six `sd_bench` runs between reads of the server's spec-decode counters (verification steps, ms per step, acceptance — `scripts/qdm_metrics.py`), a py-spy window on the first and the last stage's worker, `nd_probe --sets shape`; and two arms side by side incl. the logprob compare across builds (§9.14) |
+| `scripts/conv-arm.sh <tag>`, `scripts/conv-rerun.sh`, `scripts/conv_compare.py <base> <trial>`, `scripts/counters.py`, `scripts/sd_lines.py` | the same arm plus `sd_bench 8` (≈ 12.5 min, the level the aggregate is read at); the rerun driver waits for an idle server and discards an arm that saw foreign traffic; the compare gives the cross-build logprob shift by band, the counters and the per-level medians per window (§9.16) |
 | `scripts/hc-arm.sh <tag> [needle]` + `scripts/hc_compare.py`, `scripts/hc-gputest.sh <tree> <tag> <test file>` | one decode arm in ≈ 12 min: six `sd_bench` runs between counter reads, `nd_probe --sets shape`, `std_battery`, greedy texts of the battery's tasks, optional needle 1M; two arms side by side incl. the greedy texts across builds (first divergence, shared %); one test file on a rig GPU from a fork tree (§9.15) |
 | `scripts/prefill_exact.py`, `scripts/verify16.sh`, `scripts/oomtest.py` | exact cold prefill tok/s; N=16 load + GPU utilization; pool-oversubscription stress (queues, no crash) |
 
@@ -642,6 +652,27 @@ as ±15 %.
     builds, not only the count; and an idle-clock bench overstates a saving next
     to a launch-bound GEMM, so count on ms per step and say "not resolved" when
     the arms' ranges overlap.
+16. **One layer, three conv kernels — a fix moves only its own path** (upstream
+    #52905, in production since 2026-12-02 10:36 MSK). The GDN causal conv runs
+    through the Triton `causal_conv1d_update` on decode and the MTP rows,
+    through the Triton `causal_conv1d_fn` in a prefill chunk beside decodes, and
+    through the fused CUDA `gdn_prefill_conv` (fp32 already) in a pure prefill.
+    The two Triton kernels rounded every product to bf16 before the fp32
+    accumulation — a third of the outputs one bf16 step off on random data, and
+    the PR's regression test fails on a rig card (0 instead of −2⁻⁸). Taken as
+    it is: two lines and the PR's test, the launcher's 25th bind. On the rig:
+    **prompt logprobs bit-identical (13,290/13,290)** — the probe is a pure
+    prefill — while the greedy decode texts diverge at char 76–581; `differ 0`,
+    greedy ×2 identical, needle_1m 18/18, acceptance 69.0 → 69.8 %, solo speed
+    flat (fixed 400-token tasks −0.2 / +0.2 / +3.0 / −2.7 %). Decode now agrees
+    with pure prefill instead of rounding differently. The sd_bench window's ms
+    per step read 19.12 → 20.02 (+4.8 %) and is confounded: the window mixes N=1
+    with the bimodal N=4 phases and the texts differ, so read the solo rows.
+    Method worth keeping: list a kernel's call sites with their dispatch
+    conditions before saying which outputs it moves; call an arm clean only when
+    a content-independent trace of it (the six windows' prompt token count)
+    shows no foreign traffic
+    ([`runs/gdn-conv-fp32-trial-20261202.txt`](runs/gdn-conv-fp32-trial-20261202.txt)).
 
 ## 10. Reproducing from scratch (short version)
 
@@ -690,6 +721,7 @@ as ±15 %.
 | 11-29 | GPU trial → **prod switched to `main@70b67cf805`** (tag `prod-mtp4-ngram-jump-20261129`); performance recorded (`runs/perf-20261129.txt`); CT 101 → 72 GiB; host updated to PVE 9.3.1 + kernel `7.0.14-31-z2p-pve` ([`runs/host-update-20261129.txt`](runs/host-update-20261129.txt)) |
 | 11-30 | the run-to-run non-reproducibility found (Marlin MoE token order, upstream #52525) and **fixed in production** — single requests bit-reproducible at −1.7 % solo decode ([`runs/nondeterminism-20261130.txt`](runs/nondeterminism-20261130.txt), [`runs/marlin-order-trial-20261130.txt`](runs/marlin-order-trial-20261130.txt); tag `prod-mtp4-ngram-jump-marlin-order-20261130`); upstream #58449 tried on the user's word and **kept** — the MTP drafter's host-side metadata rebuilds gone, solo decode 230/175/259 tok/s, −4.7 % per verification step ([`runs/qsa-draft-meta-trial-20261130.txt`](runs/qsa-draft-meta-trial-20261130.txt); tag `prod-mtp4-ngram-jump-marlin-order-qsa-draft-meta-20261130`) |
 | 12-01 | Humming MoE measured against Marlin on sm80 at our AWQ-g32 shapes (side container on the serving rig, no downtime) and **not taken**: it runs, but +6 % per layer at M=5 on an idle card (+13 % at production clocks), ±3 % to M=512, +16 % at M=2048, the same 1.355 GiB per layer, 20 s of JIT, and less invariant to batch composition than Marlin with the canonical token order ([`runs/humming-moe-sm80-20261201.txt`](runs/humming-moe-sm80-20261201.txt), harness beside it); upstream sweeps No.3–4: still no v0.34.1 tag, nothing to pull, #70750 merged but its dispatch skips sm80 ([`runs/upstream-sweep-20261130c.txt`](runs/upstream-sweep-20261130c.txt), [`runs/upstream-sweep-20261201.txt`](runs/upstream-sweep-20261201.txt)); the MTP-vs-DFlash-2 consensus recorded ([`runs/spec-decode-web-20261130.txt`](runs/spec-decode-web-20261130.txt)); the #70750 kernel then measured on sm80 in a side container (≈ 1 % of the solo step, accuracy unchanged) and **taken on the user's word** — in production since 20:22 MSK, step time 19.63 → 19.59 ms (inside the noise), acceptance/needles/`differ 0` unchanged, the fork at 14 branches / 24 binds ([`runs/hc-small-m-sm80-20261201.txt`](runs/hc-small-m-sm80-20261201.txt), [`runs/hc-small-m-trial-20261201.txt`](runs/hc-small-m-trial-20261201.txt); tag `prod-mtp4-ngram-jump-marlin-order-qsa-draft-meta-hc-sm80-20261201`); the N=6 profile: the step at 30.2 ms is GPU-bound in the MoE (431 µs per layer at M = 30), the hosts 56–70 % blocked, so host-side leads are downgraded ([`runs/n6-profile-20261201.txt`](runs/n6-profile-20261201.txt)) |
+| 12-02 | sweep No.5: **`v0.35.0rc0` tagged 12-01 21:27 MSK, and 0.34.1 will not exist** — the rebase target is the v0.35.0 final (≈ 12-06; no rc image exists), main +31 with nothing for the rig ([`runs/upstream-sweep-20261202.txt`](runs/upstream-sweep-20261202.txt)); upstream #52905 (the GDN causal conv in fp32, two lines) **taken on the user's word** — in production since 10:36 MSK, prompt logprobs unchanged (pure prefill is another kernel), decode deterministic, acceptance 69.0 → 69.8 %, solo speed flat, the fork at 15 branches / 25 binds ([`runs/gdn-conv-fp32-trial-20261202.txt`](runs/gdn-conv-fp32-trial-20261202.txt)) |
 
 Prod tags of this repo (`prod-<lane>-<date>`, annotated) mark what served
 when. The 2026-11-28 production (the rollback stack) has no tag of its own;

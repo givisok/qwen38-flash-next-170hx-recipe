@@ -6,7 +6,7 @@
 # launcher was run-qwen38fn.sh. Differences from it:
 #   - image: the upstream nightly of main 70b67cf805 (here under the test
 #     image's tag, which is that nightly plus a few test packages);
-#   - fork tree: the worktree on jump/develop (24 changed files, one bind
+#   - fork tree: the worktree on jump/develop (25 changed files, one bind
 #     each, over the image's own package), not the 44 of the old base;
 #   - vLLM lives under python3.14 in the new image;
 #   - no PLE staging, no PLE prefill-checkpoint switch, no DFlash/SWA knobs:
@@ -25,6 +25,9 @@
 #     kernel on sm80 for M <= 16 (since 2026-12-01): the kernel file, its
 #     support check and the dispatch in hyperconnection.py are three more
 #     binds (runs/hc-small-m-sm80-20261201.txt).
+#   - the GDN causal conv multiplies in fp32 (since 2026-12-02): upstream #52905's
+#     two lines in the Triton kernels, which rounded every product to bf16 before
+#     the fp32 accumulation; one more bind (runs/gdn-conv-fp32-trial-20261202.txt).
 #
 # All serve args live in configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml; this
 # script is only container plumbing and the env knobs that are not CLI args.
@@ -100,6 +103,7 @@ exec docker run -d --pull=never --name "$NAME" \
   -v "$D/models/qwen4_exp/nvidia/hyperconnection.py:$V/models/qwen4_exp/nvidia/hyperconnection.py:ro" \
   -v "$D/models/qwen4_exp/nvidia/ops/hc.py:$V/models/qwen4_exp/nvidia/ops/hc.py:ro" \
   -v "$D/models/qwen4_exp/nvidia/ops/cute_dsl/hc_up_gate_mix_small_m.py:$V/models/qwen4_exp/nvidia/ops/cute_dsl/hc_up_gate_mix_small_m.py:ro" \
+  -v "$D/model_executor/layers/mamba/ops/causal_conv1d.py:$V/model_executor/layers/mamba/ops/causal_conv1d.py:ro" \
   -v "$PWD/runs/triton-cache:/root/.triton:rw" \
   -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 \
   -e NCCL_P2P_DISABLE=1 -e NCCL_IB_DISABLE=1 -e NCCL_DEBUG=WARN \

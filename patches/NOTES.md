@@ -743,7 +743,8 @@ jump/develop 80e6dc034e - what production ran until 854442b5d3. `jump-increment-
 was regenerated for that tree (35 files, +4,087/-103); since the #58449 merge
 (next section) it is the tree 5140704101 (37 files, +4,255/-119); since the
 #70750 kernel on sm80 (two sections down) the tree 559a9d300e (41 files,
-+4,776/-119).
++4,776/-119); since upstream #52905's conv fix (last section) the tree
+2dcf6bce70 (43 files, +4,813/-121; verified on a pristine base 2026-12-02).
 
 VALIDATION: tests/models/qwen4_exp/test_marlin_moe_token_order.py: 11 CPU
 tests of the argsort reference against an explicit loop reference, 10 of the
@@ -903,3 +904,55 @@ launcher on the old worktree (`jump/prod-qsa-draft-meta-20261130` lacks the
 kernel file the 24th bind points at: an empty directory and a crash at import).
 At the v0.34.1 rebase the kernel file arrives from upstream and only the two
 capability conditions and the rule stay ours.
+
+## The GDN causal conv multiplies in fp32 — upstream #52905 carried ahead of its merge (2026-12-02)
+
+`upstream-52905-gdn-conv-fp32.diff` = the PR's own diff (head 4940f3170c, open
+since 2026-08-19) applied as it is on branch `jump/feat/gdn-conv-fp32` @
+794014e769 (worktree /root/src/vllm-jump/feat-gdn-conv), merged `--no-ff` into
+`jump/develop`: 559a9d300e -> 2dcf6bce70. Two files, +37/-2: the two `acc +=`
+sites of vllm/model_executor/layers/mamba/ops/causal_conv1d.py (lines 469 and
+1078) promote the operands to fp32, and the PR's regression test in
+tests/kernels/mamba/test_causal_conv1d.py. The file is identical from our base
+to upstream main, so nothing was re-written. IN PRODUCTION since 2026-12-02
+10:36 MSK as the launcher's 25th bind (rig copy sha256 cb58bd9e866c1fa9).
+Record: runs/gdn-conv-fp32-trial-20261202.txt.
+
+WHY: both Triton kernels start their accumulator in fp32 but rounded every
+product to bf16 first, so each of the four taps carried up to half a bf16
+step before it was summed (a third of the outputs off by one step on random
+data; near-cancelling taps by tens of percent). With fp32 products the conv
+output is the correctly rounded result, bitwise equal to the CUDA reference
+kernel. On the rig the third path of the same conv - pure prefill - is the
+fused CUDA kernel gdn_prefill_conv (csrc/mamba/gdn_prefill_conv.cu), which
+already convolves in fp32; so the fix makes decode, the MTP rows and the
+mixed prefill chunks agree with pure prefill instead of rounding differently.
+
+WHAT: no switch, no config; the bind is the change. Before the fix the PR's
+test fails on a rig card in both kernels (8/8 elements, the result 0 instead
+of -2^-8); after it 2 passed, the whole file 328 passed.
+
+MEASURED: prompt logprobs bit-identical across the builds (13,290/13,290 - the
+probe is a pure prefill), the greedy decode texts diverge at char 76-581;
+`differ 0`, greedy x2 identical, needle_1m 18/18, needle 64k found, KV pool
+and cold prefill unchanged. Acceptance 69.0 -> 69.8 % (3.76 -> 3.79 tokens per
+step). Speed: solo flat (the battery's fixed 400-token code tasks -0.2 /
++0.2 / +3.0 / -2.7 %, sd_bench N=1 code 0 %), N=6 +12 %, N=8 -1.5 / -0.5 /
+-0.7 % per request. The sd_bench window's ms per step read 19.12 -> 20.02
+(+4.8 %): that blends the N=1 and the bimodal N=4 phases and the two builds
+drew opposite modes, so it is confounded by content here, unlike in the
+#58449 and #70750 trials where the text was the same. Not resolved: the
+kernel's own cost old against new (a GPU-1 microbench would tell).
+
+VALIDATED: GPU tests on a rig CMP 170HX (GPU 1, scripts/hc-gputest.sh) with
+the old kernel, with the fix, and the whole file on both trees; CPU suites
+on a scratch merge against the serving tree in the same session with the same
+failing ids (fork 7, fork-interp 27, config 7, qwen4exp 0); the 24 previously
+bound files byte-identical after the merge; lint clean.
+
+ROLLBACK: put back runs/nd/run-qwen38fn-jump.sh.before-gdn-conv
+(646ef8401485fa17) as /root/qwen38fn/run-qwen38fn-jump.sh and restart once -
+it does not bind causal_conv1d.py, so the image's own file (the old kernel)
+serves again; the worktree may stay (the rollback ref
+jump/prod-hc-sm80-20261201 = 559a9d300e is there too). Both directions are
+safe here: the 25th bind's source is an upstream file present in every tree.

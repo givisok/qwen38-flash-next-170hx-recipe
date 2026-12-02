@@ -1,0 +1,199 @@
+# Sweep 2026-12-02, fifth pass (sweep time 2026-12-02 05:55-06:25 UTC = 08:55-09:25 MSK;
+# user: "Посмотри что то новое появилось в main может быть надо затянуть"). Nothing pulled,
+# prod untouched (main 70b67cf805 + jump/develop 559a9d300e, container started 12-01 17:19:08 UTC
+# = 20:19:08 MSK, restarts 0, error lines in the log 0, HTTP 200, PLE 100 %, hourly tripwire
+# lines OK since 11-29 22:38Z - the two ALERT lines in the file are the reboot night's, see
+# runs/host-update-20261129.txt; host up since 11-29 23:21 MSK; GPUs at 107/116/142 W with
+# traffic on, all three limits 250 W).
+#
+# ANSWER: In main itself nothing: 31 commits since the fourth pass, none on a path the rig
+# runs. The news is the release: v0.35.0rc0 was tagged 2026-12-01 21:27 MSK (branch
+# releases/v0.35.0 at 6b013f5773) and 0.34.1 will never exist (no releases/v0.34.1; its rc0
+# was a point on main). The prod base is an ancestor of the tag, 155 commits back. Not a
+# reason to restart today: the tag has no official image (Docker Hub carries finals only),
+# the last three finals came 12-25 commits and 4.5-5.6 days after their rc0, and the jump
+# needs three known conflict resolutions plus the BF16-Q switch re-ported. Recommendation:
+# the rebase target is v0.35.0 final (expected around 12-06); it can be prepared now with no
+# downtime. One precision item is takeable today as a fork branch: upstream #52905, two
+# lines in the GDN causal conv (products in fp32), unmerged since August.
+
+## Headlines
+1. RELEASE: v0.35.0rc0 = 6b013f5773 (lightweight tag, 2026-12-01 20:27:20 +02:00; the commit
+   is #69883 "[KV Offload] Support the LHBNC KV cache layout in OffloadingConnector"), branch
+   releases/v0.35.0 at the same commit. 155 commits past the prod base 70b67cf805, which is
+   its ancestor; 16 past the fourth pass point c98998bb4e; main at the sweep = bad5bcfc7e
+   (05:44 UTC), 15 past the tag and 170 past the base. 0.34.1 is dead: no releases/v0.34.1
+   branch exists (0.34.0 and 0.35.0 do), v0.34.1rc0 (f2f9edcac3, 11-24) is a point on main
+   with 489 commits since, and the prod base is not in it.
+2. How the finals land (tags of the last three releases): v0.34.0 = 25 commits and 135 h
+   after its rc0 (5 rc tags), v0.33.0 = 12 commits / 109 h (4), v0.32.0 = 16 commits / 118 h
+   (4). For 0.35.0 that puts the final around 2026-12-06 (03:00-14:00 MSK), give or take.
+3. Images: Docker Hub vllm/vllm-openai has no v0.35.0rc0 and no v0.34.1rc0 (404); v0.34.0
+   has amd64/arm64 images pushed 11-16 22:23 UTC. An rc jump would mean a build from source;
+   the final gets the official image, which is what the 11-29 recipe (nightly + test deps)
+   was built on.
+4. THE 31 COMMITS since the fourth pass: none on a path the rig runs.
+   - KV offload / connectors / EC: #68860, #62160, #70151, #62861, #69883, #70932, #70363 (test
+     ports). No connector here.
+   - ROCm: #71138, #64662 (MI325X config for Qwen3.8-Flash-Next), #70981, #70456, #64089,
+     #66736, #70549, #55742. XPU: #60025, #70982.
+   - #70003 "[Perf][GLM-5.3-Flash] Enable full specialized decode on Hopper" (27 files; the
+     shared file it touches is the Triton MoE experts - we run Marlin).
+   - LoRA: #70996, #65764, #61799, #70791. Docs / agent files: #70884, #70869, #70868.
+     Recipes: #71118, #71113. CPU: #68918. Blackwell config: #69184. CODEOWNERS: #70972.
+   - #63916 (422 for an unreachable media URL) is the only commit touching a fork file
+     (envs.py: a new variable); over main it auto-merges.
+5. THE TAG OVER THE PROD BASE (155 commits; 72 touch our lanes by directory): judged in
+   passes 1-4 and re-read today where the jump would meet it. What changes on the rig at the
+   jump, and nothing else does:
+   - #70349 FP8 Q for QSA with an FP8 KV cache: on sm80 it is precision-only (no FP8 MMA), so
+     the BF16-Q switch written on 11-30 (patches/qsa-bf16-q-sm80.diff, then against
+     6d779a4ff1) has to be re-ported and GPU-gated (long context, >= 2 draws).
+   - #70329 + #70750 restructured the HC up-projection: at the tag `_up_gate_mix` has arms
+     for SM100 (tcgen05, or the small-M CuTe-DSL kernel at M <= 32) and SM90 (small-M at
+     M <= 16, Triton from M = 512); the base's `hc_up_gate_mix` csrc path is gone from the
+     fallback. Any other arch, ours included, falls to `input_mix_weight_up(lowrank) +
+     hc_gate_mix` - exactly what prod runs above M = 16 today. The fork's branch becomes an
+     `sm80` arm (small-M at M <= 16) and capability 80 in the warmup condition.
+   - #58449 is in the tag: the fork's qsa-draft-meta branch drops out.
+   - #70075 FlashInfer 0.7.6 (image-level; here FlashInfer is not on a serving path).
+   - Checked, no change on the rig: #65708 (sampler kernels keep 8192/4096/8 warps on CUDA;
+     the per-platform choice moved into Triton heuristics for CPU/XPU), #69826 (XPU kernel
+     API; touches auto_awq/auto_gptq/wna16 without a CUDA change), #70664 (KDA checkpoints
+     for FlashInfer KDA; gdn_attn.py), #69701 (scheduler poll for KV transfers: no connector),
+     #70512 (logprobs type validation), #70295 (FP8 oracle's weight conversion; AWQ int4
+     never calls it).
+6. FORK OVER THE TAG: `git merge-tree --write-tree --merge-base=70b67cf805 559a9d300e
+   6b013f5773` -> tree 51097bd730 with THREE conflicts; over main (bad5bcfc7e, tree
+   3a7840b280) the same three, envs.py and scheduler.py and test_qsa_reference.py
+   auto-merge.
+   - vllm/model_executor/layers/fused_moe/experts/marlin_moe.py: the fourth pass's hunk (the
+     fork's canonical-order block next to #70295's TYPE_CHECKING import). Keep both.
+   - vllm/models/qwen4_exp/nvidia/hyperconnection.py (3 blocks) and .../nvidia/ops/hc.py
+     (1 block): the fork's hc-small-m-sm80 branch was written against the BASE's file and
+     carries a verbatim copy of #70750's pieces; upstream meanwhile restructured the same
+     code (#70329). Resolution is mechanical: take upstream's hc.py and kernel file as they
+     are (both binds and the copied function leave the fork), take upstream's
+     hyperconnection.py and add back two things - in `_up_gate_mix` an arm
+     `if not lora and current_platform.is_device_capability(80): if
+     self._use_hc_up_gate_mix_small_m and num_tokens <= 16: return
+     hc_up_gate_mix_small_m(lowrank, xn, w_up)`, and capability 80 in the `__init__`
+     condition that registers the warmup (16 rows). The branch shrinks from 4 files / +521
+     lines to one file / about 10 lines.
+
+## Takeable today: upstream #52905 (GDN causal conv, products in fp32)
+"[Bugfix][Kernel] Promote BF16 causal-conv operands before accumulation" (maithilijoshi20,
+open since 08-19, head 4940f3170c, last commit 12-02 05:32 UTC "Simplify BF16 causal
+convolution regression test"; mergify flagged conflicts 09-26 and 11-06 - in the test file,
+the kernel file is untouched upstream to this day). The change is two lines of
+vllm/model_executor/layers/mamba/ops/causal_conv1d.py (469 and 1078, the single `acc +=`
+site of each of the two Triton kernels):
+    acc += matrix_x.to(tl.float32) * matrix_w.to(tl.float32)
+plus 35 lines of regression tests in tests/kernels/mamba/test_causal_conv1d.py.
+- Why it matters here: `acc` is fp32 from the start (lines 356 and 961), so with bf16 inputs
+  the only rounding before the final store is in the products - each of the four terms of
+  the width-4 conv is rounded to bf16 before it is summed. With the fix the products are
+  exact and the conv output is correctly rounded. NolenLiang (09-11): against the
+  causal-conv1d CUDA package on bf16 inputs, width 4, 700 tokens, Nemotron-H-8B (dim 10240)
+  and Granite-4.0-H (dim 1792): 35 % of the bf16 outputs differ, max abs 0.031; the CUDA
+  output is within 0.001 % of an fp64 reference, so the product rounding is the whole gap;
+  with the two promotions the Triton output is bitwise identical to CUDA. Terrydaktal
+  (09-15, R9700): 12 BF16/FP16 failures on main, 182 passed with it. codewaltz1994 (11-30,
+  2xA10 SM86, Triton): the five new regression tests pass on the PR and fail on main; the
+  full file's 35 failures are a cuDNN sublibrary of that box and identical both ways.
+- Our path: qwen_gdn_linear_attn.py calls this kernel on every step - line 2052
+  `causal_conv1d_update` in the MTP spec path, 2107 `causal_conv1d_fn` in prefill, 2120 the
+  non-spec decode update; conv width 4. The fork does not patch the file.
+- Applies clean: the file is identical at the prod base, the tag and main (1305 lines, sha
+  e0561add6ebfe688); `git merge-file` of the PR onto the prod base's copy changes exactly
+  those two lines. `git fetch origin pull/52905/head` gives the head for the tests.
+- What to expect (emulated on the workstation - numpy bf16 rounding of both code paths on
+  random normal inputs, 4M channels, three tap scales; it reproduces the PR's 35 %): a third
+  of the conv outputs change (33-36 %): one bf16 step in ~80 % of them, two steps in ~8 %,
+  more where the four terms cancel (outputs near zero). Today 33-36 % of the outputs are
+  not the correctly rounded result; with the fix 0 %. The typical error does not move - it
+  is the bf16 output format itself: over the larger half of the outputs the relative error's
+  p99 goes 0.6 % -> 0.35 % and the maximum 1.4-2.4 % -> 0.39 % (bf16's half step); the
+  absolute p99 0.0037 -> 0.0022 at an |output| median of 0.2; near-zero outputs: 5-45 %
+  relative error today -> <= 0.39 %. Worked two-term example: tap 0.30078125 on inputs
+  1.0078125 and -0.99609375 - exact products 0.30313110 - 0.29960632 = 0.00352478; rounded
+  to bf16 first 0.30273438 - 0.29882812 = 0.00390625 (+11 %). So the model's logprobs move
+  at the rounding level (like the #70750 switch did: bits differ, nothing measurable beyond
+  that): it is the kernel becoming correctly rounded, not a visible quality gain; speed cost
+  nil for a memory-bound kernel. Price: one bind and the restart it rides on (3.5-4 min) -
+  best together with the 0.35.0 jump, or earlier on its own if wanted.
+
+## Open PRs read this pass (none merged)
+- #71075 "[Perf][GDN] Slice spec-prefix mixed batches to enable fused MTP decode" (wjinxu):
+  still open, 0 comments, 5 files (+422/-93): qwen_gdn_linear_attn.py, gdn_attn.py and
+  tests. The only performance item in our regime; concurrency only.
+- #70994 "[Core][Mamba] Normalize Mamba block-slot semantics with detached prefill
+  checkpoints" (ZJY0516): 16 commits, main merged in twice more (12-01, 12-02 01:59 UTC),
+  CI run 12-01, Codex findings unresolved. Siblings #70838 (u 12-01 23:02) and #70839
+  (draft) unchanged. Rebase-time reading before porting decode-boundary-states.
+- ReplaySSM for GDN speculative decoding, two competing PRs: #69775 (Johnny-Liou; Triton
+  ReplaySSM) and #69180 (jhaotingc; "[Spec Decode][Mamba] GDN ReplaySSM for Qwen3.5/3.6
+  speculative decoding"). jhaotingc's H200 numbers (Qwen3.6-35B-A3B-FP8, TP1, 4000/400):
+  #69775 at 0.95-1.00x of #69180's tok/s from concurrency 1 to 16. #69775's own
+  kernel-level table (B300, bs 128-512): 1.8x at T=2 to 4.5x at T=8 over the native
+  GDN spec update, which writes T state snapshots per step; end to end at bs 1: 0.87-1.12x.
+  Both run with `--no-enable-prefix-caching` and a triton mamba backend: closed for us
+  while they need that (prefix hit ~98 % here), open again the day they do not. #71166
+  (fp32 SSM state inside ReplaySSM) rides on the same flag.
+- #52905: above.
+- New drafts on the rebase ground: #71144 "[Refactor][PP] Move the NCCL stage hand-off
+  behind PPTransport" (xsxszab; 8 files, +470/-199, touches envs.py, pp_utils.py,
+  gpu_worker.py, startup_plan.py - where the fork's pp_hop.py lives), #71176 "[Core][PP]
+  Plan the KV cache config across all pipeline stages" (44 files; kv_cache_config_builder,
+  kv_cache_manager, kv_cache_utils), #71224 "[Core] Allocate the KV cache in slabs so groups
+  can have differently sized blocks" (93 files, +1714/-3218; touches block_pool.py and
+  scheduler.py), #71193 "[Attention] Unified per-group attention backend instances" (36
+  files; qwen4_exp/nvidia/qsa.py, model_states/mamba_hybrid.py). Read when they leave draft.
+- #71053 "[Bugfix][Spec Decode] Scope the suffix decoding corpus by cache_salt and LoRA
+  adapter": the MRV2 suffix speculator's cross-request corpus is keyed per tenant. MRV2
+  only; requests without cache_salt share one corpus as before. Not our runner.
+- #71192 "[Bugfix][torch.compile] Keep generated code out of the compile cache key": a warm
+  AOT start recompiles the model when VLLM_USE_MEGA_AOT_ARTIFACT=0; with the mega artifact
+  (the default) the path is not reached. Not our first-boot cost.
+
+## Tracked
+No exits: #70469 draft, #70254, #66792, #69775, #67590 (u 12-02 04:48), #66787, #63361,
+#69887, #65560, #69318, #70919, #45819, #69574, #70709, #63670, #70060, #70906, #71051,
+#70993, #70958 all open. #69826 merged 11-30 (in the tag).
+
+## Side finding: the host-update rehearsal failed again (not part of the sweep)
+The 04:45 MSK run (`host-update run --force-kernel 7.0.14-31 --build-only`) got past the
+steps fixed on 12-01 (fetch, patch check, build-dir-fresh: "both PCI patches are in the
+prepared tree") and stopped at `make deb` after 53 s: "dpkg-checkbuilddeps: error: unmet
+build conflicts: proxmox-headers-7.0.14-31-z2p-pve". Cause, read from the prepared tree:
+pve-kernel's own control declares `Build-Conflicts: proxmox-headers-@KVNAME@`
+(debian/control.in:40). A rehearsal rebuilds the release that is installed, and the headers
+of the running kernel must stay (the cmpunlocker modules build against them), so
+dpkg-checkbuilddeps refuses by design. The real path is not affected: a new release's twin
+has another KVNAME and its headers are not installed. Safety net held (GRUB default is the
+complete -z2p kernel, rc=1 recorded as last run; the rehearsal timer is spent, the unit
+shows failed). Not touched in this session. The fix proposed: in --build-only mode build
+under a rehearsal name (`make KREL_EXTRA=-z2p-reh build-dir-fresh` and `... deb` ->
+7.0.14-31-z2p-reh-pve), which is exactly "a twin that is not installed" and keeps every
+upstream check on; the real path unchanged; a scenario for the offline suite; then re-arm
+for the next 04:45 (30-50 min of nice compile, nothing installed, no reboot).
+
+## Method (additions)
+- The fork's develop reached the workstation as a bundle: a path-based `git fetch
+  ssh://host/<ct-rootfs>/...` does not find the repo; `pct exec 101 -- git bundle create
+  /tmp/x.bundle 70b67cf805..jump/develop` + `pct pull` does (107 KB for 14 branches).
+- Tag facts without the API: `git for-each-ref refs/tags` for the rc tags of a release,
+  `rev-list --count rc0..final` and the commit times for "how far the final lands".
+  `hub.docker.com/v2/repositories/vllm/vllm-openai/tags/<tag>` says whether an image
+  exists.
+- `git fetch origin pull/<n>/head` + `git merge-file -p ours base theirs` on the three
+  blobs tells in a minute whether an unmerged PR's kernel change applies to the prod base.
+- tools in /home/givis/Projects/vllm/sweep-20261202/tools (prs.py, search.py, commits.py,
+  body.py, files.py, lane.py); the merge-tree outputs and conflicted files in
+  sweep-20261202/conf.
+
+## Verdict
+No tag to jump on: 0.34.1 is gone, 0.35.0 is at rc0 without an image, the final is days
+out. Main has nothing for the rig. Prod unchanged. Open with the user: the #52905 branch
+(no downtime until its restart), the no-downtime rebase prep onto releases/v0.35.0, and
+the rehearsal fix.
