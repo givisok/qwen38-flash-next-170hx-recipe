@@ -1,0 +1,359 @@
+diff --git a/tests/parser/engine/test_engine.py b/tests/parser/engine/test_engine.py
+index 12efb3dd9c..4a9ad84099 100644
+--- a/tests/parser/engine/test_engine.py
++++ b/tests/parser/engine/test_engine.py
+@@ -899,6 +899,89 @@ class TestSkipToolParsing:
+         assert engine.skip_tool_parsing is True
+ 
+ 
++def _absorb_marker_tool_config() -> ParserEngineConfig:
++    """Qwen3-shaped grammar: duplicate ``</think>`` is absorbed in CONTENT,
++    and a tool span may legitimately quote the same marker as text."""
++    return ParserEngineConfig(
++        name="absorb_marker_tool_test",
++        initial_state=ParserState.REASONING,
++        terminals={
++            "THINK_START": "<think>",
++            "THINK_END": "</think>",
++            "TOOL_START": "<tool_call>",
++            "TOOL_END": "</tool_call>",
++        },
++        transitions={
++            (ParserState.REASONING, "THINK_END"): Transition(
++                ParserState.CONTENT,
++                (EventType.REASONING_END,),
++            ),
++            (ParserState.CONTENT, "THINK_END"): Transition(
++                ParserState.CONTENT,
++                (),
++            ),
++            (ParserState.CONTENT, "THINK_START"): Transition(
++                ParserState.REASONING,
++                (EventType.REASONING_START,),
++            ),
++            (ParserState.CONTENT, "TOOL_START"): Transition(
++                ParserState.TOOL_ARGS,
++                (EventType.TOOL_CALL_START,),
++            ),
++            (ParserState.TOOL_ARGS, "TOOL_END"): Transition(
++                ParserState.CONTENT,
++                (EventType.TOOL_CALL_END,),
++            ),
++        },
++        content_events={
++            ParserState.REASONING: EventType.REASONING_CHUNK,
++            ParserState.CONTENT: EventType.TEXT_CHUNK,
++            ParserState.TOOL_ARGS: EventType.ARG_VALUE_CHUNK,
++        },
++    )
++
++
++class TestSkipToolParsingMarkerPassthrough:
++    """A skipped tool span is forwarded to the tool pass verbatim; markers
++    with reasoning-channel transitions must not fire inside it."""
++
++    _TEXT = "reason</think><tool_call>alpha </think> omega</tool_call></think>"
++    _SPAN = "<tool_call>alpha </think> omega</tool_call>"
++
++    def test_think_start_inside_skipped_span_forwarded_verbatim(self):
++        # A <think> inside a quoted argument is the worse case: on main it
++        # sent the rest of the call to reasoning. A skipped span must stay
++        # verbatim, markers and all.
++        engine = StreamingParserEngine(_absorb_marker_tool_config(), tokenizer=None)
++        engine.skip_tool_parsing = True
++
++        text = "reason</think><tool_call>alpha <think> </tool_call>"
++        span = "<tool_call>alpha <think> </tool_call>"
++        events = engine.parse_complete(text)
++
++        content = "".join(e.value for e in events if e.type == EventType.TEXT_CHUNK)
++        assert content == span
++        assert not any(e.type == EventType.REASONING_START for e in events)
++
++    def test_marker_inside_skipped_span_forwarded_verbatim(self):
++        engine = StreamingParserEngine(_absorb_marker_tool_config(), tokenizer=None)
++        engine.skip_tool_parsing = True
++
++        events = engine.parse_complete(self._TEXT)
++
++        content = "".join(e.value for e in events if e.type == EventType.TEXT_CHUNK)
++        assert content == self._SPAN
++
++    def test_marker_inside_skipped_span_streaming(self):
++        engine = StreamingParserEngine(_absorb_marker_tool_config(), tokenizer=None)
++        engine.skip_tool_parsing = True
++
++        events = TestStreaming._feed_chars(engine, self._TEXT)
++
++        content = "".join(e.value for e in events if e.type == EventType.TEXT_CHUNK)
++        assert content == self._SPAN
++
++
+ def _message_header_config(reasoning_end: bool) -> ParserEngineConfig:
+     """MESSAGE_HEADER-based grammar whose tool opener optionally carries
+     REASONING_END, mirroring the two shapes a transition table can take."""
+diff --git a/tests/parser/engine/test_qwen3.py b/tests/parser/engine/test_qwen3.py
+index 902a9f61b4..8c3a564c9b 100644
+--- a/tests/parser/engine/test_qwen3.py
++++ b/tests/parser/engine/test_qwen3.py
+@@ -129,6 +129,64 @@ class TestNonStreaming:
+         args = json.loads(result.tool_calls[0].function.arguments)
+         assert args == {}
+ 
++    def test_tool_opener_mentioned_in_reasoning_does_not_hold_content(
++        self, mock_request
++    ):
++        tokenizer = make_mock_tokenizer(
++            {
++                "<think>": 100,
++                "</think>": 101,
++                TOOL_CALL_START: 102,
++                TOOL_CALL_END: 103,
++            }
++        )
++        reasoning_engine = ParserEngine(
++            tokenizer, parser_engine_config=qwen3_config(thinking=True)
++        )
++        reasoning_engine.skip_tool_parsing = True
++        text = (
++            "<think>I could call <function=get_weather> here.</think>\n\nIt is sunny."
++        )
++
++        reasoning, content = reasoning_engine.extract_reasoning(text, mock_request)
++
++        assert reasoning == "I could call <function=get_weather> here."
++        assert content == "\n\nIt is sunny."
++
++    def test_think_marker_quoted_in_parameter_survives_reasoning_pass(
++        self, mock_request
++    ):
++        # The serving layer runs a reasoning-only pass (skip_tool_parsing)
++        # whose output feeds the tool pass. A literal </think> quoted inside
++        # a parameter value must reach the tool pass intact.
++        tokenizer = make_mock_tokenizer(
++            {
++                "<think>": 100,
++                "</think>": 101,
++                TOOL_CALL_START: 102,
++                TOOL_CALL_END: 103,
++            }
++        )
++        reasoning_engine = ParserEngine(
++            tokenizer, parser_engine_config=qwen3_config(thinking=True)
++        )
++        reasoning_engine.skip_tool_parsing = True
++        text = (
++            "Reason.\n</think>\n<tool_call>\n<function=echo_payload>\n"
++            "<parameter=text>\nalpha <think>literal</think> omega\n"
++            "</parameter>\n</function>\n</tool_call>"
++        )
++
++        _, content = reasoning_engine.extract_reasoning(text, mock_request)
++
++        tool_engine = ParserEngine(
++            tokenizer, parser_engine_config=qwen3_config(thinking=True)
++        )
++        result = tool_engine.extract_tool_calls(content or "", mock_request)
++        assert result.tools_called is True
++        args = json.loads(result.tool_calls[0].function.arguments)
++        assert args["text"] == "alpha <think>literal</think> omega"
++
+     def test_surrounding_text(self, parser, mock_request):
+         text = (
+             "Let me check the weather for you.\n\n"
+diff --git a/tests/parser/test_parser_canaries.py b/tests/parser/test_parser_canaries.py
+index 6e813133c0..b396ab44dd 100644
+--- a/tests/parser/test_parser_canaries.py
++++ b/tests/parser/test_parser_canaries.py
+@@ -9,6 +9,7 @@ tokenizer is the one of the served Qwen3.8-Flash-Next checkpoint, read from
+ module is skipped.
+ """
+ 
++import json
+ import os
+ from types import SimpleNamespace
+ 
+@@ -17,6 +18,7 @@ from transformers import AutoTokenizer
+ 
+ from vllm.entrypoints.generate.base.protocol import FunctionDefinition
+ from vllm.entrypoints.openai.chat_completion.protocol import ChatCompletionToolsParam
++from vllm.parser import ParserManager
+ from vllm.parser.qwen3 import Qwen3Parser
+ 
+ pytestmark = pytest.mark.cpu_test
+@@ -122,3 +124,154 @@ def _stream(text: str):
+ def test_canary(name: str, text: str, expected: int, streaming: bool):
+     calls = _stream(text) if streaming else _nonstream(text)
+     assert len(calls) == expected, [c.function.name for c in calls]
++
++
++# --- vllm#61206 / #61217: a marker quoted inside a tool-call argument ---------
++# The serving chain parses the whole output with the reasoning pass first
++# (skip_tool_parsing=True) and hands its text to the tool pass. With thinking
++# on, a </think> inside that skipped tool span used to fire its own
++# reasoning-channel transition, so the tag never reached the tool pass when
++# the output was parsed in one piece (non-streaming chat, the finalization of
++# Responses); per-token streaming kept it. With thinking off there is no
++# reasoning pass and the marker always survived. These cases go through the
++# composed chain (ParserManager), the way the serving layer calls it.
++ECHO_TOOLS = [
++    ChatCompletionToolsParam(
++        type="function",
++        function=FunctionDefinition(
++            name="echo_payload",
++            description="return the text",
++            parameters={
++                "type": "object",
++                "required": ["text"],
++                "properties": {"text": {"type": "string"}},
++            },
++        ),
++    )
++]
++ECHO_REQ = SimpleNamespace(tools=ECHO_TOOLS, tool_choice="auto", include_reasoning=True)
++ECHO_CALL = (
++    "<tool_call>\n<function=echo_payload>\n<parameter=text>\n{}\n"
++    "</parameter>\n</function>\n</tool_call>"
++)
++REASONING = "<think>Reason.\n</think>\n"
++
++
++def _chain_parser(thinking: bool):
++    factory = ParserManager.get_parser(
++        tool_parser_name="qwen3_xml",
++        reasoning_parser_name="qwen3",
++        enable_auto_tools=True,
++        model_name="qwen3.8",
++    )
++    kwargs = {} if thinking else {"chat_template_kwargs": {"enable_thinking": False}}
++    return factory(TOK, ECHO_TOOLS, **kwargs)
++
++
++def _chain_nonstream(text: str, thinking: bool):
++    # chat_completion/serving.py: one parse() of the whole output, with its ids
++    parser = _chain_parser(thinking)
++    ids = TOK.encode(text, add_special_tokens=False)
++    reasoning, content, tool_calls = parser.parse(
++        text, ECHO_REQ, enable_auto_tools=True, model_output_token_ids=ids
++    )
++    calls = [(call.name, call.arguments) for call in tool_calls or []]
++    return reasoning, content, calls
++
++
++def _chain_stream(text: str, thinking: bool, by_token: bool = True):
++    # chat_completion/stream_processor.py: one parse_delta() per chunk
++    parser = _chain_parser(thinking)
++    ids = TOK.encode(text, add_special_tokens=False)
++    pieces = (
++        [(TOK.decode([t]), [t]) for t in ids]
++        if by_token
++        else [(text[i : i + 7], []) for i in range(0, len(text), 7)]
++    )
++    calls: dict[int, list[str]] = {}
++    reasoning = content = ""
++    for i, (piece, piece_ids) in enumerate(pieces):
++        delta = parser.parse_delta(
++            delta_text=piece,
++            delta_token_ids=piece_ids,
++            request=ECHO_REQ,
++            prompt_token_ids=None,
++            finished=i == len(pieces) - 1,
++        )
++        if delta is None:
++            continue
++        reasoning += delta.reasoning or ""
++        content += delta.content or ""
++        for call in delta.tool_calls or []:
++            seen = calls.setdefault(call.index, ["", ""])
++            seen[0] += call.function.name or ""
++            seen[1] += call.function.arguments or ""
++    return reasoning, content, [tuple(calls[i]) for i in sorted(calls)]
++
++
++def _chain(text: str, thinking: bool, mode: str):
++    if mode == "nonstream":
++        return _chain_nonstream(text, thinking)
++    return _chain_stream(text, thinking, by_token=(mode == "stream-token"))
++
++
++# (id, model output, the `text` argument the tool pass must receive)
++MARKER_CASES = [
++    (
++        "close-tag",
++        REASONING + ECHO_CALL.format("alpha </think> omega"),
++        "alpha </think> omega",
++    ),
++    (
++        "open-close",
++        REASONING + ECHO_CALL.format("alpha <think>literal</think> omega"),
++        "alpha <think>literal</think> omega",
++    ),
++    (
++        "joined",
++        REASONING + ECHO_CALL.format("alpha</think>omega"),
++        "alpha</think>omega",
++    ),
++    # the call opens straight out of reasoning: no reasoning block at all
++    (
++        "no-reasoning-block",
++        ECHO_CALL.format("alpha </think> omega"),
++        "alpha </think> omega",
++    ),
++    (
++        "text-then-call",
++        REASONING
++        + "Calling now.\n"
++        + ECHO_CALL.format("alpha </think> omega")
++        + "\nAfter.",
++        "alpha </think> omega",
++    ),
++]
++CHAIN_MODES = ["nonstream", "stream-token", "stream-7ch"]
++
++
++@pytest.mark.parametrize("mode", CHAIN_MODES)
++@pytest.mark.parametrize(
++    ("name", "text", "want"), MARKER_CASES, ids=[c[0] for c in MARKER_CASES]
++)
++def test_marker_in_tool_argument_survives_the_reasoning_pass(name, text, want, mode):
++    # thinking on: the reasoning pass runs over the skipped tool span
++    _, _, calls = _chain(text, True, mode)
++    assert len(calls) == 1, calls
++    assert json.loads(calls[0][1]) == {"text": want}
++
++
++@pytest.mark.parametrize("mode", CHAIN_MODES)
++def test_marker_in_tool_argument_thinking_off(mode):
++    # thinking off: no reasoning pass, the tool pass sees the raw output
++    _, _, calls = _chain(ECHO_CALL.format("alpha </think> omega"), False, mode)
++    assert len(calls) == 1, calls
++    assert json.loads(calls[0][1]) == {"text": "alpha </think> omega"}
++
++
++@pytest.mark.parametrize("mode", ["nonstream", "stream-token"])
++def test_real_think_end_outside_a_tool_span_still_closes_reasoning(mode):
++    reasoning, content, calls = _chain(REASONING + "The answer.\n", True, mode)
++    assert calls == []
++    assert reasoning == "Reason.\n"
++    assert content.strip() == "The answer."
+diff --git a/vllm/parser/engine/streaming_parser_engine.py b/vllm/parser/engine/streaming_parser_engine.py
+index 94a91650e1..2282446674 100644
+--- a/vllm/parser/engine/streaming_parser_engine.py
++++ b/vllm/parser/engine/streaming_parser_engine.py
+@@ -505,6 +505,16 @@ class StreamingParserEngine:
+                     ]
+                 return []
+ 
++        if (
++            self.skip_tool_parsing
++            and self._in_skipped_tool_span
++            and terminal not in self._tool_terminals
++        ):
++            # A skipped tool span is handed to the tool pass verbatim, so a
++            # non-tool marker inside it (e.g. a quoted </think> in a Qwen
++            # parameter value) must not fire its reasoning-channel transition.
++            return self._emit_for_state(value, token_count)
++
+         if transition.skip_in_token_id_mode and self._ever_had_token_ids:
+             return self._emit_for_state(value, token_count)
+ 

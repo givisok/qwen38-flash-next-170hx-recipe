@@ -1,0 +1,255 @@
+# Sweep 2026-12-02, seventh pass (sweep time 2026-12-02 17:13-17:30 UTC = 20:13-20:30 MSK;
+# user: "Посмори в main что то прелетело для нас интересное"). Nothing pulled, prod
+# untouched (main 70b67cf805 + jump/develop 2dcf6bce70, container started 12-02 07:33:12 UTC
+# = 10:33:12 MSK, restarts 0, ERROR-level lines 0; HTTP 200 at 17:15 UTC with the rig
+# serving a burst - GPUs 96/91/68 % util at 135-141 W - and again at 17:29 UTC idle at
+# 45/44/58 W; hourly tripwire lines OK, the file's two ALERT lines are the 11-29 night's).
+#
+# ANSWER: Nothing to take from main. 13 commits since the sixth pass (main 05cf66df29,
+# 20:02 MSK); two are in our lane by title and neither reaches the rig (section 2). The
+# release did not move. The fork over the new main gives the same three conflicts.
+# One finding outside main, from the PR pass: the rig's serving chain drops a literal
+# </think> inside a tool-call argument on every path that parses the whole output at
+# once - non-streaming chat, batch, the Responses API finalization - while per-token
+# streaming keeps it (upstream issue #61206, fix PR #61217 open since 10-12). Reproduced
+# on the prod build with a CPU-only parser probe, no GPU and no server request
+# (section 3). The fix - #61217's ten lines in a file the launcher bind-mounts -
+# was then verified in memory: 7 of 7 lost cases recovered, 48 other results
+# unchanged. Written up, not applied to prod at the time of the sweep.
+#
+# UPDATE 2026-12-02 21:41 MSK (user: "ну го"): the fix IS IN PRODUCTION since 21:34:58 MSK
+# as jump/develop 083042a882 (branch jump/feat/parser-skipped-span-markers, a relaunch of
+# 216 s); record runs/parser-skipped-span-20261202.txt. Two refinements measured on the
+# live chain while deploying, both narrowing the finding above:
+#   1. The hole is the THINKING-ON lane only (the request default). With
+#      chat_template_kwargs {enable_thinking: false} the parser starts in CONTENT, no
+#      reasoning pass runs, and the tag inside an argument was never lost, in any mode.
+#      The case called "thinking-off" in probe 3 below is a text without a reasoning
+#      block parsed with thinking on - the parser's default; the label is about the text.
+#   2. The model itself cannot produce the live case: asked through the API to put the
+#      tag into a tool argument it drops it, stops before it, or writes <|im_start|> in
+#      place of <think>; with thinking on it cites the tag in its reasoning first and
+#      the turn ends without the call. So "reproduced" above means the parser, not an
+#      end-to-end request; after the switch the HTTP canaries are regression checks
+#      and the fix is proven by the tests and by the deployed file.
+
+## Headlines
+1. RELEASE: no change since the fifth pass. v0.35.0rc0 = 6b013f5773; releases/v0.35.0 at
+   the same commit; no rc1 tag. Main at the sweep = 05cf66df29 (2026-12-02 17:02:41 UTC =
+   20:02 MSK), 78 past the tag, 233 past the prod base 70b67cf805. The final is still
+   expected around 12-06.
+2. THE 13 COMMITS (1c063d6e25..05cf66df29), by lane - none on a path the rig runs:
+   - In our lane by title, unreachable in fact: #64621 (FlashInfer GDN prefill route for
+     short batches) and #65510 (ReplaySSM ring trackers in the Mamba page). Section 2.
+   - Attention: #66993 (FlashAttention DiffKV DCP output shape) - the DCP gather only;
+     the rig runs DCP = 1.
+   - ROCm x3: #67704 (GLM-5.2 / DeepSeek-V3.2 AMD MTP drafter), #60294 (gfx950 sparse
+     indexer prefill), #67930 (doc: DSV4.1-Flash adaptive verification on MI300X).
+   - Models / backends: #69436 (MiMo-V2.6 ViT sink), #71226 (Muse Spark on TRT-LLM MoE
+     under MegaMoE), #70345 (Transformers backend, quantized checkpoints), #69078
+     (multimodal image sizes).
+   - Core / CI / frontend: #71302 (Elastic EP Triton experts rebuild), #71330 (CI
+     test_load DP), #71029 (Rust frontend).
+   - Fork-file touches among the 13: none.
+
+## 2. The two in-lane merges, and why they change nothing here
+#64621 "[Perf][GDN] Use FlashInfer's regular prefill route for short batches" (emmericp,
+merged 15:23 UTC; 11 added lines in qwen_gdn_linear_attn.py). What it does: FlashInfer's
+GDN prefill has two routes, chunk-parallel (CP) and regular; under `use_cp="auto"` the
+heuristic took CP for nearly every short prefill chunk at TP >= 2, and CP carries a fixed
+~175 us per call. Per call on GB300 (FlashInfer 0.7.2.post1): auto 190 / 177 / 174 us vs
+regular 32 / 67 / 124 us at 512 / 2048 / 4096 prefill tokens, the other way round from
+8192 up. Now `use_cp=False` below 8192 prefill tokens (a host-side count, no sync) and
+"auto" above; agentic replay of Qwen3.5-397B-A17B TP4, 64 sessions: +2.7 % generation
+throughput.
+   On the rig: the FlashInfer GDN prefill backend is chosen only on capability 90, 100
+   (CUDA >= 13) and 120 (CUDA >= 13) - `_resolve_gdn_prefill_backend`, qwen_gdn_linear_
+   attn.py:209 at main; sm80 falls to "triton". The serving log says so itself:
+   "Using Triton/FLA GDN prefill kernel (requested=auto, head_k_dim=128)" (07:34:23 UTC,
+   qwen_gdn_linear_attn.py:405) and "GDN spec decode kernel: cuda". The 11 lines live in
+   `_forward_flashinfer_prefill`, reached only from the `gdn_prefill_backend ==
+   "flashinfer"` branch. Nothing to take; the Triton/FLA prefill on Ampere has no such
+   switch.
+
+#65510 "[Mamba] Store ReplaySSM ring trackers in the Mamba page for Mamba2 and GDN; put
+the dt ring last" (tomeras91, merged 15:28 UTC; 26 files). What it does: the per-slot
+ring trackers move from side tensors into the page (a sixth `(2,)` int32 state), the fp32
+dt ring goes after the x and B rings so that every 16-byte-sensitive state starts at a
+16-byte boundary without padding, and `state_alignment` / `mamba_state_alignment()` go
+away. All of it under `use_replayssm` / `use_replayssm_trackers`.
+   On the rig: ReplaySSM is off (it needs prefix caching off, the rig runs it on), so
+   `state_alignment` was 1 and `round_up(nbytes, 1) = nbytes` (MambaBase.bind_kv_cache,
+   MambaSpec.state_content_size_bytes at the base) - the page layout is byte for byte the
+   same; `get_replayssm_block_copy_tensors`, removed here, returned an empty list on the
+   rig (it filters on `use_replayssm_trackers`, replayssm_utils.py:95 at the base), so
+   `[*kv_caches, *[]]` and `kv_caches` are the same list; the shapes tuple stays
+   `(conv, ssm)` because `replayssm_buffer_len` is None. The one line in the GDN layer
+   (six-way unpack of the page) is inside the ReplaySSM decode branch. 0 fork files.
+   Nothing to take; it arrives with the rebase.
+
+#66993 "[Bugfix] Fix FlashAttention DiffKV DCP output shape": one expression in the DCP
+   output gather (flash_attn.py: `output.shape[-1]` instead of `self.head_size`). Under
+   DCP only; the rig's `dcp_size` is 1.
+
+## 3. The parser finding (outside main): a literal </think> in a tool argument
+Upstream issue #61206 "[Bug]: Qwen Tool Calling errors - 3 parser issues" (10-12, a
+Qwen3.8-27B NVFP4 deployment, parsers `qwen3_coder` + `qwen3` on 0.29.0; the fifth
+comment landed 12-02 16:08 UTC and reports the same class for the DeepSeek V4.1
+parsers). Problem 1: with reasoning enabled, a literal `<think>...</think>` inside a
+tool parameter value loses its `</think>` before the tool parser sees it. The maintainer
+reproduced it through the serving chain and opened #61217 "[Bugfix][Parser] Forward
+skipped tool spans verbatim in the reasoning pass" - open since 10-12, based on a 10-12
+main, last touched 11-03: 10 added lines in `StreamingParserEngine._on_terminal` (inside
+a skipped tool span under `skip_tool_parsing`, a non-tool terminal is emitted as text)
+plus 141 lines of tests. Not in the prod base: the last change of
+vllm/parser/engine/streaming_parser_engine.py in the base is 11-08 (a docstring hook),
+and main has only a doc stub past the base. Problems 2 (finish_reason `tool_calls` for a
+length-truncated call; #58286 closed unmerged, needs-rebase) and 3 (the ID-less chat
+template loses the call/result order for out-of-order results; a draft is promised) are
+not touched here.
+
+The rig runs `tool-call-parser: qwen3_xml` + `reasoning-parser: qwen3` - the same chain.
+Probe on the prod container (docker exec, python3, the composed parser from
+ParserManager.get_parser, the model tokenizer from /models/qwen38fn-awq-g32; CPU only,
+no request to the server, container restarts 0, HTTP 200 after):
+
+  model output (tool call with a marker inside the argument)   non-streaming parse()      per-token parse_delta()
+  ----------------------------------------------------------------  ------------------------  --------------------------
+  <parameter=text>alpha <think>literal</think> omega             "alpha <think>literal omega"  kept
+  same, with an explicit <think> at the start                      same loss                  kept
+  same, thinking off (no reasoning block at all)                  same loss                  kept
+  <parameter=text>alpha </think> omega                            "alpha  omega"             kept
+  <parameter=text>alpha <think> omega                             kept                       kept
+  control: alpha literal omega                                    kept                       kept
+
+Where it is lost: in the reasoning pass (skip_tool_parsing), and only when the whole
+output is fed in one piece - that pass hands the tool pass
+"...<parameter=text>\nalpha <think>literal omega\n</parameter>...". Fed in deltas the
+marker survives: one token per delta, 7-character chunks, a line per delta, a two-delta
+split before the literal `<think>` or before the literal `</think>` - all keep it; the
+whole text in one delta loses it. So the rule is: the literal `</think>` drops when it
+arrives in the same feed as the real one.
+
+Who is exposed: every path that parses the complete output at once - non-streaming chat
+completions (chat_completion/serving.py:1045), the batch endpoint (batch_serving.py:315)
+and the Responses API, whose finalization reparses the complete output whether or not the
+request streamed (responses/context.py:382, responses/serving.py:1084; the engine's own
+TODO at adapters.py:52 says so). Per-token streaming chat is not exposed. Effect: a call
+is still delivered, with its argument silently changed - a write/edit tool whose text
+contains the closing tag writes the file without it. Rare, but a correctness hole in the
+lane where accuracy has priority.
+
+Content, for completeness: after the real `</think>`, a literal `</think>` in content is
+dropped in both modes, fenced or not ("The tag  closes thinking."; inside a ```xml
+block too), while `<think>` in content stays. That is the known class of 12-02 (the
+think-tag note): wire format, not text; pi's AGENTS.md rule covers it.
+
+Does the rule fix it? Verified in memory, no file touched (probe 3, 20:33-20:36 MSK, after
+the user's "так подожди фиксит это ?"): one process, two arms - the fork's
+StreamingParserEngine._on_terminal as served, then the same method with #61217's ten lines
+inserted at its anchor (before `if transition.skip_in_token_id_mode ...`), patched with
+inspect + exec; a separate python process in the serving container, CPU only. 55 results per
+arm: 11 cases x {non-streaming parse(), per-token parse_delta(), 7-character parse_delta()}
+plus the fork's 22 canary counts (tests/parser/test_parser_canaries.py, thinking off).
+  Arm A (as served) loses the tag in 7 non-streaming cases: the repro, close-tag-only,
+  explicit-open, thinking-off, content-then-call, text-between, real-dup-after-call.
+  Arm B (+ the rule) keeps it in all 7; the other 48 results are identical - both streamings
+  unchanged, the canaries unchanged, the content cases unchanged (a `</think>` in content is
+  still dropped: outside a tool span the rule does not apply, by design).
+The event trace shows the mechanism: in arm A the reasoning pass emits TEXT_CHUNK 'literal'
+then TEXT_CHUNK ' omega\n' - the `</think>` terminal produced no event at all inside the
+skipped span; in arm B TEXT_CHUNK '</think>' is there.
+Not covered by the rule, the same in both arms: in the non-streaming parse, text AFTER a
+tool call is not returned as content ('content-then-call': 'Calling now.' against the
+stream's '\nCalling now.\n\nAfter.'; 'real-dup-after-call': '' against 'Trailer text.').
+Pre-existing, upstream behaviour of the same code; noted, left alone.
+
+Proposed fix (as announced at 20:40 MSK; done the same evening - see the UPDATE in the
+header and runs/parser-skipped-span-20261202.txt): a fork branch
+`jump/feat/parser-skipped-span-markers` in a linked worktree - #61217's rule added to
+the fork's `vllm/parser/engine/streaming_parser_engine.py` right next to the code-fence
+check in `_on_terminal` (the fork's +56 lines live there, so the rule is added to the
+fork's file, not merged over it); canary cases in tests/parser/test_parser_canaries.py
+for non-streaming and streaming: the three lost rows of the table above kept, the real
+`</think>` outside a tool span still closing reasoning, the fenced example unchanged;
+CPU pytest in the worktree; then the 25th-bind launch: the file is bind-mounted, so the
+switch is a restart (3.5-4 min) on the word, with HTTP 200 and the parser canaries on
+the live chain after. No GPU load, no image rebuild.
+
+Done, 21:31-21:41 MSK, as announced: the branch = upstream's PR as it is (its three
+files, +151, the added lines equal to the PR's) plus 153 lines of chain canaries in
+tests/parser/test_parser_canaries.py; on the old engine 9 failed / 174 passed (our 5
+thinking-on whole-output cases + upstream's 4 tests), with the rule 183 passed; the whole
+tests/parser + tests/reasoning on develop and on the branch: failing ids 652 = 652, none
+new; merged --no-ff as 083042a882; relaunch 216 s; HTTP 200; on the deployed file, in the
+serving container, the marker cases replayed through the chain object: thinking on, whole
+output 10/10 lost before -> 10/10 kept after, the other 30 results unchanged; a normal
+tool call PASS in all four lanes. What the "25th-bind launch" above got wrong: the file
+was already one of the launcher's 4 parser binds, so the launcher did not change at all.
+
+## 4. Open PRs and issues - what changed since the sixth pass
+- Tracked: no exits. #71326 (adaptive verification) draft, needs-rebase, u 15:21; #70080
+  open; #70816 open; #71331 / #71077 / #71066 open; #71166 open (u 16:49); #70529,
+  #68569, #69941 open; issue #70730 untouched since 11-30; #71026 closed. #69020
+  (Humming under VLLM_BATCH_INVARIANT) and #67590 (RecoverSSM for Qwen GDN) updated
+  without substance for us.
+- New to the records:
+  - #71343 "[Bugfix] Fix top_k_per_row_decode row ends for (B, 1) seq_lens under MTP"
+    (12-02 16:10 UTC): a real out-of-bounds read in csrc/attention/dsa/topk/top_k_per_row
+    .cu, but the kernel belongs to DSA - its callers are IndexerTopK (DeepSeek) and the
+    AMD QSA path (qwen4_exp/amd/ops/qsa.py:1007 at the base); the NVIDIA QSA indexer,
+    what the rig runs, does not call it. Not ours.
+  - #71355 "[BugFix][SpecDecode] Use MRoPE positions for the draft model in
+    TargetDependentARSpeculator" (12-02 16:44 UTC): MRoPE models under Model Runner V2
+    only - the rig is text-only on MRv1 and runs MTP-4 + ngram, not TDAR. It touches a
+    fork file (target_dependent_ar/speculator.py): rebase note, trivial.
+  - #71314 "[Bugfix][Core] Preserve DFlash draft KV for sparse prefix-cache resume":
+    DFlash lane, parked.
+  - #54912 "[Bugfix] Widen the QSA raw-key ring instead of asserting divisibility" (open
+    since 09-02): the older of the two QSA ring fixes; its capacity half is now #71242.
+    Span 8 here - nothing either way.
+  - #65630 "[Perf][Quantization] Batch the Marlin MoE scale and zero-point conversion
+    over experts" (open since 11-04, u 15:00): load time only, bit-identical output -
+    a 4-layer Qwen3-30B-A3B-shaped AWQ model converts its MoE weights in 0.11-0.27 s
+    instead of 1.14-1.51 s on an RTX 3070 Ti; marlin_utils.py, not a fork file. Not
+    serving speed; would shorten a restart a little if it merges. No action.
+- Searches (GitHub search API, unauthenticated; window: updated after 14:20 UTC): GDN,
+  qwen4_exp / Qwen3.8, QSA / sparse indexer, marlin / Ampere / sm80, mamba /
+  hyperconnection, MTP / spec decode, prefix caching / ngram / pipeline parallel, all
+  PRs created in the window (19); issues naming Qwen3.8 / mamba / GDN updated in the
+  window (2 + 2) and A100 / Ampere / sm80 / CMP since 11-30 (18, the same set as before).
+  About 45 core-API calls of the 60 per hour.
+
+## 5. The fork over the new main
+git merge-tree --write-tree --name-only origin/main ct/jump-develop-2dcf6bc -> tree
+66435a5e84, rc = 1, the same three conflicts as over the tag and over the sixth pass's
+main: fused_moe/experts/marlin_moe.py, qwen4_exp/nvidia/hyperconnection.py,
+qwen4_exp/nvidia/ops/hc.py. Auto-merged: test_qsa_reference.py, envs.py,
+common/qsa_indexer.py, sched/scheduler.py. The 13 new commits add nothing.
+
+## 6. What this pass adds to the rebase notes
+- #64621 and #65510 need nothing on the rig.
+- #71355 touches target_dependent_ar/speculator.py (fork file).
+- #61217, if it merges before the rebase, lands in the same `_on_terminal` region as the
+  fork's code-fence check; the fork's file takes the rule either way (section 3).
+- #65630: nothing to carry by hand.
+
+## 7. Method
+- Workspace /home/givis/Projects/vllm/sweep-20261202c (tools copied from the sixth pass,
+  path changed; fork-files.txt the same 43 names). new13.txt in the record format; 6 of
+  the 13 fall in a lane, 0 touch fork files.
+- The GDN backend fact comes from the serving log (the "Using ... GDN prefill kernel"
+  line), the resolver's capability ladder from main's source.
+- The parser probes ran inside the serving container through docker exec with python3 -
+  the composed parser only, the tokenizer from the mounted model directory; no GPU, no
+  request to the server, nothing written. Second probe localised the loss (the two passes
+  of parse() called separately; seven chunkings of parse_delta()).
+- Read-only on the rig otherwise: the log lines, the container state, HTTP probes.
+
+## Verdict
+Nothing to take from main; no restart reason. Prod stays at main 70b67cf805 + fork
+jump/develop 2dcf6bce70 (the gdn-conv-fp32 build in production since 10:36 MSK today).
+The rebase target is still the v0.35.0 final (about 12-06). New and worth the word: the
+parser fix branch for a literal </think> inside a tool argument (section 3) - a
+correctness hole on the non-streaming and Responses paths, ten lines in a file the
+launcher already bind-mounts.

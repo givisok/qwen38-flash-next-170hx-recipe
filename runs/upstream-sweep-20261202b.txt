@@ -1,0 +1,168 @@
+# Sweep 2026-12-02, sixth pass (sweep time 2026-12-02 14:23-14:45 UTC = 17:23-17:45 MSK;
+# user: "ну че давай еще глянем прилетело ли чего то что нам подходит"). Nothing pulled, prod
+# untouched (main 70b67cf805 + jump/develop 2dcf6bce70, container started 12-02 07:33:12 UTC
+# = 10:33:12 MSK, restarts 0, ERROR-level lines in the log 0 - the two lines a plain "error"
+# grep finds are the known startup pair: the max_model_len warning and the "PP copy engines
+# are not usable: RuntimeError(...)" info line; HTTP 200 at 17:38 MSK; hourly tripwire lines
+# OK, the file's two ALERT lines are still the 11-29 reboot night's; GPUs idle at 44/44/57 W,
+# 28-31 C).
+#
+# ANSWER: Nothing to take today. 50 commits since the fifth pass (main 1c063d6e25), two of
+# them in our lane by title and both inert on the rig's geometry (sections 2-3). The release
+# did not move: releases/v0.35.0 is still at rc0's commit, no rc1 (section 1). The fork over
+# the new main gives the same three known conflicts, nothing new (section 5). One new draft is
+# worth a look when it lands: #71326, adaptive verification for Qwen3.8-Flash-Next - +20-29 %
+# output at concurrency 64-128, within noise at 1 (section 4).
+
+## Headlines
+1. RELEASE: no change since the fifth pass. v0.35.0rc0 = 6b013f5773; branch releases/v0.35.0
+   at the same commit (no cherry-picks yet); no rc1 tag. Main at the sweep = 1c063d6e25
+   (2026-12-02 22:19:11 +08:00 = 17:19 MSK), 65 past the tag, 220 past the prod base
+   70b67cf805 (the fifth pass read 170). The final is still expected around 12-06.
+2. THE 50 COMMITS (bad5bcfc7e..1c063d6e25), by lane - none on a path the rig runs:
+   - In our lane by title, inert in fact: #71242 (QSA raw-key ring capacity to a power of two)
+     and #70838 (Mamba decode state retained on the common block grid). Section 3.
+   - Frontend: #71022, #71061 (top_k and stream_interval only get an upper bound of int64 -
+     -1 stays valid, no client of ours gets a 400), #71191 (Responses API min_tokens),
+     #69357 (offline pooling). Rust frontend x8: #64998, #71243, #71270, #71019, #71095,
+     #71094, #71194, #71252. #70583 (leading space in logprob tokens: Metaspace and
+     Prepend tokenizers, i.e. SentencePiece models; Qwen is ByteLevel - not ours).
+   - KV offload / connectors / bench connectors x7: #66959, #70759, #59573, #69348, #71032,
+     #70936, #70109. No connector here.
+   - Multimodal x7: #71250, #70974, #70985, #71257, #70615, #66820, #71207 (CI). Transformers
+     backend x3: #61276, #70140, #71088. LoRA x2: #71201, #70955.
+   - ROCm x3: #69541, #71056, #67580. XPU x3: #68753, #70488, #70991.
+   - Fused-MoE FP8 configs for other GPUs x2: #69936 (Spark), #66621 (RTX 5090). FlashInfer
+     x2: #71072 (EPLB autotune cache hash), #65192 (PCIe IPC all-reduce error message).
+   - Misc x7: #50677 (benchmark counting), #71319 (blame ignore), #51626
+     (common_broadcastable_dtype, a multimodal helper), #71137 (tracing), #65865 (Kimi
+     recipe), #71237 (AutoRound MXFP8), #70583 (see the frontend line).
+   - Fork-file touches among the 50: common/qsa_indexer.py (#71242) only; over main it
+     auto-merges (section 5).
+
+## 3. The two in-lane merges, and why they change nothing here
+The geometry, from the serving log of the running container (EngineCore 12-02 07:36:21 UTC):
+"kv cache group sizes (1728, 1728, 1728, 1728, 8, 1728)" and "kv lcm block sizes 1728".
+Six KV cache groups; every block is 1728 tokens except the QSA raw-key ring, whose page is
+8 tokens. DCP is 1, MTP has num_speculative_tokens 4, the QSA compress ratio is 4.
+
+#71242 "[Bugfix][Qwen4Exp] Align QSA raw-key ring capacity to a power of two" (peakcrosser7,
+merged 10:35 UTC, issue #54552). What it fixes: the ring must hold compress_ratio +
+num_speculative_tokens rows, and must divide the attention block size. The old capacity was
+round_up(span, compress_ratio), which for K = 5..8 gave 12 and for 13..16 gave 20 - factors
+of 3 and 5 that no power-of-two block size has, so the startup assert fired. Now it is
+next_power_of_2(span), and the QSA backend declares MultipleOf(lcm(compress ratio, ring))
+so the platform aligns a hybrid model's block itself.
+   On the rig: span = 4 + 4 = 8; round_up(8, 4) = 8, next_power_of_2(8) = 8. The ring is 8
+rows before and after (that is the "8" in the log line), 1728 is a multiple of both 8 and 4,
+so the alignment is already satisfied. The prod base carries the old formula
+(common/qsa_indexer.py:859-860 at 70b67cf805) and produces the same number. Nothing to take.
+
+#70838 "[Core][Mamba] Retain decode states at common cache-block boundaries" (SherifWaly and
+NickLucche, merged 13:16 UTC; builds on #67053, which is in the prod base). What it fixes:
+the decode-resume state (the mechanism the fork's turn-resume relies on since the base jump,
+see tests/v1/core/prefix_cache/test_decode_resume_fine_hash_unit.py) was held at the latest
+MAMBA block boundary; when the common scheduler grid is coarser than the Mamba block, that
+boundary is not one attention's completed blocks can reach, so a follow-up turn had no
+decode hit (their case: 384-token recurrent blocks beside 768-token DCP attention blocks,
+cached prefix 832 -> 2304 tokens). Now the state is held at the latest COMMON boundary, a
+third state block is reserved when the grids differ (decode_hold), and superseded states
+retire one boundary earlier.
+   On the rig: attn_block_size * dcp_size = 1728 * 1 = the Mamba block, so decode_hold = 0;
+   round_down(p, 1728) // 1728 - 1 equals p // 1728 - 1, the same index the base computes
+   (_decode_resume_block_idx, single_type_kv_cache_manager.py:2558 at 70b67cf805). The
+   resume point does not move; the
+   only difference would be the previous boundary's state retiring one boundary (one block
+   of 1728) earlier in a reply longer than two blocks. Nothing to take; it arrives with the
+   rebase and the fork's resume tests (block 64, hash unit 16) should pass unchanged there.
+
+## 4. Open PRs and issues - what is new since the fifth pass
+- #71326 "[Qwen4Exp][Spec Decode] Support adaptive verification for Qwen3.8-Flash-Next"
+  (tomasruizt, DRAFT, created 14:15 UTC, label needs-rebase - mergify reports conflicts
+  with main). 9 files (+144/-71), three of them fork files (common/qsa_indexer.py,
+  nvidia/ops/qsa_indexer.py, test_qsa_reference.py); the PLE short-conv backend and the QSA
+  indexer assume uniform decode query lengths today, and AV trims the drafts per request on
+  the device. Claims, measured on 4x H200 (TP4 + EP, FP8 model, prefix caching OFF), MTP K=4:
+  output throughput +29 % at concurrency 64 and +20 % at 128, within noise at 1; GSM8K 0.965
+  -> 0.966; without AV the QSA decode selection is at most 0.6 us slower per call. For the
+  rig: a gain that lives at concurrencies far above the N=8 the aggregate is read at, in a
+  draft that does not merge. Watch; read again when it is rebased and out of draft.
+  #71287 is the same feature for HY4 Flash DFly.
+- #70080 "[Bugfix] causal_conv1d_fn: skip pad_slot_id entries in fwd kernel" (XFDG, open
+  since 11-26, issue #68412). A real kernel-contract bug: the varlen Triton kernel guards
+  the PROGRAM id against pad_slot_id but indexes the state with the LOADED cache index, so a
+  padded entry forms a state pointer one row before the buffer and writes there. On the rig
+  it cannot fire: the GDN metadata builder writes PAD_SLOT_ID only for pure-decode
+  full-CUDA-graph batches (vllm/v1/attention/backends/linear_attn.py:246-277 at develop),
+  and those take causal_conv1d_update, whose guard is by program id; causal_conv1d_fn runs
+  only when the batch has prefills (FN12's mixed prefill chunk), where no padded entry
+  exists. Carries at the rebase (same file as the #52905 lines, the other kernel); a
+  restart for an unreachable path is not worth it.
+- #71331 "[Bugfix][Core] Preserve all layers when splitting packed KV cache groups",
+  #71077 (mixed-page sliding-window layers), issue #71066: packed KV cache planning drops
+  layers when page-size counts are uneven. The rig boots with every layer in six groups -
+  a dropped layer would not survive the first forward - so not hit here; rebase item.
+- #70816 (the other QSA ring fix, "attention block size a multiple of the ring") still open;
+  the capacity half of it is now #71242.
+- #71166 "[Qwen][GDN] Keep fp32 precision in GDN ReplaySSM with an fp32 SSM state":
+  ReplaySSM needs prefix caching off - closed for us, as in the fifth pass.
+- #70529 "[Model][Determinism] Inkling 2: batch invariance on A100, H100 and B200": the
+  generic A100 pins (a Triton persistent matmul replacing cuBLAS at small M) cost 2.89x /
+  2.17x / 1.53x / 1.22x per decode step at c = 1 / 8 / 32 / 64 on A100, and GDN is not
+  covered. Batch invariance on Ampere stays too expensive for serving - the lead stays
+  closed, as on 11-30.
+- #68569 "[Bugfix][Batch Invariance] Make processed logprobs independent of the rest of the
+  batch": under VLLM_BATCH_INVARIANT with --logprobs-mode processed_logprobs only. It
+  documents a fact worth knowing: a greedy request's processed logprobs moved in the last
+  bits when a neighbour had penalties, because the sampler hands the logprob kernel bf16
+  logits in one case and an fp32 copy in the other. Raw logprobs (what the probes read) are
+  not affected; the flag fails closed for GDN anyway.
+- #69941 (skip the K=0 draft forward) is for dynamic-K drafters; not ours.
+- Issue #70730: Qwen3.8-Flash-Next-FP4 on one sm120 card (b12x MoE and linear backends),
+  MTP K=4, two requests in flight -> EngineCore segfault in cudaGraphLaunch; fine without
+  the speculative config. Not our platform or quant (the rig runs MTP-4 + ngram at N=8
+  daily); worth a look if a general MTP fix comes out of it. #71026 (Qwen3.8-27B greedy
+  garbage on sm120) is closed - other model, other platform.
+- RFC #70917 (per-request reproducible inference, SamplingParams(reproducible=True)) and
+  the tracking issue #70948 (FlashInfer batch-invariant kernels) - the determinism lane,
+  reading only.
+- Tracked and unchanged: #71075, #70994 (needs-rebase), #70839 (draft), #71144, #71176,
+  #71224, #71193, #71053, #71192, #67044, #69887, #63361, #66792 all open.
+
+## 5. The fork over the new main
+git merge-tree --write-tree origin/main ct/jump-develop-2dcf6bc (the rig's jump/develop
+2dcf6bce70 pulled as a bundle, tree 35b0ed81cd) -> tree cb3268eaee, rc = 1, the same three
+conflicts the fifth pass found over the tag: fused_moe/experts/marlin_moe.py,
+qwen4_exp/nvidia/hyperconnection.py, qwen4_exp/nvidia/ops/hc.py - all from commits inside
+the rc0 range (#70329's HC restructure and the adjacent marlin insertion). Auto-merged:
+test_qsa_reference.py, envs.py, common/qsa_indexer.py (the fork's draft-metadata edits +
+#58449 + #71242), sched/scheduler.py. The 50 new commits add no conflict.
+
+## 6. What this pass adds to the rebase notes
+- #71242 and #70838 need nothing from us on the rig's geometry; both auto-merge or do not
+  touch fork files.
+- #71061 will not reject a client's top_k = -1 (upper bound only).
+- #70080 is worth carrying when the fork's causal_conv1d.py is rebased: different kernel
+  from the #52905 lines, no interaction.
+
+## 7. Method
+- Workspace /home/givis/Projects/vllm/sweep-20261202b (tools copied from the fifth pass with
+  the path changed). fork-files.txt regenerated from patches/jump-increment-20261129.diff
+  (43 files). new50.txt is the 50 commits in the record format lane.py reads (head =
+  sha, date, title; then the file names); 18 of the 50 fall in a lane, 1 touches a fork
+  file. The record file must be built from `git log --format=... --name-only` by skipping
+  the blank line git prints between the head and the names (a sed on empty lines put the
+  separator one line too early and every record started with a file name).
+- The geometry comes from the serving log, not from the config: `docker logs qwen-intel |
+  grep -iE "kv cache group|lcm block"` - two lines that settle both "inert" verdicts.
+- Searches (GitHub search API, unauthenticated): PRs created today (135, 100 shown) and
+  updated today in the lanes GDN / qwen4_exp / QSA / marlin / MTP / mamba / hyperconnection /
+  prefix caching; issues since 11-30 naming Qwen3.8 / mamba / A100. About 30 core-API calls
+  of the 60 per hour; the search budget is separate (10 per minute).
+- Read-only on the rig: the log lines, the container state, a git bundle of jump/develop.
+
+## Verdict
+Nothing to take; no restart reason. Prod stays at main 70b67cf805 + jump/develop 2dcf6bce70
+(the gdn-conv-fp32 build in production since 10:36 MSK today). The rebase target is still
+the v0.35.0 final (about 12-06). Watch #71326 (adaptive verification) and #70080 (carries
+at the rebase).

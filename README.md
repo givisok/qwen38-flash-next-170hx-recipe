@@ -12,7 +12,7 @@ sm80/Ampere — see [cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx
 | | |
 |---|---|
 | Base | vLLM `main@70b67cf805` (`0.34.1rc1.dev319+g70b67cf805`) |
-| Fork | `jump/develop` @ `2dcf6bce70` = base + 15 feature branches (three carry upstream work: #58449, the #70750 kernel, the #52905 conv fix), published as one diff: [`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff) |
+| Fork | `jump/develop` @ `083042a882` = base + 16 feature branches (four carry upstream work: #58449, the #70750 kernel, the #52905 conv fix, the #61217 parser rule), published as one diff: [`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff) |
 | Image | `vllm-jump-test:70b67cf8` — the nightly of that commit + test imports ([`docker/jump-test.Dockerfile`](docker/jump-test.Dockerfile)) |
 | Config / launcher | [`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml) / [`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) |
 | KV pool | **8,495,773 tokens / 8.10×** (45.11 GiB) — unchanged by the canonical token order; −0.04 % from the fused draft graph |
@@ -35,7 +35,9 @@ kernel on sm80 (§9.15): inside the noise on the step time (≤ ~1 %), run-to-ru
 reproducibility unchanged. Since 10:36 MSK 2026-12-02 the GDN causal conv of
 the decode and MTP path multiplies in fp32 (upstream #52905, §9.16): prompt
 logprobs unchanged (pure prefill is another, fp32 kernel), decode
-deterministic, solo speed flat.
+deterministic, solo speed flat. Since 21:34 MSK the same day a `</think>` quoted
+inside a tool-call argument survives the whole-output parse too (upstream #61217,
+§9.17) — a parser-side change, nothing for the step time.
 
 > **The serving container runs the test image.** Since the switch it is
 > `vllm-jump-test:70b67cf8` — never `docker stop` / `docker rm` it as a "test
@@ -167,20 +169,23 @@ decode-resume fix `#70068` that `v0.34.1rc0` lacks.
 
 **Where it lives.** In the fork repo on CT 101 (the production checkout of the
 old stack is not touched), one branch per feature, merged `--no-ff`:
-`jump/base` is upstream; `jump/develop` @ `2dcf6bce70` is base + 15 feature
-branches (43 files, +4,813/−121), checked out in a second worktree,
+`jump/base` is upstream; `jump/develop` @ `083042a882` is base + 16 feature
+branches (45 files, +5,117/−121), checked out in a second worktree,
 `/root/src/vllm-jump/develop`. Its content on GitHub is one diff:
 **[`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff)**
 (verified 2026-11-29 against the CT 101 tree and the workstation mirror;
 regenerated 2026-11-30 twice — for the canonical token order and for upstream
 #58449 — and 2026-12-01 for the #70750 kernel and 2026-12-02 for the #52905
-conv fix, each time re-checked on a pristine `70b67cf805`; the three patches
-that came from upstream are also kept on their own:
+conv fix and the #61217 parser rule, each time re-checked on a pristine
+`70b67cf805`; the four patches that came from upstream are also kept on their
+own:
 [`patches/upstream-58449-qsa-draft-meta.diff`](patches/upstream-58449-qsa-draft-meta.diff),
 [`patches/upstream-70750-hc-small-m-sm80.diff`](patches/upstream-70750-hc-small-m-sm80.diff)
 — upstream's kernel file verbatim plus our sm80 dispatch and tests — and
 [`patches/upstream-52905-gdn-conv-fp32.diff`](patches/upstream-52905-gdn-conv-fp32.diff)
-— that PR's diff as it is).
+— that PR's diff as it is — and
+[`patches/upstream-61217-parser-skipped-span.diff`](patches/upstream-61217-parser-skipped-span.diff)
+— that PR's diff plus our chain canaries).
 
 **How it serves.** The launcher
 [`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) binds the 25
@@ -208,6 +213,7 @@ rebuilt. The launcher sets `VLLM_PARSER_SKIP_WITHOUT_TOOLS=1` and
 | `qsa-draft-meta` | the MTP drafter updates its QSA side-cache metadata in place instead of rebuilding it on the host | upstream #58449 (§9.14) |
 | `hc-small-m-sm80` | upstream's fused small-M HC up-projection + gate mix dispatched on sm80 for M ≤ 16 | upstream #70750's kernel + our capability-80 dispatch (§9.15) |
 | `gdn-conv-fp32` | the Triton causal conv kernels multiply in fp32 (decode, MTP rows, mixed prefill chunks) | upstream #52905 as it is (§9.16) |
+| `parser-skipped-span` | a non-tool marker inside a skipped tool span (a `</think>` quoted in an argument) is forwarded to the tool pass instead of firing its reasoning transition | upstream #61217 as it is + our chain canaries (§9.17) |
 
 **Not carried — upstream has it now:** sm80 fp8 KV, PLE under PP, prefill
 checkpoints, GDN fusion, PLE staging (`engram-config: {disk_offload: true}`
@@ -673,6 +679,32 @@ as ±15 %.
     a content-independent trace of it (the six windows' prompt token count)
     shows no foreign traffic
     ([`runs/gdn-conv-fp32-trial-20261202.txt`](runs/gdn-conv-fp32-trial-20261202.txt)).
+17. **A hole can be real, narrow, and out of the model's reach — measure all
+    three before the restart** (upstream #61217, in production since 2026-12-02
+    21:34 MSK). The serving chain parses an output with the reasoning pass first
+    and hands a tool call's text to the tool pass as it is; a `</think>` quoted
+    inside that span used to fire its own "absorb the stray closer" transition
+    and vanished before the tool pass saw it — on every whole-output parse
+    (non-streaming chat, the finalization of Responses), while per-token
+    streaming kept it. The sweep found it with a parser probe; the deploy
+    narrowed it twice. (1) It is the thinking-on lane only: with
+    `enable_thinking: false` there is no reasoning pass, and the tag was never
+    lost there — the probe's case called "thinking-off" was a text without a
+    reasoning block, parsed with thinking on. (2) The model itself cannot
+    produce the live case: asked to put the tag into an argument it drops it,
+    stops before it, or writes `<|im_start|>` in place of `<think>` — visible
+    only in a raw completion with `skip_special_tokens: false`; with thinking
+    on it cites the tag in its own reasoning first and the turn dies. So the
+    proof is the tests (red 9 → green 183; `tests/parser` + `tests/reasoning`:
+    failing ids 652 = 652 on develop and on the branch) and the deployed file
+    replayed in the serving container (thinking on, whole output 10/10 lost →
+    kept); the HTTP canaries after the switch are regression checks. What it
+    buys the rig: non-streaming tool calls with thinking on stop losing the
+    tag; pi streams and was never hit — its dead turns are the reasoning-quote
+    class, which this does not touch. Speed: two `sd_bench 8` windows after the
+    relaunch differ by 3–5 % and the before value sits inside; a parser-side
+    change cannot move the step time
+    ([`runs/parser-skipped-span-20261202.txt`](runs/parser-skipped-span-20261202.txt)).
 
 ## 10. Reproducing from scratch (short version)
 
@@ -721,7 +753,7 @@ as ±15 %.
 | 11-29 | GPU trial → **prod switched to `main@70b67cf805`** (tag `prod-mtp4-ngram-jump-20261129`); performance recorded (`runs/perf-20261129.txt`); CT 101 → 72 GiB; host updated to PVE 9.3.1 + kernel `7.0.14-31-z2p-pve` ([`runs/host-update-20261129.txt`](runs/host-update-20261129.txt)) |
 | 11-30 | the run-to-run non-reproducibility found (Marlin MoE token order, upstream #52525) and **fixed in production** — single requests bit-reproducible at −1.7 % solo decode ([`runs/nondeterminism-20261130.txt`](runs/nondeterminism-20261130.txt), [`runs/marlin-order-trial-20261130.txt`](runs/marlin-order-trial-20261130.txt); tag `prod-mtp4-ngram-jump-marlin-order-20261130`); upstream #58449 tried on the user's word and **kept** — the MTP drafter's host-side metadata rebuilds gone, solo decode 230/175/259 tok/s, −4.7 % per verification step ([`runs/qsa-draft-meta-trial-20261130.txt`](runs/qsa-draft-meta-trial-20261130.txt); tag `prod-mtp4-ngram-jump-marlin-order-qsa-draft-meta-20261130`) |
 | 12-01 | Humming MoE measured against Marlin on sm80 at our AWQ-g32 shapes (side container on the serving rig, no downtime) and **not taken**: it runs, but +6 % per layer at M=5 on an idle card (+13 % at production clocks), ±3 % to M=512, +16 % at M=2048, the same 1.355 GiB per layer, 20 s of JIT, and less invariant to batch composition than Marlin with the canonical token order ([`runs/humming-moe-sm80-20261201.txt`](runs/humming-moe-sm80-20261201.txt), harness beside it); upstream sweeps No.3–4: still no v0.34.1 tag, nothing to pull, #70750 merged but its dispatch skips sm80 ([`runs/upstream-sweep-20261130c.txt`](runs/upstream-sweep-20261130c.txt), [`runs/upstream-sweep-20261201.txt`](runs/upstream-sweep-20261201.txt)); the MTP-vs-DFlash-2 consensus recorded ([`runs/spec-decode-web-20261130.txt`](runs/spec-decode-web-20261130.txt)); the #70750 kernel then measured on sm80 in a side container (≈ 1 % of the solo step, accuracy unchanged) and **taken on the user's word** — in production since 20:22 MSK, step time 19.63 → 19.59 ms (inside the noise), acceptance/needles/`differ 0` unchanged, the fork at 14 branches / 24 binds ([`runs/hc-small-m-sm80-20261201.txt`](runs/hc-small-m-sm80-20261201.txt), [`runs/hc-small-m-trial-20261201.txt`](runs/hc-small-m-trial-20261201.txt); tag `prod-mtp4-ngram-jump-marlin-order-qsa-draft-meta-hc-sm80-20261201`); the N=6 profile: the step at 30.2 ms is GPU-bound in the MoE (431 µs per layer at M = 30), the hosts 56–70 % blocked, so host-side leads are downgraded ([`runs/n6-profile-20261201.txt`](runs/n6-profile-20261201.txt)) |
-| 12-02 | sweep No.5: **`v0.35.0rc0` tagged 12-01 21:27 MSK, and 0.34.1 will not exist** — the rebase target is the v0.35.0 final (≈ 12-06; no rc image exists), main +31 with nothing for the rig ([`runs/upstream-sweep-20261202.txt`](runs/upstream-sweep-20261202.txt)); upstream #52905 (the GDN causal conv in fp32, two lines) **taken on the user's word** — in production since 10:36 MSK, prompt logprobs unchanged (pure prefill is another kernel), decode deterministic, acceptance 69.0 → 69.8 %, solo speed flat, the fork at 15 branches / 25 binds ([`runs/gdn-conv-fp32-trial-20261202.txt`](runs/gdn-conv-fp32-trial-20261202.txt)) |
+| 12-02 | sweep No.5: **`v0.35.0rc0` tagged 12-01 21:27 MSK, and 0.34.1 will not exist** — the rebase target is the v0.35.0 final (≈ 12-06; no rc image exists), main +31 with nothing for the rig ([`runs/upstream-sweep-20261202.txt`](runs/upstream-sweep-20261202.txt)); upstream #52905 (the GDN causal conv in fp32, two lines) **taken on the user's word** — in production since 10:36 MSK, prompt logprobs unchanged (pure prefill is another kernel), decode deterministic, acceptance 69.0 → 69.8 %, solo speed flat, the fork at 15 branches / 25 binds ([`runs/gdn-conv-fp32-trial-20261202.txt`](runs/gdn-conv-fp32-trial-20261202.txt)); sweep No.6 (17:25 MSK): main +50, no rc1, nothing for the rig — #71242 (QSA ring capacity) and #70838 (Mamba state on the common grid) are inert on the 1728/8 geometry, the fork over main keeps its three known conflicts; watch #71326 (adaptive verification, draft) ([`runs/upstream-sweep-20261202b.txt`](runs/upstream-sweep-20261202b.txt)); sweep No.7 (20:15 MSK): main +13, no rc1, nothing for the rig — #64621 (FlashInfer GDN prefill route; the rig logs `Triton/FLA GDN prefill kernel`, sm80 never takes FlashInfer) and #65510 (ReplaySSM page layout; ReplaySSM is off) are unreachable; found outside main: the serving chain drops a literal `</think>` inside a tool-call argument on every whole-output parse (non-streaming chat, Responses finalization) while per-token streaming keeps it (upstream #61206 / #61217) — reproduced on the prod build with a parser probe, the fix went in the same evening (next clause) ([`runs/upstream-sweep-20261202c.txt`](runs/upstream-sweep-20261202c.txt)); upstream #61217 (a non-tool marker inside a skipped tool span is forwarded to the tool pass: a `</think>` quoted in a tool-call argument survives the whole-output parse) **taken on the user's word** — in production since 21:34 MSK after a 216 s relaunch, tests red 9 → green 183, `tests/parser` + `tests/reasoning`: failing ids 652 = 652 on develop and on the branch, the deployed file replayed in the serving container (thinking on, whole output 10/10 lost → kept), speed unchanged, the fork at 16 branches / the same 25 binds; two refinements: the hole is the thinking-on lane only, and the model itself cannot emit the tag into an argument, so the live canaries are regression checks; pi's AGENTS.md think-tag rule narrowed, not removed ([`runs/parser-skipped-span-20261202.txt`](runs/parser-skipped-span-20261202.txt); tag `prod-mtp4-ngram-jump-marlin-order-qsa-draft-meta-hc-sm80-gdn-conv-fp32-parser-markers-20261202`) |
 
 Prod tags of this repo (`prod-<lane>-<date>`, annotated) mark what served
 when. The 2026-11-28 production (the rollback stack) has no tag of its own;

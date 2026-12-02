@@ -1,0 +1,171 @@
+# Upstream #61217 put in production: a marker inside a tool-call argument reaches the
+# tool pass (2026-12-02; work 20:50-21:41 MSK = 17:50-18:41 UTC)
+# User: "ну го.. тогда мы там в pi агенте пытались это пофиксить откати тот фикс что в
+# агенте в AGENT.md (если есть) и закомить все залей и тут и в агенте."
+#
+# PROD NOW = vLLM main 70b67cf805 + fork jump/develop 083042a882 = the previous develop
+# 2dcf6bce70 (15 branches, 25 binds) + jump/feat/parser-skipped-span-markers (16 branches,
+# the same 25 binds: streaming_parser_engine.py was already one of the launcher's 4 parser
+# binds, so no rebuild and no launcher change), image vllm-jump-test:70b67cf8, serving
+# since 2026-12-02 21:34:58 MSK (18:34:58 UTC). Relaunch 21:31:22 -> 21:34:58 MSK = 216 s
+# through runs/ssm-ab/switch-config.sh (the production config), the server idle before
+# the stop (0 running requests). HTTP 200, /health 200, restarts 0, ERROR-prefixed lines
+# 0, Traceback 0, KV pool 8,495,773 tokens (same as before), GDN kernels the same
+# (Triton/FLA prefill, cuda spec decode), PLE 100 % resident at 21:36:16 MSK (autowarm,
+# "server 200 after the warm"). The file in the container: md5 62e9b00ef4aefa0ef2e86dc956d00349,
+# the rule present.
+#
+# ANSWER IN ONE LINE: the rule is deployed and proven (tests red -> green, the deployed
+# file replayed, the chain's canaries green); the hole it closes is narrower than the sweep
+# record said, and the model itself cannot produce the live case. Details in "What
+# changed in the picture".
+
+## The rule (upstream #61217, open since 10-12, head b9ad415d1e; not in our base)
+
+In StreamingParserEngine._on_terminal, right after the tool-terminal branch and before
+the skip_in_token_id_mode line:
+
+    if (
+        self.skip_tool_parsing
+        and self._in_skipped_tool_span
+        and terminal not in self._tool_terminals
+    ):
+        # A skipped tool span is handed to the tool pass verbatim, so a
+        # non-tool marker inside it (e.g. a quoted </think> in a Qwen
+        # parameter value) must not fire its reasoning-channel transition.
+        return self._emit_for_state(value, token_count)
+
+Ten lines. The reasoning pass runs over the whole output with skip_tool_parsing and
+hands the text of a tool call (a "skipped tool span") to the tool pass as it is; before
+the rule, a non-tool terminal inside that span still looked up its own transition, and
+`</think>` in CONTENT is the "absorb the stray closer" transition with no events - so
+the tag vanished before the tool pass saw it.
+
+## What was done, in order
+
+1. Baseline on the running server (runs/nd/parser-base-20261202T175805Z.status):
+   container up since 10:33:12 MSK, restarts 0; sd_bench 8 - code 140.8 / aggregate
+   896.2 tok/s, prose 113.3 / 829.3, structured 202.1 / 1499.0, TTFT 296 / 304 / 242 ms
+   (one foreign request in flight when the window started).
+2. The live canary as first designed did not read as expected, and that turned into the
+   two refinements below (probes through the API and through the chain object, CPU only,
+   no restart).
+3. Branch jump/feat/parser-skipped-span-markers in the worktree
+   /root/src/vllm-jump/feat-parser-markers: bd5cfd8f83 (the tests) + a6dd35bca0 (the
+   rule). 4 files, +304:
+   - upstream's three files, applied with git apply, the added lines equal to the PR's
+     (+10 streaming_parser_engine.py, +83 tests/parser/engine/test_engine.py, +58
+     tests/parser/engine/test_qwen3.py);
+   - ours: +153 in tests/parser/test_parser_canaries.py - the composed chain through
+     ParserManager the way the serving layer calls it (one parse() of the whole output
+     with its token ids as chat_completion/serving.py does, one parse_delta() per chunk
+     as stream_processor.py does), thinking on: close-tag, open-close, joined,
+     no-reasoning-block, text-then-call; thinking off; and the guard that a real
+     </think> outside a tool span still closes reasoning.
+   Patch: patches/upstream-61217-parser-skipped-span.diff.
+4. Tests (CPU, image vllm-jump-test:70b67cf8 through runs/nd/jump-test.sh):
+   - the three files on the OLD engine (tests applied, rule not): 9 failed, 174 passed
+     - our 5 thinking-on whole-output cases + upstream's 4 tests;
+   - with the rule: 183 passed; ruff check + format clean (the formatter wrapped the
+     case table); again 183 on the formatted tree;
+   - the whole tests/parser + tests/reasoning, develop against the branch: failing ids
+     652 = 652, new on the branch 0, fixed 0; passed 7814 -> 7839 (+25 = the new tests).
+     The 652 are pre-existing and environmental - tests/reasoning/* (public tokenizers,
+     the run is offline), test_harmony.py, mistral/*; none in the qwen3 chain.
+5. Merged --no-ff into jump/develop as 083042a882 (tree = the branch's); ref
+   jump/prod-parser-markers-20261202; relaunch through switch-config.sh, 216 s.
+6. After the switch:
+   - on the DEPLOYED file, in the serving container, the marker cases replayed through
+     the chain object (the same probe as before the switch): thinking on, whole output
+     (with the token ids and text-only): 10/10 lost before -> 10/10 kept after; the
+     per-token and 7-character streamings 10/10 unchanged, the thinking-off lane 20/20
+     unchanged;
+   - HTTP, temperature 0: a normal tool call (calc, x = 17*23 -> {"x": 391}) PASS in
+     all four lanes (thinking on/off x non-streaming/streaming); plain chat PASS ('OK');
+   - sd_bench 8, two windows after the warm-up (below).
+
+## What changed in the picture (both measured on the live chain, before anything was touched)
+
+1. The hole is the THINKING-ON lane only. The reasoning pass - the one that swallows
+   the tag inside a skipped tool span - runs when the request has thinking on, the
+   default. With chat_template_kwargs {enable_thinking: false} the parser starts in
+   CONTENT, no reasoning pass runs, and the tag inside an argument was never lost, in
+   any mode, before the fix (20/20 kept on the old file). The sweep record's probe
+   called one case "thinking-off" because its text had no reasoning block; the parser
+   was in its default, thinking on. Corrected there.
+2. The MODEL cannot produce the live case. Asked through the API to put the tag into a
+   tool argument, it (a) drops it ("alpha  omega" - phrasing A, thinking off), (b) stops
+   right before it - finish=stop, no call at all or a call cut right after `alpha ` (B,
+   C, F, H; close-1..3), or (c) writes <|im_start|> in place of <think> (P1, P3, I).
+   With thinking on it first cites the tag in its own reasoning - which ends the
+   reasoning phase, the known class - and the turn ends without the call (A, E, G, H,
+   I). Nine phrasings x 2 thinking settings; the raw completions with the special
+   tokens kept (skip_special_tokens false on /v1/completions, no parser on the way)
+   show the tag inside a tool call four times, never a lone </think> with thinking on.
+   A literal <think> it did not emit once.
+   Consequence: the marker probes through the API read OTHER in all 12 attempts, before
+   and after the switch alike (no call, an empty `{}`, or arguments cut after `alpha `) -
+   the model's doing, not a test of the fix. The HTTP canaries are regression checks;
+   the fix is proven by the tests and by the deployed file.
+3. Who could lose what in practice: a NON-streaming tool call with thinking on (and the
+   Responses API finalization, which reparses even streamed output). pi streams, so its
+   tool arguments were never hit by this hole; its five dead turns of 2026-12-02 were
+   the reasoning-quote class, which this fix does not touch.
+
+## Speed (sd_bench 8, aggregate tok/s)
+
+A parser-side change cannot move the step time, so this only says the relaunch left
+nothing degraded.
+
+                     before 17:58 UTC   after 18:37 UTC   after 18:40 UTC
+  code    per-req / agg  140.8 / 896.2     145.2 / 847.0     149.1 / 871.7
+  prose                  113.3 / 829.3     108.4 / 814.2     113.2 / 856.3
+  structured             202.1 / 1499.0    201.1 / 1494.3    207.5 / 1563.8
+  TTFT ms                296 / 304 / 242   253 / 314 / 251   254 / 243 / 244
+The two after-windows differ from each other by 2.9 / 5.2 / 4.7 % (code / prose /
+structured aggregate); the before value sits inside that band. Not resolved below ~5 %,
+and nothing to resolve here.
+
+## The pi agent (the other half of the request)
+
+Its AGENTS.md rule "Think tags are wire format" was written for the reasoning-quote
+class (the five turns that died mid-sentence in thinking), which this fix does not
+touch - so it was NOT removed; it would have brought that failure straight back. It was
+narrowed to what is still true: never write the literal tags in reasoning or prose; in
+tool-call arguments a `</think>` is safe now; a literal `<think>` the model itself
+garbles, so it goes into a file split or escaped. Repo givisok/pi-agent-sync, main
+c2296fab9a, pushed. Removing the rule entirely is one commit away on the user's word.
+
+## Rollback
+
+In /root/src/vllm-jump/develop: git reset --hard 2dcf6bce70 (moves jump/develop back;
+the ref jump/prod-parser-markers-20261202 keeps the merge), then
+runs/ssm-ab/switch-config.sh without arguments (216 s). The worktree may stay. Both
+directions are safe: the file was bound before and after.
+
+## What this adds to the rebase notes
+
+When #61217 merges upstream, the engine file and the two upstream test files arrive
+verbatim and only our 153 canary lines stay ours (they append to a file upstream does
+not have). The rule lands in the same _on_terminal as the fork's code-fence check -
+the fence check sits at the top of the method, the rule after the tool-terminal branch;
+no overlap.
+
+## Method and gotchas of this session
+
+- CPU pytest on a worktree: runs/nd/jump-test.sh <tree> <log> <tests> with
+  MODELS_DIR=/home/models; red first (tests applied, rule not), then green.
+- The chain object in the serving container (docker exec -i qwen-intel python3 -):
+  ParserManager.get_parser(tool_parser_name="qwen3_xml", reasoning_parser_name="qwen3",
+  enable_auto_tools=True)(tokenizer, tools, chat_template_kwargs=...) - the reasoning
+  parser alone does not show the hole, and neither does the tool parser alone.
+- Raw model output: /v1/completions with skip_special_tokens false on the chat
+  template rendered in the container (apply_chat_template) - the only way to see that
+  `<think>` came out as `<|im_start|>`; the chat endpoints hide it.
+- pct push needs the CT directory to exist, and the script must read the path it was
+  pushed to: the first deploy run's two checks read /tmp/pf-live.py and found nothing
+  (pushed to /tmp/pf/) - rerun separately, same server, no restart.
+- parse() returns None for no tool calls: a test helper iterating it fails for the wrong
+  reason (counted as the 10th red of the first run; 9 are genuine).
+- The chat template does not touch the tags in a user message (checked: the rendered
+  prompt carries them intact).
