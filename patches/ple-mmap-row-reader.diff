@@ -1,8 +1,8 @@
 diff --git a/tests/models/qwen4_exp/test_ple.py b/tests/models/qwen4_exp/test_ple.py
-index 956fd311f6..37a6bd5d47 100644
+index 956fd311f6..b3f220c9fa 100644
 --- a/tests/models/qwen4_exp/test_ple.py
 +++ b/tests/models/qwen4_exp/test_ple.py
-@@ -1,8 +1,11 @@
+@@ -1,8 +1,10 @@
  # SPDX-License-Identifier: Apache-2.0
  # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
  
@@ -10,11 +10,10 @@ index 956fd311f6..37a6bd5d47 100644
  import logging
  import os
 +import struct
-+import time
  from dataclasses import dataclass
  from itertools import accumulate
  from pathlib import Path
-@@ -1562,6 +1565,328 @@ def test_disk_offload_fails_closed_on_truncation_and_reload(
+@@ -1562,6 +1564,246 @@ def test_disk_offload_fails_closed_on_truncation_and_reload(
          module.load_weights([("ngram_embedding.shard_0.weight", torch.zeros(6, 32))])
  
  
@@ -235,88 +234,6 @@ index 956fd311f6..37a6bd5d47 100644
 +    assert scans == [1061.0, 2011.0]
 +
 +
-+def test_disk_offload_maps_the_pages_once_the_cache_is_resident(
-+    monkeypatch, tmp_path
-+) -> None:
-+    """The first check that finds every page in the cache maps them, once."""
-+    path = tmp_path / "model.safetensors"
-+    _save_ple_checkpoint(path, "bf16")
-+    module = _make_ple_from_checkpoint(monkeypatch, path, "bf16", disk_offload=True)
-+    embedding = module.ngram_embedding
-+    mapped = []
-+    state = {"resident": False}
-+    monkeypatch.setattr(embedding, "_map_pages", lambda: mapped.append(1))
-+    monkeypatch.setattr(embedding, "_all_resident", lambda: state["resident"])
-+    embedding.copy_ids_to_host(torch.tensor([[0, 1]]))
-+
-+    def stage_after_scan(resident: bool) -> None:
-+        state["resident"] = resident
-+        embedding._scanned = 0.0  # the next step looks again
-+        embedding.stage_rows(1)
-+
-+    stage_after_scan(False)
-+    assert mapped == [] and embedding._populated is False
-+    stage_after_scan(True)
-+    deadline = time.monotonic() + 5.0
-+    while not mapped and time.monotonic() < deadline:
-+        time.sleep(0.01)
-+    assert mapped == [1] and embedding._populated is True
-+    stage_after_scan(True)  # still resident: nothing to map a second time
-+    assert mapped == [1]
-+    stage_after_scan(False)  # pages left the cache: they get mapped again later
-+    assert embedding._populated is False
-+    stage_after_scan(True)
-+    deadline = time.monotonic() + 5.0
-+    while len(mapped) < 2 and time.monotonic() < deadline:
-+        time.sleep(0.01)
-+    assert mapped == [1, 1]
-+
-+
-+class _View:
-+    """Stands in for a mapped file: records the windows _touch_pages reads."""
-+
-+    def __init__(self, size: int) -> None:
-+        self.size = size
-+        self.windows: list[slice] = []
-+
-+    def __getitem__(self, window: slice) -> "_View":
-+        self.windows.append(window)
-+        return self
-+
-+    def max(self) -> int:
-+        return 0
-+
-+
-+def test_disk_offload_page_mapping_reads_every_fault_around_window(
-+    monkeypatch,
-+) -> None:
-+    """One byte is read per fault-around window of a mapped file, in chunks."""
-+    monkeypatch.setattr(nvidia_ngram_embedding_module, "_MAP_CHUNK_BYTES", 4096)
-+    monkeypatch.setattr(nvidia_ngram_embedding_module, "_FAULT_AROUND_BYTES", 64)
-+    view = _View(200_000)
-+    nvidia_ngram_embedding_module._touch_pages(view)
-+    touched = set()
-+    for window in view.windows:
-+        assert window.step == 64 and window.stop - window.start == 4096
-+        touched.update(range(window.start, min(window.stop, view.size), 64))
-+    assert touched == set(range(0, view.size, 64))
-+
-+
-+def test_disk_offload_page_mapping_covers_every_shard_file(
-+    monkeypatch, tmp_path
-+) -> None:
-+    """_map_pages hands every mapped shard file to the page reader."""
-+    path = tmp_path / "model.safetensors"
-+    _save_ple_checkpoint(path, "bf16")
-+    module = _make_ple_from_checkpoint(monkeypatch, path, "bf16", disk_offload=True)
-+    embedding = module.ngram_embedding
-+    seen = []
-+    monkeypatch.setattr(nvidia_ngram_embedding_module, "_touch_pages", seen.append)
-+    embedding._map_pages()
-+    assert [v.size for v in seen] == [len(m) for m, _, _ in embedding._maps.values()]
-+    assert [v.dtype.name for v in seen] == ["uint8"] * len(seen)
-+
-+
 +def test_disk_offload_cold_rows_are_advised_before_the_reads(
 +    monkeypatch, tmp_path
 +) -> None:
@@ -344,10 +261,10 @@ index 956fd311f6..37a6bd5d47 100644
  @pytest.mark.parametrize("rank", [0, 1])
  def test_host_memory_ple_stages_owned_rows(
 diff --git a/vllm/models/qwen4_exp/nvidia/ngram_embedding.py b/vllm/models/qwen4_exp/nvidia/ngram_embedding.py
-index 2229036a2c..d9bee557cb 100644
+index 2229036a2c..3f9a3a3fb2 100644
 --- a/vllm/models/qwen4_exp/nvidia/ngram_embedding.py
 +++ b/vllm/models/qwen4_exp/nvidia/ngram_embedding.py
-@@ -2,10 +2,15 @@
+@@ -2,10 +2,14 @@
  # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
  """Qwen4Exp n-gram embeddings with device, host, disk and peer storage."""
  
@@ -355,7 +272,6 @@ index 2229036a2c..d9bee557cb 100644
 +import functools
  import mmap
  import os
-+import threading
 +import time
  from collections.abc import Iterable
  
@@ -363,7 +279,7 @@ index 2229036a2c..d9bee557cb 100644
  import torch
  from torch import nn
  from transformers import Qwen4ExpTextConfig
-@@ -70,6 +75,57 @@ def _maps_entry(ptr: int) -> tuple[str, int]:
+@@ -70,6 +74,43 @@ def _maps_entry(ptr: int) -> tuple[str, int]:
      return "", 0
  
  
@@ -379,14 +295,6 @@ index 2229036a2c..d9bee557cb 100644
 +_RESIDENCY_SAMPLE_PAGES = 256
 +_RESIDENT_SCAN_SECONDS = 60.0
 +_COLD_SCAN_SECONDS = 10.0
-+
-+# A page costs a minor fault on its first touch through the mapping, about as
-+# much as the read of a row it replaces; so once every page is in the cache the
-+# reader touches them all in the background, one byte per fault-around window
-+# (the kernel maps the whole window on that fault), in chunks that let the main
-+# thread in between.  About two seconds and 100 MB of page tables for the table.
-+_MAP_CHUNK_BYTES = 8 << 20
-+_FAULT_AROUND_BYTES = 65536
 +
 +
 +def _map_shard(fd: int) -> tuple[mmap.mmap, int, int]:
@@ -412,16 +320,10 @@ index 2229036a2c..d9bee557cb 100644
 +    return bool(np.all(vector & 1))
 +
 +
-+def _touch_pages(view: np.ndarray) -> None:
-+    """Read one byte per fault-around window of a mapped file."""
-+    for start in range(0, view.size, _MAP_CHUNK_BYTES):
-+        view[start : start + _MAP_CHUNK_BYTES : _FAULT_AROUND_BYTES].max()
-+
-+
  class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
      """PLE rows read on the host from the checkpoint shard files.
  
-@@ -88,7 +144,17 @@ class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
+@@ -88,7 +129,16 @@ class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
          self._shard_size = 0
          self._bound = False
          self._fds: dict[str, int] = {}
@@ -436,11 +338,10 @@ index 2229036a2c..d9bee557cb 100644
 +        self._row_base: dict[str, np.ndarray] = {}
 +        self._resident = False
 +        self._scanned = 0.0
-+        self._populated = False
  
      def allocate_embedding_weight(
          self,
-@@ -131,7 +197,9 @@ class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
+@@ -131,7 +181,9 @@ class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
                  raise ValueError(
                      f"PLE {name} shards cover {rows} of {self.org_vocab_size} rows"
                  )
@@ -451,7 +352,7 @@ index 2229036a2c..d9bee557cb 100644
              for index, shard in shards.items():
                  # The loader hands over mmap views, so find their files here.
                  path, offset = _maps_entry(shard.data_ptr())
-@@ -142,10 +210,59 @@ class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
+@@ -142,10 +194,58 @@ class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
                      )
                  if path not in self._fds:
                      self._fds[path] = os.open(path, os.O_RDONLY)
@@ -463,7 +364,6 @@ index 2229036a2c..d9bee557cb 100644
          self._shards.clear()
          self._bound = True
 +        self._scanned, self._resident = time.monotonic(), self._all_resident()
-+        self._after_scan(self._resident)
 +
 +    def _bind_extents(
 +        self,
@@ -511,7 +411,7 @@ index 2229036a2c..d9bee557cb 100644
  
      def _gather_host_rows(self, ids: torch.Tensor) -> None:
          num_tokens = ids.shape[0]
-@@ -153,46 +270,99 @@ class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
+@@ -153,46 +253,81 @@ class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
              for _, host in self._planes.values():
                  host[:num_tokens].view(torch.uint8).zero_()
              return
@@ -543,21 +443,6 @@ index 2229036a2c..d9bee557cb 100644
 +                ):
 +                    return False
 +        return True
-+
-+    def _after_scan(self, resident: bool) -> None:
-+        """Once every page is in the cache, map them all in the background."""
-+        if not resident:
-+            self._populated = False
-+        elif not self._populated:
-+            self._populated = True
-+            threading.Thread(
-+                target=self._map_pages, name="ple-map-pages", daemon=True
-+            ).start()
-+
-+    def _map_pages(self) -> None:
-+        """Touch every fault-around window of the shard files."""
-+        for mapping, _, _ in self._maps.values():
-+            _touch_pages(np.frombuffer(mapping, dtype=np.uint8))
  
      def _read_rows(
          self,
@@ -572,10 +457,7 @@ index 2229036a2c..d9bee557cb 100644
 +        now = time.monotonic()
 +        after = _RESIDENT_SCAN_SECONDS if self._resident else _COLD_SCAN_SECONDS
 +        if now - self._scanned > after:
-+            self._scanned, resident = now, self._all_resident()
-+            if resident != self._resident:
-+                self._after_scan(resident)
-+            self._resident = resident
++            self._scanned, self._resident = now, self._all_resident()
          fds, bases = self._sources[name]
          page, row_bytes = mmap.PAGESIZE, rows.shape[1]
 -        start = bases[shard] + local * row_bytes

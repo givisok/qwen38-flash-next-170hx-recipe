@@ -1,12 +1,12 @@
 # L1: the PLE disk-offload reader gathers its rows from mappings of the shard
-# files (2026-12-03; work 12:42-18:25 MSK = 09:42-15:25 UTC)
+# files (2026-12-03; work 12:42-18:35 MSK = 09:42-15:35 UTC)
 # User: "да делаем." on lever L1 of runs/mixed-step-profile-20261203.txt (section 7);
 # after the first version's gates: "давай посмотрим что там еще есть и может быть
 # как то можно пофиксить чтоб декод не падал" (15:00 MSK) -> section 5: the decode
 # autopsy and reader v2; "делаем v3" (17:31 MSK) -> section 12: v3 in production
 # for 35 minutes and back.
 #
-# STATE AT WRITING (18:25 MSK): PROD = vLLM main 70b67cf805 + fork jump/develop
+# STATE AT WRITING (18:35 MSK): PROD = vLLM main 70b67cf805 + fork jump/develop
 # a568ed1007 = reader v2 (17 branches incl. it, 26 binds), serving since
 # 18:12:35 MSK (15:12:35 UTC) after the rollback of reader v3, restarts 0,
 # HTTP 200, ERROR-prefixed lines 0, KV pool 8,495,773 tokens (same as before).
@@ -18,7 +18,8 @@
 # never-read text prefill at the warm speed and its prefill numerics are
 # bit-identical to v2's, but decode did not gain and that boot's greedy texts
 # differed where every other boot agrees (section 12) -> rolled back by the
-# announced rule. v3 stays on the branch.
+# announced rule; taken off the branch on the user's word at 18:32 MSK (the
+# branch is reader v2's head again).
 #
 # ANSWER IN ONE LINE: prefill got what the profile promised - real-text cold
 # prefill -27 % (139K tokens 10.6 -> 7.7 s), a 139K storm beside decoders -17...-21 %,
@@ -32,7 +33,8 @@
 # as the old read, and new text is all first touches. Reader v3 maps the pages
 # in the background and did remove that penalty (never-read text 7.40 s against
 # 7.86-8.63 s), but its boot answered differently in three of four greedy tasks
-# and in the needle's negative control, so it is back on the branch (section 12).
+# and in the needle's negative control, so it is out: rolled back, and off
+# the branch since 18:32 MSK (section 12).
 
 ## 1. What changed (vllm/models/qwen4_exp/nvidia/ngram_embedding.py, not a fork file before)
 Qwen4ExpPLEDiskOffloadEmbedding, the disk-offload PLE reader (engram-config
@@ -374,7 +376,7 @@ model, both read off the same window:
   nobody has read in this process the gain is about a quarter of that.
   madvise(MADV_POPULATE_READ) fails here with EINVAL on these mappings.
 
-## 11. Reader v3 (branch head bd30a07970; in production 17:34-18:09 MSK, section 12)
+## 11. Reader v3 (bd30a07970, no longer on the branch; in production 17:34-18:09 MSK, section 12)
 v2 plus: once a check finds every page in the cache, a daemon thread touches
 one byte per 64 KB of every shard file (8 MB chunks, so the main thread gets
 the GIL between them): 1.9-2.0 s on one core, +98 MB of page tables (the CT
@@ -456,9 +458,16 @@ reference proves it for prefill - so timing is what is left: the staging is
 faster and the pipeline's step pattern may change with it), and why its first
 long prefills after needle_1m took 70 % longer (22.77 / 14.32 / 20.89 s; 12.44 s
 seven minutes later; 12.42 s in the control at the same point).
-v3 stays on the branch (bd30a07970; the merge a724d4ca1d is in develop's
-reflog). To try it again: deploy, run the greedy texts cold, and take a py-spy
-capture of the first long prefill after a 1M request.
+On the user's word ("v3 наверное не надо если он косячит убери его", 18:32 MSK)
+v3 is off the branch: jump/feat/ple-mmap-reader is reset to reader v2's head
+2d80253d68 (the file production runs, checksum c1b0ca2ba9ea56b9), its two v3
+commits (6d8704a7cf tests, bd30a07970 reader) are on no branch, and
+patches/ple-mmap-row-reader.diff is v2's diff again (518 lines, applies clean
+on pristine 70b67cf805). No restart: production was on v2 already. v3's code
+is kept only as evidence here (runs/ple-mmap-20261203/{reader-v3.diff,
+ngram_embedding.v3.py}). If it is ever wanted again: apply that diff or
+cherry-pick the two commits from the reflog, deploy, run the greedy texts cold,
+and take a py-spy capture of the first long prefill after a 1M request.
 Files: runs/ple-mmap-20261203/{arms-v3/, rollback/, pte/, refs/, gates-v3.log,
   switch-v3.status, autowarm-v3.log, commits-v3.txt, container-v3.txt,
   ttft-v3-remeasure.out, decode/walk-check.out}; scripts/{ttft_draw.py,
@@ -473,7 +482,7 @@ reader, and none of v1's costs. The first-touch finding (section 10) caps that
 at "repeats" until the pages are mapped: v3 does that in the background and
 removed the penalty on never-read text (7.40 s against 7.86-8.63 s), but brought
 no decode gain and its one boot answered differently in three of four greedy
-tasks and the needle's control, so it is back on the branch (section 12); v2
+tasks and the needle's control, so it is out of the build (section 12); v2
 maps most of the table by traffic within minutes anyway. The structured-at-N=8
 number of sd_bench is a coin flip between two greedy continuations, on every
 build, and the greedy texts are not boot-stable either (sql). Next levers:
