@@ -1,0 +1,137 @@
+# Sweep 2026-12-03, ninth pass (sweep time 16:36-16:52 UTC = 19:36-19:52 MSK;
+# user: "Посмотри что то новое появилось в main может быть нам что то будет интересно").
+# Nothing pulled, prod untouched (main 70b67cf805 + jump/develop a568ed1007 = reader v2,
+# serving since 18:12:35 MSK, HTTP 200, restarts 0). Read-only: one `git fetch` in the
+# workstation blobless clone (/home/givis/Projects/vllm/rebase-rc0/upstream.git), no CT101 job.
+#
+# ANSWER: Nothing to take from main. 40 commits since the eighth pass (main d5e91d72bc ->
+# 302831b2da), and NOT ONE of them touches any of the fork's 47 files - no new conflict,
+# nothing to carry. The single merge in a lane the rig runs is the exact Triton top-k/top-p
+# sampler (#66792, tracked since the eighth pass), and it is NOT inert here: the agent traffic
+# samples. pi's qwen3.8 profile sends top_p 0.95 / top_k 20 (thinking-off: 0.7 / 0.8 / top_k 20)
+# and the model's generation_config defaults to top_k 20 / top_p 0.95, and with MTP the
+# verification rows go through this native masking kernel on every decode step; only the
+# greedy gates (temp 0) bypass it. So the merge matters to the rig's hot path - it is just not
+# in the build: prod = 70b67cf805 (11-28), #66792 merged 12-03, the release is frozen
+# (still v0.35.0rc0 = 6b013f5773, final ~12-06, main 161 past the tag), so it is in neither the
+# image nor the ~12-06 rebase target; it arrives at a later main rebase or as a cherry-pick.
+# What it would change: 65-70 % less kernel time on A100-class (the old kernel is Qrita
+# pivot/Gaussian truncation, approximate; the new one is exact - exactly k, exact top-p mass,
+# ties by the lowest token id) and a small step-time gain the host-bound step may hide.
+# 12-03 07:30 UTC) four NEW items sit on our path, all open, none mergeable now:
+# #71553/#71544 prefill lane RFC + draft (prefill beside decode on a side thread - the
+# mixed-step pain, but a big feature and our bottleneck is host), #71605 Mamba resume-state
+# LRU protection (hybrid + prefix caching; our pool is rarely full), #71617 two-slot Mamba
+# spec state (no model sets it yet) and #69160 GDN MTP state-store deferral (our lane, but
+# stacked on #61434). Watch, do not take.
+
+## 1. Heads and counts
+- main at the sweep = 302831b2da (12-03 18:52:24 MSK, "[CI] Allow time for cold MoE kernel
+  compilation" #71601), 316 past the prod base 70b67cf805, 161 past the tag.
+- releases/v0.35.0 = 6b013f5773 unchanged (12-01 21:27:20 MSK = v0.35.0rc0). No rc1, no final.
+- Eighth pass saw main d5e91d72bc (12-03 10:17:39 MSK); the window is +40 commits.
+
+## 2. The 40 commits (d5e91d72bc..302831b2da), by lane - none on a path the rig runs
+- Rust frontend x9: #71039 (video markers), #71279 (transfer params on /v1/messages),
+  #71337 (User-Agent), #71533 (SpecialToken -> MarkerToken rename), #71481 (join workers),
+  #71595 (top_k -1), #71578 (Qwen3 Coder wrappers by token identity), #71596 (KVCR metrics),
+  #71597 (DS V3.2 reasoning). The rig uses the Python frontend.
+- CI / XPU / build x7: #70828, #71266, #70858, #68396 (PP-equivalence inductor determinism),
+  #71579, #70957, #71601.
+- KV offload / connectors / NIXL x7: #71513, #70052, #70637, #71498, #67535, #69369
+  (NIXL Mamba/SSM hybrids under PP - NIXL is not used here), #63353.
+- Other models x5: #71333 Nemotron batch-sharded sampling, #71190 Inkling2 KV loop warning,
+  #71535 DiffusionGemma normalize, #67585 Alpamayo 2 Edge, #69422 Gemma4 logit-row attention.
+- MoE kernels / quant x4: #70564 (FlashInfer CuTeDSL megakernels over the EP group - EP=1
+  here), #66562 (SM100 Triton fallback bound), #69179 (ROCm AITER), #71570 (compressed-tensors
+  MXFP4 -> MXFP4 oracle; the rig's AWQ-g32 does not go through it).
+- Singles: #66792 (sampler, section 3.1), #71023 (CAKE attention backend - SM100-family only,
+  it raises for anything below sm100), #71005 (UMA free memory), #70775 (UMBP block-outer page),
+  #68038 (RL sharded RDT), #68682 (ROCm recipe), #68978 (LoRA MoE names), #71076 (EPLB).
+- Fork-file touches among the 40: ZERO. `git log d5e91d72bc..origin/main -- <the 47 files>`
+  is empty; `git diff --name-only` of the range has no intersection with the fork's file list.
+
+## 3. The PR/issue pass (GitHub search API, unauthenticated; window updated > 12-03 07:30 UTC)
+### 3.1 #66792 exact Triton top-k/top-p sampler - MERGED, on the agent hot path but not in the build
+Rewrites vllm/v1/sample/ops/topk_topp_triton.py (~3,270 lines; exact selection through group
+maxima + histogram rounds, persistent kernel), removes `has_topp_only_rows`, drops the CPU/XPU
+sampler paths, auto-enabled on CUDA + Triton when the vocab is < 1M (needs capability >= 8.0,
+so sm80 is fine). Used with spec decode for target verification even when the fused FlashInfer
+sampler is available - the MTP verify rows of EVERY sampling request take this kernel, and the
+agent traffic samples: pi's qwen3.8 model entry (models.json) sends temperature 1.0 / top_p 0.95 /
+top_k 20, the thinking-off level 0.7 / 0.8 / 20, and the model's generation_config.json (do_sample
+true, temp 1.0, top_k 20, top_p 0.95) is the default for clients that set nothing. Only the
+greedy gates (temp 0) bypass the mask. The old kernel at the base is Qrita pivot/Gaussian
+sigma-truncation (approximate); the new one is exact (exactly k, exact top-p mass up to FP32
+rounding, ties by the lowest token id) and 65-70 % cheaper on A100 (112/112 cases faster,
+geomean -66 %). So: a real accuracy argument (exact beats approximate at the top-p boundary) and
+a GPU-time saving that our host-bound step may hide (the sampler sits inside PP2's 5.1 ms
+Event.synchronize wait; the kernel is a fraction of it). Not in prod (base 70b67cf805 predates
+it) and not in rc0/final: 161 commits past the tag -> a later main rebase or a cherry-pick trial,
+not the ~12-06 one.
+
+### 3.2 #71553 RFC + #71544 draft: prefill lane (NEW, our pain, not takeable)
+Prefill the bulk of a long prompt on a side thread by a second V2 runner (own stream, second
+NCCL-only TP group), while the main runner keeps decoding; the scheduler sees it as an async
+KV load (WAITING_FOR_REMOTE_KVS) via a PrefillLaneConnector. Their numbers: 4x RX 7900 XTX TP4,
+Qwen3.5-27B W4A16 + MTP, 30K-token prompt -> a concurrent streamer goes 1.5 -> ~22 chunks/s,
+longest gap 865 -> ~65 ms, TTFT 15.7 -> 18.4 s. This is exactly our mixed-step stall
+(267 ms eager steps; decode stalls behind the chunk). Caveats for the rig: our prefill AND
+decode are host-bound, and the lane adds a second runner on the same host; the draft (+788/-27,
+13 files) is explicitly WIP. Watch; it is a post-rebase experiment at best.
+
+### 3.3 #71605 Mamba resume-state LRU protection (NEW today)
+Hybrid + prefix caching: the Mamba block a running turn resumed from is released to the LRU
+as soon as it is used, so under memory pressure it can be recycled mid-turn and the next turn
+recomputes its prompt from an earlier point (100K example: from the start). Protection is on
+for Mamba models when prefix caching is on, no flag. Relevant in principle (hybrid model,
+multi-turn agent traffic) but the trigger is a full KV pool, and our pool (8.5M tokens, max
+17.8% used, 0 preemptions) rarely presses; also the rig resumes Mamba states through the
+fork's checkpoint work. Re-read if it lands before the rebase.
+
+### 3.4 #71617 two-slot speculative Mamba state (NEW today)
+Lets a Mamba layer declare `use_two_slot_spec_state`; with spec decode a request then holds 1
+draft-state block instead of num_speculative_tokens. No model on main sets it yet (first user
+is a forthcoming model PR). Not for Qwen3.8 today; a memory lever for a future model.
+
+### 3.5 #69160 defer GDN spec-decode state stores in the fused CUDA MTP kernel (our lane, blocked)
+The default CUDA GDN MTP decode op (our base already has the fused kernel, #70253) defers the
+per-draft-token state stores using #61434's record layout. Claims +5.2% c4 / +7.5% c8 on DGX
+Spark (GB10, sm_121, Qwen3.8-27B NVFP4, MTP-3), +1.3% c1, bit-identical to per-token stores.
+Stacked on #61434 (still open) -> not mergeable now. This is the decode gain our own MTP-4
+rig might see; re-check when #61434 lands.
+
+### 3.6 #71295 PP deferred sampled-token receive (MRV2, cheap, not measured here)
+On non-last stages the sampled-token receive is posted when consumed instead of right after
+the forward, so the resident receive kernel stops competing with the next forward's GEMMs
+(+169/-12 in pp_utils.py + tests; first receive stays immediate). Their case is B300 PP4 with
+the copy-engine transport (+2.5-3% prefill throughput). Our PP=3 rig runs the V2 runner and
+our PP1 sits in recv; whether the resident receive costs us anything was never measured.
+A candidate for a side measurement at the next restart, not today.
+
+### 3.7 Evaluated and rejected
+- #71023 CAKE: SM100-family only (raises below sm100).
+- #71166 GDN ReplaySSM fp32 rings: only if --use-replayssm/replayssm backend is on; it is not.
+- #70919 copy-engine broadcast: needs the CUDA copy-engine PP transport; the rig's PP
+  transport is not that (NCCL with P2P disabled) -> not applicable.
+- #69930/#69373/#69931 conv1d kernel series: Mamba2/LFM ShortConv kernel selection, not the
+  GDN causal_conv1d the fork patches.
+- #71626 merge_attn_states tuning: not called by the rig's attention path.
+- #71489 Marlin Split-K race: still open; the rig never takes the atomic-add path.
+- Issues: #71610 (Qwen3.5 logprobs move 0.0226 nats under prefill splitting WITH GDN CP,
+  0 nats with CP off - confirms the non-CP chunked prefill is split-invariant, consistency
+  with our bit-identical prompt logprobs); #71499 (greedy diverges in a mixed batch with
+  repetition_penalty + n>1, mamba-130m, 0.30.1 - one more case of greedy text depending on
+  batch composition, which is why our gates compare cold and use logprob_ref);
+  #71623 (-cpu-offload-gb no longer frees GPU memory for AWQ Marlin in 0.33/0.34 - the rig
+  does not use that flag).
+
+## 4. What it means for the rebase (target = v0.35.0 final, ~12-06)
+- The release branch is frozen at 6b013f5773; all 161 commits main has since the tag (and so
+  all 40 of this window) are OUT of the rebase target. Nothing from main today enters the
+  12-06 rebase automatically; only a deliberate cherry-pick would.
+- No fork file is touched by the window -> the rebase conflict set is unchanged from the
+  eighth pass (marlin_moe.py, hyperconnection.py, ops/hc.py, tests/.../test_mtp.py).
+- If the user wants any of 3.2-3.6, the order is: #69160 when #61434 lands (decode), #71295
+  as a side measurement (PP), #71605 only if the pool ever fills, prefill lane only after
+  the rebase.

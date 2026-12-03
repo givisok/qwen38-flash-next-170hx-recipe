@@ -1,0 +1,174 @@
+# Trial of upstream #66792 (exact Triton top-k/top-p kernel) on the rig, 2026-12-03
+#
+# User: «Давай попробуем делай только с тестами. Если станет лучше то будем
+# использовать и сделаешь тогда тег. Сейчас сервер не загружен можно перезагружать
+# тестировать и прочее» (22:00 MSK). Trial only: the build becomes production, with
+# the prod tag and README/patches updates, only if it measures better.
+#
+# WHY: with MTP every verification step of every SAMPLING request runs the native
+# top-k/top-p mask (the model_runner comment: "Speculative verification uses native
+# top-k/top-p masking even when target-only sampling can use FlashInfer's fused
+# sampler"), and the rig's traffic samples: pi's qwen3.8 profile sends top_p 0.95 /
+# top_k 20 (thinking-off 0.7 / 0.8 / 20), and the model's generation_config.json
+# (do_sample true, temp 1.0, top_k 20, top_p 0.95) is the server default for requests
+# that omit them (vllm/config/model.py get_diff_sampling_param -> to_sampling_params).
+# Only the greedy gates bypass the mask. The kernel in the image at the base is the
+# Qrita pivot/Gaussian approximation; #66792 replaces it with an exact one (exactly k,
+# exact top-p mass to FP32 rounding, ties by the lowest token id) that is 65-70 %
+# cheaper on A100-class hardware (PR table: A100 112/112 cases >=10 % faster).
+
+## 1. The port (the patch does not apply as-is: main drifted in the sampler corner)
+`git log 70b67cf805..9792639fe1~1 -- <files>` looks empty but merge-simplification
+hides #65708 ("[Triton] Enable tunable BLOCK_SIZEs based on current platform"), which
+touched the sampler between the base and the commit. Blob check: 14 of the 17 files
+are identical at the base and at 9792639fe1~1; three drifted (vllm/platforms/cpu.py,
+vllm/platforms/xpu.py, vllm/v1/sample/ops/topk_topp_triton.py).
+- 14 files: the upstream hunks apply cleanly to the base (`git apply --check`, then
+  `git apply --exclude=<the three>`).
+- vllm/v1/sample/ops/topk_topp_triton.py is a whole-file rewrite upstream: taken
+  whole; its sha256 equals upstream's post-image file (d9d71e34e6539e75...); its
+  imports are only functools/torch/jit_warmup_triton_helper/current_platform/
+  triton_utils (the helper files are identical at the base and at the commit; the
+  module's own `triton.next_power_of_2` is used, not the drifted vllm utils).
+- cpu.py / xpu.py: the only hunks remove #65708's _TRITON_CPU/XPU_KERNEL_HEURISTICS
+  entries and XPU's register_triton_kernel_overrides hook - none of which exist at
+  the base, so those hunks are no-ops here (verified: base cpu.py/xpu.py contain no
+  `topk_topp`, `KERNEL_HEURISTICS` or `register_triton_kernel_overrides`).
+Branch jump/feat/sampler-exact in /root/src/vllm-jump/feat-sampler-exact, commit
+7d61adda95 (15 files, +2174/-1828). Image triton 3.8.0, torch 2.14.0+cu130
+(the pins did not move between the base and the commit).
+
+## 2. Deployment mechanics: six new binds
+The container runs the image's vLLM with one bind per fork file: the sampler files are
+NOT fork files, so merging alone would change nothing inside the container. The launcher
+/root/qwen38fn/run-qwen38fn-jump.sh gained six binds (26 -> 32):
+v1/sample/ops/topk_topp_triton.py, v1/sample/ops/topk_topp_sampler.py,
+v1/worker/gpu/model_runner.py, v1/worker/gpu/sample/sampler.py,
+v1/worker/gpu/sample/states.py, v1/watermarking/gpu_sampler.py. Backup
+runs/nd/run-qwen38fn-jump.sh.before-sampler-exact (rollback restores it). The other
+patched files (cpu.py, xpu.py, cpu/sampler.py, diffusion_gemma.py, nemotron_dllm.py)
+are not loaded on the CUDA path; their image versions stay compatible (the model files
+call apply_top_k_top_p with the same 3-arg signature; parallel_state.py's
+reset_buffer_cache still exists in the new module).
+
+## 3. Tests (all before the restart)
+- lint (jump-lint.sh on the branch, ruff check + format): All checks passed, 62 files
+  already formatted.
+- CPU pytest (jump-test.sh, tests/v1/sample + tests/watermarking/test_watermarking.py
+  + tests/v1/worker/test_gpu_sampler_flags.py + tests/v1/worker/test_cpu_sampling_warmup.py):
+  branch 20 failed / 157 passed / 425 skipped / 29 errors; develop (base tree) 134 failed /
+  159 passed / 257 skipped / 29 errors. The whole difference is tests/v1/sample/
+  test_topk_topp_sampler.py (114 ids): the OLD test file runs its Triton cases on the CPU
+  platform and fails there; the new file guards them and they skip. The remaining 20 F/29 E
+  are IDENTICAL on both trees: e2e tests that need a CUDA device (test_logprobs*.py,
+  test_sampling_params_e2e.py, test_masked_token_ids.py, test_head_dtype.py) - pre-existing
+  on the CPU platform, not from the patch. (A full CPU green needs a GPU runner; the suite's
+  real gate is the GPU-1 run below.)
+- GPU-1 (hc-gputest.sh, NVIDIA CMP 170HX sm80): the whole tests/v1/sample/
+  test_topk_topp_sampler.py on the branch = 198 passed, 7 failed, 101 skipped. All 7
+  failures are TestFlashInferDistributionMatch (the fused FlashInfer sampler's distribution
+  test, NOT the new kernel) and the same 7 reproduce on the BASE tree byte for byte
+  (`-k TestFlashInferDistributionMatch` on develop: 7 failed of 7) -> pre-existing on this
+  GPU/FlashInfer version. The kernel's own classes (TestTritonTopkTopp incl. the new
+  TestTritonTopkToppExact vs an FP64 reference, CUDA-graph replay, JIT-warmup dispatch):
+  [targeted run count, see below].
+- Kernel microbench, old vs new on the same inputs (runs/nd/sampler_mb.py, GPU-1 side
+  container, CMP 170HX at idle clocks; `import vllm` proven to resolve to the tree - the
+  first run silently used the image's module and is void, rerun with sys.path=/work):
+  [5, 40, 80] rows x V=248,320 fp32, median of 20 calls, input restored and a 1 GiB buffer
+  written between calls:
+      mode (k=20,p=None)   old 306.2 / 380.9 / 405.0 us   new 34.8 / 81.9 / 135.2 us
+      mode (k=20,p=0.95)   old 352.3 / 451.6 / 419.8 us   new 34.8 / 84.0 / 136.2 us
+      mode (p=0.95,k=None) old 245.8 / 1192.4 / 2203.1 us new 127.0 / 312.3 / 464.9 us
+  So at the rig's shapes the old kernel cost ~0.3-0.45 ms of every verify step (k or k+p)
+  and the new one ~0.03-0.14 ms: an expected 0.27-0.37 ms per step saved, i.e. ~1.5-2 % of
+  the 19.4 ms N=1 step if the kernel is on the critical path. Kept-set fingerprint on the
+  same synthetic rows: IDENTICAL old vs new at p=0.95 (18-19 of 20) and p=0.999 (20 of 20),
+  sha 91976d5dd87ef77f / c1bcbce55d8783ef both kernels - the approximation differs only on
+  adversarial rows, which the exactness tests cover.
+
+## 3a. The relaunch (2026-12-03 19:32:28-19:36:25 UTC = 22:32-22:36 MSK)
+switch-config.sh: docker stop at 19:32:28, HTTP 200 after 237 s, "SWITCHED to prod config
+in 239 s" (the previous boots took 213-216 s; the +23 s is consistent with the new
+kernel's JIT warmup compile - the PR quotes 45 s cold on A100 per arch, one variant here).
+Container mounts 37 = 32 binds + models/kv-disk/stack.yml/chat_template/triton-cache.
+Proof the binds are live: inside the container
+vllm/v1/sample/ops/topk_topp_triton.py sha256 d9d71e34e6539e75... == the develop
+worktree's file (the new exact kernel; states.py likewise), and docker logs has 0
+ERROR/Traceback lines. KV pool: 8,513,909 tokens (the previous boot 8,495,773; +0.2 %,
+boot-to-boot profiling noise - the new workspace is ~9 MB, inside the noise).
+The autowarm found 23 % resident after the weight load and warmed 47.68 GiB back to
+100 % (log 19:36:45).
+
+### Trial arm `sampler-exact` (after the boot, 19:37:43-19:47:13 UTC)
+6 x sd_bench 1 4, medians:
+  N=1 per-req median tok/s code 231.85 / prose 184.70 / structured 271.65
+  engine steps 49.4-51.3/s, ms/step 19.48-20.24 (median 19.95), acc_len 4.10-4.13
+  nd_probe differ 0/862 (bit-identical), battery acceptance 69.8 % (base 69.9 %), N=6
+  aggregate 747 tok/s (base 677; the series is 642-747 across builds, noisy), cold 32k
+  3.28/3.20 s (base 3.22/3.37), needle found, greedy x2 byte-identical, and all four
+  greedy texts of the two arms are IDENTICAL (py/rust/edit 400 tokens, sql 292).
+Speed, arm vs arm:
+  N=1 code: 233.1-233.7 -> 231.0-232.0 in every one of the 6 runs (-0.6 %);
+  prose and structured: identical within window noise;
+  N=4: mixed, both directions (e.g. code run1 194.9 -> 175.6, run4 168.3 -> 167.3;
+  prose 115.2 -> 116.9; structured 222.1 -> 224.4 and 230.9 -> 243.9);
+  ms/step: 19.41 (base, an AGED 1.5 h process) -> 19.95 (trial, fresh);
+  the fresh-boot v2/v3 arms of the day were 19.15-19.99 and 19.33-20.06, i.e. the
+  trial's range overlaps them, so the ms/step difference is inside the boot-to-boot
+  variance of this metric.
+Reading: the kernel itself is 3-9x cheaper (microbench) and is proven live (the boot
+compiled _levels_kernel.json and _filter_kernel.json into the Triton cache; the bound
+file's sha equals the tree's), yet the step time does not improve - the decode step is
+host-bound (as with the PLE staging: a cheaper PP0 stage did not shorten the step), and
+the ~0.3 ms of GPU sampler time was not what bounded it. No speed gain is measurable.
+The one consistent signal, code N=1 -0.6 %, is against the trial (possible fresh-process
+artifact; a light re-arm on the warm process was run to check).
+
+### The light re-arm `sampler-exact2` (19:50:14-19:57:24 UTC, the process 25+ min old)
+6 x sd_bench 1 4 again: code 230.9 231.6 232.5 232.2 232.1 232.3 (median 232.2), prose
+184.2-185.4 (median 185.1, ABOVE the baseline's 184.7), structured 271.8-272.4, steps/s
+49.3-51.1 (median 50.05), ms/step 19.55-20.30 (median 19.98). So the fresh-process
+hypothesis is dead: the trial's step metric stays ~19.9-20.0 against the baseline's 19.41.
+The day's fresh-boot arms for reference: v2 at 16:26 19.15-19.99 (median ~19.6), v3 at
+17:34 19.33-20.06 (median ~19.7). The trial is 1.5-3 % above those medians while
+prose/structured are flat or better - i.e. mixed, inside the day's 19.15-20.06 band but
+at its slow edge. Not explained by the kernel's own cost (the microbench, which includes
+the Python dispatch and both launches, is 3-9x cheaper): most likely a boot-to-boot mix
+effect of this metric, whose window-to-window noise the README records at 3-5 %.
+
+### Verdict: KEPT (2026-12-03 22:52 MSK, the user's word)
+«так качество то лучше. Если будет по скорости плюс минус так же лучше тогда применить
+новый путь. т.к. качество лучше по нему как ты говорил» - the speed is plus/minus equal
+(mixed, within the day's band), the sampler is exact instead of the Qrita approximation,
+so the new path stays. Production: jump/develop bcc8c1faf3 (the merge of
+jump/feat/sampler-exact), 18 feature branches, 32 launcher binds, ref
+jump/prod-sampler-exact-20261203, serving since 19:36:25 UTC (22:36 MSK), health 200,
+restarts 0, error lines 0, PLE 100 %. Prod tag
+prod-mtp4-ngram-jump-marlin-order-qsa-draft-meta-hc-sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-sampler-exact-20261203
+in the recipe repo. Artifacts: patches/upstream-66792-sampler-exact.diff (the port,
+git diff a568ed1007 7d61adda95), patches/jump-increment-20261129.diff regenerated for
+bcc8c1faf3 (applies clean on a pristine 70b67cf805), scripts/run-qwen38fn-jump.sh synced
+to the rig (32 binds), README EN+RU §9.19 + the carried row + the changelog. A rollback is
+one command (reset develop to a568ed1007, restore
+runs/nd/run-qwen38fn-jump.sh.before-sampler-exact, relaunch) if the user changes their mind.
+
+## 4. Gates after the relaunch
+Baseline arm `sampler-base` on the running v2 build (no restart), then `sampler-exact`
+after the trial boot, both hc-arm.sh (6 x sd_bench 1 4 with /metrics deltas, nd_probe
+--sets shape, std_battery, greedy texts x4), plus an 8-request sampled-lane smoke
+(temperature 1.0 / top_p 0.95 / top_k 20, the model's defaults). Numbers below.
+
+Sampled-lane smoke after the boot (19:37:42): 8/8 requests HTTP 200, 64 completion tokens
+each, no errors. 6 of 8 have an empty `content` because the request did not set
+enable_thinking=false and the first 64 tokens are reasoning - expected, not an error.
+The smoke exercises the mask end to end (k=20 and p=0.95 on every query and verify row);
+the kernel's correctness is the GPU suite, not this smoke.
+
+### Baseline arm `sampler-base` (the v2 build, sampled 19:04:59-19:14:28 UTC before any restart)
+6 x sd_bench 1 4, medians of the runs:
+  N=1 per-req median tok/s code 233.55 / prose 184.75 / structured 271.8
+  engine steps 50.5-52.1/s, ms/step 19.18-19.79 (median 19.41), acc_len 4.12-4.14
+  nd_probe differ 0/862; battery acceptance 69.9 %, N=6 aggregate 677 tok/s (67.9 %,
+  3.72 emitted/step); cold 32k prefill 3.22/3.37 s; needle 64k found; greedy x2
+  byte-identical; greedy texts saved for the cross-build compare.

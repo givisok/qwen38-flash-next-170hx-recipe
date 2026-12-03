@@ -6,8 +6,9 @@
 # launcher was run-qwen38fn.sh. Differences from it:
 #   - image: the upstream nightly of main 70b67cf805 (here under the test
 #     image's tag, which is that nightly plus a few test packages);
-#   - fork tree: the worktree on jump/develop (26 changed files, one bind
-#     each, over the image's own package), not the 44 of the old base;
+#   - fork tree: the worktree on jump/develop (26 fork files + 6 sampler files
+#     of the #66792 trial, one bind each, over the image's own package), not
+#     the 44 of the old base;
 #   - vLLM lives under python3.14 in the new image;
 #   - no PLE staging, no PLE prefill-checkpoint switch, no DFlash/SWA knobs:
 #     upstream has the first two natively (engram-config.disk_offload in the
@@ -110,6 +111,12 @@ exec docker run -d --pull=never --name "$NAME" \
   -v "$D/models/qwen4_exp/nvidia/ops/hc.py:$V/models/qwen4_exp/nvidia/ops/hc.py:ro" \
   -v "$D/models/qwen4_exp/nvidia/ops/cute_dsl/hc_up_gate_mix_small_m.py:$V/models/qwen4_exp/nvidia/ops/cute_dsl/hc_up_gate_mix_small_m.py:ro" \
   -v "$D/model_executor/layers/mamba/ops/causal_conv1d.py:$V/model_executor/layers/mamba/ops/causal_conv1d.py:ro" \
+  -v "$D/v1/sample/ops/topk_topp_triton.py:$V/v1/sample/ops/topk_topp_triton.py:ro" \
+  -v "$D/v1/sample/ops/topk_topp_sampler.py:$V/v1/sample/ops/topk_topp_sampler.py:ro" \
+  -v "$D/v1/worker/gpu/model_runner.py:$V/v1/worker/gpu/model_runner.py:ro" \
+  -v "$D/v1/worker/gpu/sample/sampler.py:$V/v1/worker/gpu/sample/sampler.py:ro" \
+  -v "$D/v1/worker/gpu/sample/states.py:$V/v1/worker/gpu/sample/states.py:ro" \
+  -v "$D/v1/watermarking/gpu_sampler.py:$V/v1/watermarking/gpu_sampler.py:ro" \
   -v "$PWD/runs/triton-cache:/root/.triton:rw" \
   -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 \
   -e NCCL_P2P_DISABLE=1 -e NCCL_IB_DISABLE=1 -e NCCL_DEBUG=WARN \
