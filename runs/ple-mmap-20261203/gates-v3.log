@@ -1,0 +1,42 @@
+14:35:49 container started 2026-12-03T14:31:00.682621408Z
+14:35:59 autowarm: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | O|2026-12-03T14:35:56Z after: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-o|2026-12-03T14:35:56Z server 200 after the warm|
+14:35:59 health 200  power 43.49 42.30 54.56 W
+14:36:50 sd_bench 8 window 0 rc=0 : 149.8 tok/s | aggregate 953.2 tok/s | TTFT 387 ms|114.7 tok/s | aggregate 846.2 tok/s | TTFT 240 ms|171.9 tok/s | aggregate 1307.9 tok/s | TTFT 271 ms|
+14:37:38 sd_bench 8 window 1 rc=0 : 147.2 tok/s | aggregate 975.8 tok/s | TTFT 250 ms|114.7 tok/s | aggregate 846.7 tok/s | TTFT 235 ms|210.7 tok/s | aggregate 1592.1 tok/s | TTFT 234 ms|
+14:38:27 sd_bench 8 window 2 rc=0 : 149.5 tok/s | aggregate 960.4 tok/s | TTFT 250 ms|114.6 tok/s | aggregate 847.2 tok/s | TTFT 234 ms|179.9 tok/s | aggregate 1341.3 tok/s | TTFT 255 ms|
+2026-12-03T14:38:27Z running requests: 0
+2026-12-03T14:38:32Z idle check over 5 s: dt=5.1s steps=0 (no decode)
+2026-12-03T14:39:57Z sd_bench 1 rc=0 N=1 medians tok/s (code prose structured): 233.2 184.3 271.3 | dt=84.6s steps=4305 50.9 steps/s 19.65 ms/step acc_len=4.16 out=211.7 tok/s prompt=3171 tok
+2026-12-03T14:41:23Z sd_bench 2 rc=0 N=1 medians tok/s (code prose structured): 232.8 184.3 271.4 | dt=83.3s steps=4311 51.7 steps/s 19.33 ms/step acc_len=4.16 out=214.9 tok/s prompt=3171 tok
+2026-12-03T14:42:49Z sd_bench 3 rc=0 N=1 medians tok/s (code prose structured): 233.7 184.7 271.8 | dt=82.5s steps=4258 51.6 steps/s 19.39 ms/step acc_len=4.16 out=214.1 tok/s prompt=3171 tok
+2026-12-03T14:44:18Z sd_bench 4 rc=0 N=1 medians tok/s (code prose structured): 233.5 184.6 271.9 | dt=85.3s steps=4350 51.0 steps/s 19.61 ms/step acc_len=4.15 out=211.4 tok/s prompt=45241 tok
+2026-12-03T14:45:47Z sd_bench 5 rc=0 N=1 medians tok/s (code prose structured): 225.9 185.0 272.1 | dt=86.3s steps=4300 49.8 steps/s 20.06 ms/step acc_len=4.14 out=206.3 tok/s prompt=100196 tok
+2026-12-03T14:47:13Z sd_bench 6 rc=0 N=1 medians tok/s (code prose structured): 234.2 184.9 272.2 | dt=83.0s steps=4207 50.7 steps/s 19.73 ms/step acc_len=4.15 out=210.0 tok/s prompt=3171 tok
+2026-12-03T14:47:22Z nd_probe rc=0 :       run 1 vs 2: differ     0/862 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+2026-12-03T14:47:58Z std_battery rc=0 :   battery acceptance: 69.8% | emitted/step 3.79|  wall 3.4s | aggregate 703 tok/s | acceptance 67.8% | emitted/step 3.71|  run0: TTFT 3.24s | ~prefill 9.88k tok/s (approx tokens/TTFT)|  run1: TTFT 3.4
+2026-12-03T14:48:10Z greedy texts rc=0 : 4 tasks
+2026-12-03T14:50:54Z needle_1m rc=0 : ctrl-ZULU: ['LEAK'] needle queries passed: 18/18 
+2026-12-03T14:50:54Z ARM DONE
+14:50:54 arm: 2026-12-03T14:50:54Z ARM DONE
+== hc_compare ple-base ple-mmap3
+greedy texts, ple-base vs ple-mmap3:
+  py    tokens 400 vs 400 | diverge at char 1270 of 1520/1550 (83.6 % of the base text shared)
+  rust  tokens 400 vs 400 | diverge at char 452 of 1251/1302 (36.1 % of the base text shared)
+  edit  tokens 400 vs 400 | IDENTICAL
+  sql   tokens 292 vs 287 | diverge at char 76 of 1072/961 (7.1 % of the base text shared)
+  [ple-base] 2026-12-03T10:11:16Z KV pool: GPU KV cache size: 8,495,773 tokens
+  [ple-base] 2026-12-03T10:20:06Z nd_probe rc=0 :       run 1 vs 2: differ     0/862 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+  [ple-base] 2026-12-03T10:20:42Z std_battery rc=0 :   battery acceptance: 69.8% | emitted/step 3.79|  wall 3.5s | aggregate 690 tok/s | acceptance 67.7% | emitted/step 3.71|  run0: TTFT 3.44s | ~prefill 9.31k tok/s (approx tokens/TTFT)|  r
+  [ple-base] 2026-12-03T10:22:50Z needle_1m rc=0 : ctrl-ZULU: ['OK-neg'] needle queries passed: 18/18
+  [ple-mmap3] 2026-12-03T14:38:27Z KV pool: GPU KV cache size: 8,495,773 tokens
+  [ple-mmap3] 2026-12-03T14:47:22Z nd_probe rc=0 :       run 1 vs 2: differ     0/862 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+  [ple-mmap3] 2026-12-03T14:47:58Z std_battery rc=0 :   battery acceptance: 69.8% | emitted/step 3.79|  wall 3.4s | aggregate 703 tok/s | acceptance 67.8% | emitted/step 3.71|  run0: TTFT 3.24s | ~prefill 9.88k tok/s (approx tokens/TTFT)|  
+  [ple-mmap3] 2026-12-03T14:50:54Z needle_1m rc=0 : ctrl-ZULU: ['LEAK'] needle queries passed: 18/18
+14:50:54 compare rc=0
+14:52:12 solo_ttft rc=0
+ladder-filler: prompt_tokens=230421 ttft=22.77s 10118 tok/s
+code: prompt_tokens=139242 ttft=14.32s 9726 tok/s
+ladder-filler: prompt_tokens=230421 ttft=20.89s 11032 tok/s
+code: prompt_tokens=139242 ttft=7.85s 17729 tok/s
+14:52:12 health 200 restarts 0 error lines 0
+14:52:12 AFTER DONE

@@ -1,0 +1,10 @@
+a568ed1007 Merge jump/feat/ple-mmap-reader (reader v2: every batch gathered per contiguous file run, sampled residency check) into jump/develop
+2d80253d68 style(ple): ruff format the reader v2 tests
+d81a78a1ec tests(ple): the random-batch case fits the 8-token staging buffer
+53f90f7dbc [PLE] Gather every batch from the shard file mappings, one take per contiguous run; sample the page cache instead of scanning it
+b34172aee4 tests(ple): every batch is gathered from the shard file mappings, one take per contiguous run; the residency check samples the files
+7dff598e5d [PLE] Keep per-row reads for decode-sized batches; gather per shard only for prefill-sized ones
+49e6970344 tests(ple): a decode-sized batch keeps the per-row reads, unadvised while resident
+aebc401060 Merge jump/feat/ple-mmap-reader into jump/develop
+052fac4048 [PLE] Gather disk-offload rows from mappings of the shard files
+0826529b4c tests(ple): disk-offload rows are gathered from the shard mappings; a cold row keeps its read-ahead hint

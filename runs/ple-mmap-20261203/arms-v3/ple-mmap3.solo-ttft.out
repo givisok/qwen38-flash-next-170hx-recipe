@@ -1,0 +1,4 @@
+ladder-filler: prompt_tokens=230421 ttft=22.77s 10118 tok/s
+code: prompt_tokens=139242 ttft=14.32s 9726 tok/s
+ladder-filler: prompt_tokens=230421 ttft=20.89s 11032 tok/s
+code: prompt_tokens=139242 ttft=7.85s 17729 tok/s

@@ -1,0 +1,3 @@
+filler@0 draw 0: prompt_tokens=230421 ttft=12.42s 18549 tok/s
+code corpus from char 540000: 539986 chars
+code@540000 draw 0: prompt_tokens=130752 ttft=7.86s 16632 tok/s

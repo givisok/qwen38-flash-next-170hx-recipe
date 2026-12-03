@@ -1,0 +1,112 @@
+{
+ "draw": 2,
+ "k": 4,
+ "storm_chars": 540000,
+ "storm_prompt_tokens": 139242,
+ "storm_ttft_s": 16.70676898956299,
+ "storm_prefill_tok_s": 8334.466112926259,
+ "storm_error": null,
+ "decoder_errors": {},
+ "decoder_completion_tokens": [
+  3292.6697681063433,
+  2119,
+  3304.8842293552807,
+  2369
+ ],
+ "decoder_completion_tokens_reported": [
+  null,
+  2119,
+  null,
+  2369
+ ],
+ "decoder_chars_per_token": 4.011638254144346,
+ "decoder_rates_tok_s": {
+  "A_pure_before": [
+   203.08767493495208,
+   183.3156892672258,
+   202.76717886719575,
+   206.79410958241263
+  ],
+  "B_storm": [
+   12.98795007950491,
+   0.0,
+   19.606509772298182,
+   0.0
+  ],
+  "C_after": [
+   8.64152360469023,
+   0.0,
+   14.457933723231731,
+   0.0
+  ]
+ },
+ "decoder_rate_mean": {
+  "A_pure_before": 198.99116316294658,
+  "B_storm": 8.148614962950774,
+  "C_after": 5.77486433198049
+ },
+ "metrics": {
+  "start": {
+   "t": 1796294417.176321,
+   "spec_decode_num_drafts_total": 2124.0,
+   "spec_decode_num_draft_tokens_total": 8496.0,
+   "spec_decode_num_accepted_tokens_total": 7141.0,
+   "running": 0.0,
+   "preemptions": 0.0,
+   "iteration_count": 1315.0,
+   "iteration_sum": 1627420.0
+  },
+  "c0": {
+   "t": 1796294419.5418077,
+   "spec_decode_num_drafts_total": 2491.0,
+   "spec_decode_num_draft_tokens_total": 9964.0,
+   "spec_decode_num_accepted_tokens_total": 8279.0,
+   "running": 4.0,
+   "preemptions": 0.0,
+   "iteration_count": 1501.0,
+   "iteration_sum": 1628957.0
+  },
+  "c1": {
+   "t": 1796294429.5595343,
+   "spec_decode_num_drafts_total": 4186.0,
+   "spec_decode_num_draft_tokens_total": 16744.0,
+   "spec_decode_num_accepted_tokens_total": 14105.0,
+   "running": 3.0,
+   "preemptions": 0.0,
+   "iteration_count": 2363.0,
+   "iteration_sum": 1636478.0
+  },
+  "s0": {
+   "t": 1796294430.1370537,
+   "spec_decode_num_drafts_total": 4254.0,
+   "spec_decode_num_draft_tokens_total": 17016.0,
+   "spec_decode_num_accepted_tokens_total": 14349.0,
+   "running": 2.0,
+   "preemptions": 0.0,
+   "iteration_count": 2416.0,
+   "iteration_sum": 1636790.0
+  },
+  "s1": {
+   "t": 1796294446.8868911,
+   "spec_decode_num_drafts_total": 4423.0,
+   "spec_decode_num_draft_tokens_total": 17692.0,
+   "spec_decode_num_accepted_tokens_total": 14958.0,
+   "running": 2.0,
+   "preemptions": 0.0,
+   "iteration_count": 2586.0,
+   "iteration_sum": 1776807.0
+  },
+  "end": {
+   "t": 1796294449.1372352,
+   "spec_decode_num_drafts_total": 4526.0,
+   "spec_decode_num_draft_tokens_total": 18104.0,
+   "spec_decode_num_accepted_tokens_total": 15330.0,
+   "running": 0.0,
+   "preemptions": 0.0,
+   "iteration_count": 2689.0,
+   "iteration_sum": 1777282.0
+  }
+ },
+ "window_ctl_s": 10.01772665977478,
+ "window_storm_s": 16.749837398529053
+}

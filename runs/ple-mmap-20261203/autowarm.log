@@ -1,0 +1,11 @@
+fadvise DONTNEED on 56 non-PLE shards (85.2 GiB)
+warm: read 47.68 GiB of PLE in 48.5s
+PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=72.0 MemAvailable=59.2 Cached=49.7 Shmem=0.9 GiB
+2026-12-02T18:36:16Z after: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=72.0 MemAvailable=59.2 Cached=49.7 Shmem=0.9 GiB (rc=0)
+2026-12-02T18:36:16Z server 200 after the warm
+2026-12-03T10:27:45Z warm (new server instance d4a73725f23f); before: PLE files=33 resident=24.39/47.68GiB (51.1%) least=official-fp8-ple-model-00006-of-00131.safetensors 19% | OTHER shards files=56 resident=32.71GiB of 85.2 | MemTotal=72.0 MemAvailable=59.1 Cached=59.1 Shmem=0.9 GiB
+fadvise DONTNEED on 56 non-PLE shards (85.2 GiB)
+warm: read 47.68 GiB of PLE in 51.1s
+PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=72.0 MemAvailable=58.9 Cached=49.7 Shmem=0.9 GiB
+2026-12-03T10:28:49Z after: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=72.0 MemAvailable=58.9 Cached=49.7 Shmem=0.9 GiB (rc=0)
+2026-12-03T10:28:49Z server 200 after the warm

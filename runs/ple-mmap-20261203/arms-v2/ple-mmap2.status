@@ -1,0 +1,19 @@
+2026-12-03T13:30:35Z arm ple-mmap2
+2026-12-03T13:30:35Z container: 2026-12-03T13:23:10.194162542Z
+2026-12-03T13:30:35Z hc binds: /root/src/vllm-jump/develop/vllm/models/qwen4_exp/nvidia/hyperconnection.py /root/src/vllm-jump/develop/vllm/models/qwen4_exp/nvidia/ops/hc.py /root/src/vllm-jump/develop/vllm/models/qwen4_exp/nvidia/ops/cute_dsl/hc_up_gate_mix_small_m.py 
+2026-12-03T13:30:35Z develop worktree: a568ed1007 Merge jump/feat/ple-mmap-reader (reader v2: every batch gathered per contiguous file run, sampled residency check) into jump/develop
+2026-12-03T13:30:35Z KV pool: GPU KV cache size: 8,495,773 tokens
+2026-12-03T13:30:35Z PLE residency: PLE=100.0%
+2026-12-03T13:30:35Z running requests: 0
+2026-12-03T13:30:41Z idle check over 5 s: dt=5.1s steps=0 (no decode)
+2026-12-03T13:32:04Z sd_bench 1 rc=0 N=1 medians tok/s (code prose structured): 233.7 184.4 271.8 | dt=83.0s steps=4321 52.1 steps/s 19.21 ms/step acc_len=4.14 out=215.4 tok/s prompt=3171 tok
+2026-12-03T13:33:31Z sd_bench 2 rc=0 N=1 medians tok/s (code prose structured): 233.8 184.6 271.6 | dt=84.0s steps=4256 50.7 steps/s 19.74 ms/step acc_len=4.15 out=210.1 tok/s prompt=3171 tok
+2026-12-03T13:34:58Z sd_bench 3 rc=0 N=1 medians tok/s (code prose structured): 233.7 184.6 271.7 | dt=83.6s steps=4363 52.2 steps/s 19.15 ms/step acc_len=4.16 out=216.9 tok/s prompt=3171 tok
+2026-12-03T13:36:25Z sd_bench 4 rc=0 N=1 medians tok/s (code prose structured): 233.8 184.6 271.5 | dt=84.3s steps=4216 50.0 steps/s 19.99 ms/step acc_len=4.13 out=206.5 tok/s prompt=3171 tok
+2026-12-03T13:37:50Z sd_bench 5 rc=0 N=1 medians tok/s (code prose structured): 233.8 184.7 271.9 | dt=82.0s steps=4250 51.8 steps/s 19.30 ms/step acc_len=4.16 out=215.2 tok/s prompt=3171 tok
+2026-12-03T13:39:17Z sd_bench 6 rc=0 N=1 medians tok/s (code prose structured): 234.0 184.9 272.2 | dt=83.6s steps=4218 50.5 steps/s 19.82 ms/step acc_len=4.13 out=208.2 tok/s prompt=3171 tok
+2026-12-03T13:39:26Z nd_probe rc=0 :       run 1 vs 2: differ     0/862 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+2026-12-03T13:40:02Z std_battery rc=0 :   battery acceptance: 69.8% | emitted/step 3.79|  wall 3.7s | aggregate 654 tok/s | acceptance 66.6% | emitted/step 3.67|  run0: TTFT 3.30s | ~prefill 9.71k tok/s (approx tokens/TTFT)|  run1: TTFT 3.22s | ~prefill 9.93k tok/s (approx tokens/TTFT)|  secret=5193 | found=True | answer head: '<think>\nThe user is asking me to recall the secret access code for the north gat'|  byte-identical: True (len 1168 vs 1168)|
+2026-12-03T13:40:09Z greedy texts rc=0 : 4 tasks
+2026-12-03T13:42:00Z needle_1m rc=0 : ctrl-ZULU: ['OK-neg'] needle queries passed: 18/18 
+2026-12-03T13:42:00Z ARM DONE

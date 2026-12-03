@@ -1,0 +1,13 @@
+  924 samples; 565 steps in 10.02 s -> 16.35 ms/step
+      5.66 ms/step  34.6%  wait GPU-sampled tokens (PLE sync)  [vllm code 100%]
+      3.35 ms/step  20.5%  attn metadata  [vllm code 90%]
+      2.69 ms/step  16.5%  PLE stage (ids, read, gather)  [vllm code 97%]
+      0.85 ms/step   5.2%  other  [stdlib/other 62%, numpy 23%]
+      0.80 ms/step   4.9%  comms: wait last stage's tokens  [torch op 76%, vllm code 24%]
+      0.71 ms/step   4.3%  comms: send  [torch op 60%, vllm code 40%]
+      0.67 ms/step   4.1%  scheduler rpc  [vllm code 82%]
+      0.67 ms/step   4.1%  runner prepare_inputs  [vllm code 76%]
+      0.57 ms/step   3.5%  model-state prepare  [vllm code 88%]
+      0.28 ms/step   1.7%  postprocess / pp update  [vllm code 62%, triton launch 31%]
+      0.09 ms/step   0.5%  model forward (host)  [vllm code 80%, triton launch 20%]
+      0.02 ms/step   0.1%  comms: wait prev stage  [vllm code 100%]

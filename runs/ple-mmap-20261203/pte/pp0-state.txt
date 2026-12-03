@@ -1,0 +1,14 @@
+# PP0 (the stage that holds the PLE) of the two boots, read from /proc (read-only).
+# reader v3's boot
+14:45:08 UTC: VmRSS 52511780 kB RssAnon 2679896 RssFile 49386312 VmPTE 109404 kB Threads 129
+  process minflt 2103387 majflt 23319; main thread minflt 1474928 majflt 23221; the other live
+  threads about 40.5k minflt -> the background walk cost about 590k minor faults, none major
+  PLE maps 33: size 50000384 kB, rss 48904124 kB (97.81 %), maps under 98 % mapped: 15
+  missing kB per file: 00005 13280 | 00006 50100 00007 48360 00008 46676 00009 47408 00010 41856
+  | 00011-00029 16708-26588 | 00030 16088 00031 42228 00032 45920 00033 41032 00034 32056 00035 16708
+  00036 8636 | 00037 5488   (1.27 GiB in all; every file 96.8-99.4 % mapped)
+14:58:19 UTC: VmRSS 53278760 kB VmPTE 109636 kB; minflt 2172549 majflt 23319; threads 129, none
+  of the worker's besides the main thread busy; main thread idle in worker_busy_loop -> zmq poll
+# reader v2's second boot (no background walk)
+15:15:24 UTC (3.5 min of gate traffic after the warm): minflt 1759087 majflt 25134
+  PLE maps: size 48828 MiB, rss 28948 MiB (59.29 %); RssAnon 2682176 kB VmPTE 109480 kB

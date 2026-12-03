@@ -1,0 +1,29 @@
+/usr/local/lib/python3.14/dist-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+............FFF.                                                         [100%]
+=================================== FAILURES ===================================
+_________ test_disk_offload_maps_the_pages_once_the_cache_is_resident __________
+tests/models/qwen4_exp/test_ple.py:1795: in test_disk_offload_maps_the_pages_once_the_cache_is_resident
+    monkeypatch.setattr(embedding, "_map_pages", lambda: mapped.append(1))
+E   AttributeError: Qwen4ExpPLEDiskOffloadEmbedding(num_embeddings=24, num_embeddings_per_partition=24, embedding_dim=32, org_vocab_size=24, num_embeddings_padded=24, tp_size=1) has no attribute '_map_pages'
+________ test_disk_offload_page_mapping_reads_every_fault_around_window ________
+tests/models/qwen4_exp/test_ple.py:1841: in test_disk_offload_page_mapping_reads_every_fault_around_window
+    monkeypatch.setattr(nvidia_ngram_embedding_module, "_MAP_CHUNK_BYTES", 4096)
+E   AttributeError: <module 'vllm.models.qwen4_exp.nvidia.ngram_embedding' from '/work/vllm/models/qwen4_exp/nvidia/ngram_embedding.py'> has no attribute '_MAP_CHUNK_BYTES'
+____________ test_disk_offload_page_mapping_covers_every_shard_file ____________
+tests/models/qwen4_exp/test_ple.py:1861: in test_disk_offload_page_mapping_covers_every_shard_file
+    monkeypatch.setattr(nvidia_ngram_embedding_module, "_touch_pages", seen.append)
+E   AttributeError: <module 'vllm.models.qwen4_exp.nvidia.ngram_embedding' from '/work/vllm/models/qwen4_exp/nvidia/ngram_embedding.py'> has no attribute '_touch_pages'
+=============================== warnings summary ===============================
+vllm/distributed/engram_pool/verbs.py:257
+  /work/vllm/distributed/engram_pool/verbs.py:257: DeprecationWarning: Due to '_pack_', the 'mlx5_wqe_ctrl_seg' Structure will use memory layout compatible with MSVC (Windows). If this is intended, set _layout_ to 'ms'. The implicit default is deprecated and slated to become an error in Python 3.19.
+    class mlx5_wqe_ctrl_seg(Structure):
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/models/qwen4_exp/test_ple.py::test_disk_offload_maps_the_pages_once_the_cache_is_resident
+FAILED tests/models/qwen4_exp/test_ple.py::test_disk_offload_page_mapping_reads_every_fault_around_window
+FAILED tests/models/qwen4_exp/test_ple.py::test_disk_offload_page_mapping_covers_every_shard_file
+3 failed, 13 passed, 148 deselected, 1 warning in 8.17s

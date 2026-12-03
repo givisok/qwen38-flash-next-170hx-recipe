@@ -1,0 +1,330 @@
+draw 1: storm prompt_tokens=139242 ttft=16.061 s prefill=8669 tok/s; errors storm=None decoders={}
+decoder completion tokens [2555.029126213592, 2453.5404530744336, 640, 2046.1359223300972]
+  decoders A_pure_before: 174.3 169.5 0.0 140.1  mean 121.0 tok/s
+  decoders B_storm: 10.7 12.4 0.0 12.0  mean 8.8 tok/s
+  decoders C_after: 8.4 10.8 0.0 7.6  mean 6.7 tok/s
+  metrics[c0]: iteration_count=198, iteration_sum=1480339, preemptions=0, running=4, spec_decode_num_accepted_tokens_total=1056, spec_decode_num_draft_tokens_total=1468, spec_decode_num_drafts_total=367, t=1796294382
+  metrics[c1]: iteration_count=1065, iteration_sum=1486423, preemptions=0, running=3, spec_decode_num_accepted_tokens_total=5759, spec_decode_num_draft_tokens_total=6992, spec_decode_num_drafts_total=1748, t=1796294392
+  metrics[s0]: iteration_count=1110, iteration_sum=1486738, preemptions=0, running=3, spec_decode_num_accepted_tokens_total=6006, spec_decode_num_draft_tokens_total=7264, spec_decode_num_drafts_total=1816, t=1796294393
+  metrics[s1]: iteration_count=1266, iteration_sum=1627077, preemptions=0, running=3, spec_decode_num_accepted_tokens_total=6871, spec_decode_num_draft_tokens_total=8204, spec_decode_num_drafts_total=2051, t=1796294409
+steps: control 460 (drafts/K) in 10.02 s = 21.8 ms/step; storm 78 (drafts/K) in 16.10 s = 205.6 ms/step
+storm window iteration tokens +140339 -> 1792 tokens per step; decoders' drafts +235 accepted +865
+
+######## Worker_PP0 [control] MainThread 8.99 s seen in a 10.02 s window (90%); steps in window 460 -> 21.8 ms per step
+  blocked   2.7% =   0.52 ms/step (explicit sync   0.6% =   0.11 ms/step; comms/other   2.1%)
+  host work  97.3% =  19.01 ms/step
+  threads: {'tqdm_monitor': 1830, 'Thread-1 (_report_usage_worker)': 915, 'DeathPipeMonitor': 915, 'WorkerAsyncOutputCopy': 915, 'MainThread': 899}
+  GDN builder lines with samples (line: ms per step; * = host-mask index of a device tensor):
+     412: 3 samples =  0.065 ms/step
+     422: 3 samples =  0.065 ms/step
+     469: 3 samples =  0.065 ms/step
+     720: 3 samples =  0.065 ms/step
+     739: 3 samples =  0.065 ms/step
+    all host-mask index lines together: 0 samples =  0.000 ms/step
+  top leaves (ms per step):
+      7.364 ms/step  37.7%  stage_host_rows (vllm/models/qwen4_exp/nvidia/ngram_embedding.py:848)
+      0.695 ms/step   3.6%  _read_rows (vllm/models/qwen4_exp/nvidia/ngram_embedding.py:253)
+      0.652 ms/step   3.3%  broadcast (torch/distributed/distributed_c10d.py:3781)
+      0.608 ms/step   3.1%  _read_rows (vllm/models/qwen4_exp/nvidia/ngram_embedding.py:247)
+      0.500 ms/step   2.6%  _read_rows (vllm/models/qwen4_exp/nvidia/ngram_embedding.py:248)
+      0.282 ms/step   1.4%  dynamic_func (<string>:4)
+      0.282 ms/step   1.4%  __call__ (triton/backends/nvidia/driver.py:331)
+      0.261 ms/step   1.3%  isend (torch/distributed/distributed_c10d.py:3286)
+      0.239 ms/step   1.2%  async_tensor_h2d (vllm/utils/torch_utils.py:749)
+      0.217 ms/step   1.1%  _wrapfunc (numpy/_core/fromnumeric.py:54)
+      0.196 ms/step   1.0%  dequeue (vllm/distributed/device_communicators/shm_broadcast.py:1041)
+      0.196 ms/step   1.0%  run (triton/runtime/jit.py:778)
+      0.130 ms/step   0.7%  forward (vllm/model_executor/layers/vocab_parallel_embedding.py:548)
+      0.130 ms/step   0.7%  build (vllm/v1/attention/backends/short_conv_attn.py:368)
+      0.130 ms/step   0.7%  async_tensor_h2d (vllm/utils/torch_utils.py:740)
+      0.130 ms/step   0.7%  split_decodes_and_prefills (vllm/v1/attention/backends/utils.py:980)
+      0.130 ms/step   0.7%  async_tensor_h2d (vllm/utils/torch_utils.py:736)
+      0.109 ms/step   0.6%  _prepare_ngram_context (vllm/models/qwen4_exp/nvidia/model_state.py:87)
+      0.109 ms/step   0.6%  _copy (vllm/models/qwen4_exp/nvidia/host_staged_embedding.py:81)
+      0.109 ms/step   0.6%  build_attn_metadata (vllm/v1/worker/gpu/attn_utils.py:518)
+      0.109 ms/step   0.6%  build (vllm/models/qwen4_exp/common/qsa_indexer.py:720)
+      0.109 ms/step   0.6%  _gather_host_rows (vllm/models/qwen4_exp/nvidia/ngram_embedding.py:197)
+      0.087 ms/step   0.4%  build (vllm/models/qwen4_exp/common/qsa_indexer.py:723)
+      0.087 ms/step   0.4%  _prepare_ngram_context (vllm/models/qwen4_exp/nvidia/model_state.py:90)
+  anywhere on the stack (ms per step):
+     17.552 ms/step  execute_model
+      3.411 ms/step  build_attn_metadata
+      1.086 ms/step  build (vllm/v1/attention/backends/gdn_attn.py
+      0.825 ms/step  build (vllm/v1/attention/backends/short_conv_attn.py
+      0.695 ms/step  build (vllm/models/qwen4_exp/common/qsa_indexer.py
+     10.319 ms/step  stage_host_rows
+      2.107 ms/step  _read_rows
+      1.325 ms/step  sample
+      0.282 ms/step  update_block_table
+     18.552 ms/step  execute
+      0.326 ms/step  _sample
+     12.230 ms/step  prepare_inputs
+
+######## Worker_PP1 [control] MainThread 9.31 s seen in a 10.02 s window (93%); steps in window 460 -> 21.8 ms per step
+  blocked  62.2% =  12.58 ms/step (explicit sync   0.1% =   0.02 ms/step; comms/other  62.1%)
+  host work  37.8% =   7.65 ms/step
+  threads: {'tqdm_monitor': 1870, 'WorkerAsyncOutputCopy': 935, 'DeathPipeMonitor': 935, 'MainThread': 931}
+  GDN builder lines with samples (line: ms per step; * = host-mask index of a device tensor):
+     412: 3 samples =  0.065 ms/step
+     422: 8 samples =  0.174 ms/step
+     469: 3 samples =  0.065 ms/step
+     473: 4 samples =  0.087 ms/step
+     478: 3 samples =  0.065 ms/step
+     714: 5 samples =  0.109 ms/step
+     718: 4 samples =  0.087 ms/step
+     720: 3 samples =  0.065 ms/step
+    all host-mask index lines together: 0 samples =  0.000 ms/step
+  top leaves (ms per step):
+     11.405 ms/step  56.4%  recv (torch/distributed/distributed_c10d.py:3433)
+      0.565 ms/step   2.8%  irecv (torch/distributed/distributed_c10d.py:3343)
+      0.261 ms/step   1.3%  broadcast (torch/distributed/distributed_c10d.py:3781)
+      0.261 ms/step   1.3%  isend (torch/distributed/distributed_c10d.py:3286)
+      0.174 ms/step   0.9%  dequeue (vllm/distributed/device_communicators/shm_broadcast.py:1041)
+      0.174 ms/step   0.9%  __call__ (triton/backends/nvidia/driver.py:331)
+      0.152 ms/step   0.8%  async_tensor_h2d (vllm/utils/torch_utils.py:749)
+      0.109 ms/step   0.5%  build_attn_metadata (vllm/v1/worker/gpu/attn_utils.py:540)
+      0.109 ms/step   0.5%  isend_tensor_dict (vllm/distributed/parallel_state.py:1242)
+      0.109 ms/step   0.5%  build (vllm/v1/attention/backends/gdn_attn.py:714)
+      0.109 ms/step   0.5%  dynamic_func (<string>:4)
+      0.109 ms/step   0.5%  async_tensor_h2d (vllm/utils/torch_utils.py:738)
+      0.109 ms/step   0.5%  _prepare_ngram_context (vllm/models/qwen4_exp/nvidia/model_state.py:90)
+      0.109 ms/step   0.5%  prepare_attn (vllm/v1/worker/gpu/model_states/mamba_hybrid.py:276)
+      0.109 ms/step   0.5%  prepare_attn (vllm/v1/worker/gpu/model_states/mamba_hybrid.py:275)
+      0.087 ms/step   0.4%  run (triton/runtime/jit.py:778)
+      0.087 ms/step   0.4%  prepare_attn (vllm/v1/worker/gpu/model_states/mamba_hybrid.py:268)
+      0.087 ms/step   0.4%  async_tensor_h2d (vllm/utils/torch_utils.py:740)
+      0.087 ms/step   0.4%  prepare_inputs (vllm/v1/worker/gpu/model_runner.py:1612)
+      0.087 ms/step   0.4%  receive (vllm/v1/worker/gpu/pp_utils.py:296)
+      0.087 ms/step   0.4%  _prepare_ngram_context (vllm/models/qwen4_exp/nvidia/model_state.py:83)
+      0.087 ms/step   0.4%  build (vllm/models/qwen4_exp/common/qsa_indexer.py:717)
+      0.087 ms/step   0.4%  run (triton/runtime/jit.py:741)
+      0.087 ms/step   0.4%  build (vllm/v1/attention/backends/gdn_attn.py:718)
+  anywhere on the stack (ms per step):
+     18.965 ms/step  execute_model
+      2.411 ms/step  build_attn_metadata
+      1.217 ms/step  build (vllm/v1/attention/backends/gdn_attn.py
+      0.630 ms/step  build (vllm/models/qwen4_exp/common/qsa_indexer.py
+      1.238 ms/step  sample
+     19.790 ms/step  execute
+      0.434 ms/step  _sample
+      1.673 ms/step  prepare_inputs
+
+######## Worker_PP2 [control] MainThread 8.87 s seen in a 10.02 s window (89%); steps in window 460 -> 21.8 ms per step
+  blocked  47.6% =   9.17 ms/step (explicit sync  28.7% =   5.54 ms/step; comms/other  18.8%)
+  host work  52.4% =  10.10 ms/step
+  threads: {'tqdm_monitor': 1782, 'DeathPipeMonitor': 891, 'WorkerAsyncOutputCopy': 890, 'MainThread': 887}
+  GDN builder lines with samples (line: ms per step; * = host-mask index of a device tensor):
+     412: 3 samples =  0.065 ms/step
+     422: 3 samples =  0.065 ms/step
+     465: 6 samples =  0.130 ms/step
+     478: 3 samples =  0.065 ms/step
+     739: 4 samples =  0.087 ms/step
+    all host-mask index lines together: 0 samples =  0.000 ms/step
+  top leaves (ms per step):
+      5.127 ms/step  26.6%  synchronize (torch/cuda/streams.py:254)
+      2.129 ms/step  11.0%  recv (torch/distributed/distributed_c10d.py:3433)
+      0.587 ms/step   3.0%  irecv (torch/distributed/distributed_c10d.py:3343)
+      0.413 ms/step   2.1%  broadcast (torch/distributed/distributed_c10d.py:3781)
+      0.304 ms/step   1.6%  dynamic_func (<string>:4)
+      0.282 ms/step   1.5%  run (triton/runtime/jit.py:778)
+      0.239 ms/step   1.2%  update_block_table (vllm/v1/attention/backends/gdn_attn.py:867)
+      0.239 ms/step   1.2%  _prepare_ngram_context (vllm/models/qwen4_exp/nvidia/model_state.py:87)
+      0.217 ms/step   1.1%  __call__ (triton/backends/nvidia/driver.py:331)
+      0.196 ms/step   1.0%  broadcast (vllm/v1/worker/gpu/pp_utils.py:344)
+      0.196 ms/step   1.0%  async_copy_to_np (vllm/v1/worker/gpu/async_utils.py:298)
+      0.174 ms/step   0.9%  run (triton/runtime/jit.py:779)
+      0.174 ms/step   0.9%  recv_object (vllm/distributed/parallel_state.py:953)
+      0.152 ms/step   0.8%  run (triton/runtime/jit.py:741)
+      0.152 ms/step   0.8%  _get_num_drafted_and_verified (vllm/v1/worker/gpu/model_runner.py:2494)
+      0.152 ms/step   0.8%  async_tensor_h2d (vllm/utils/torch_utils.py:736)
+      0.152 ms/step   0.8%  recv_object (vllm/distributed/parallel_state.py:975)
+      0.130 ms/step   0.7%  _prepare_ngram_context (vllm/models/qwen4_exp/nvidia/model_state.py:91)
+      0.130 ms/step   0.7%  _prepare_ngram_context (vllm/models/qwen4_exp/nvidia/model_state.py:84)
+      0.130 ms/step   0.7%  _get_num_drafted_and_verified (vllm/v1/worker/gpu/model_runner.py:2492)
+      0.130 ms/step   0.7%  build (vllm/models/qwen4_exp/common/qsa_indexer.py:720)
+      0.109 ms/step   0.6%  async_tensor_h2d (vllm/utils/torch_utils.py:749)
+      0.109 ms/step   0.6%  dequeue (vllm/distributed/device_communicators/shm_broadcast.py:1041)
+      0.109 ms/step   0.6%  KernelInterface.__getitem__.<locals>.<lambda> (triton/runtime/jit.py:374) (?)
+  anywhere on the stack (ms per step):
+      9.211 ms/step  execute_model
+      2.324 ms/step  build_attn_metadata
+      1.043 ms/step  build (vllm/v1/attention/backends/gdn_attn.py
+      0.630 ms/step  build (vllm/models/qwen4_exp/common/qsa_indexer.py
+      6.039 ms/step  propose
+      9.558 ms/step  sample
+      0.282 ms/step  update_block_table
+     18.573 ms/step  execute
+      1.347 ms/step  _sample
+      2.346 ms/step  prepare_inputs
+
+######## Worker_PP0 [storm] MainThread 12.28 s seen in a 16.10 s window (76%); steps in window 78 -> 205.6 ms per step
+  blocked   3.3% =   5.23 ms/step (explicit sync   0.5% =   0.77 ms/step; comms/other   2.9%)
+  host work  96.7% = 151.53 ms/step
+  threads: {'tqdm_monitor': 2512, 'Thread-1 (_report_usage_worker)': 1256, 'WorkerAsyncOutputCopy': 1256, 'DeathPipeMonitor': 1256, 'MainThread': 1228}
+  GDN builder lines with samples (line: ms per step; * = host-mask index of a device tensor):
+    *537: 2 samples =  0.255 ms/step
+    *550: 1 samples =  0.128 ms/step
+    *560: 2 samples =  0.255 ms/step
+    *578: 1 samples =  0.128 ms/step
+     622: 4 samples =  0.511 ms/step
+     635: 3 samples =  0.383 ms/step
+    all host-mask index lines together: 6 samples =  0.766 ms/step
+  top leaves (ms per step):
+     10.085 ms/step   6.4%  stage_host_rows (vllm/models/qwen4_exp/nvidia/ngram_embedding.py:848)
+      8.298 ms/step   5.3%  cuda_unquantized_gemm (vllm/model_executor/layers/utils.py:708)
+      6.383 ms/step   4.1%  __call__ (torch/_ops.py:1350)
+      3.702 ms/step   2.4%  __call__ (triton/backends/nvidia/driver.py:331)
+      3.191 ms/step   2.0%  _wrapfunc (numpy/_core/fromnumeric.py:54)
+      2.681 ms/step   1.7%  dynamic_func (<string>:4)
+      2.681 ms/step   1.7%  _unique_impl (torch/functional.py:973)
+      2.426 ms/step   1.5%  KernelInterface.__getitem__.<locals>.<lambda> (triton/runtime/jit.py:374) (?)
+      2.298 ms/step   1.5%  run (triton/runtime/jit.py:778)
+      2.298 ms/step   1.5%  run (triton/runtime/jit.py:741)
+      2.170 ms/step   1.4%  split (torch/_tensor.py:1069)
+      2.043 ms/step   1.3%  _read_rows (vllm/models/qwen4_exp/nvidia/ngram_embedding.py:248)
+      1.787 ms/step   1.1%  _call_impl (torch/nn/modules/module.py:1794)
+      1.787 ms/step   1.1%  rearrange_mixed_qkv (vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py:1360)
+      1.532 ms/step   1.0%  hc_silu (vllm/models/qwen4_exp/nvidia/ops/hc.py:111)
+      1.404 ms/step   0.9%  _wrapped_call_impl (torch/nn/modules/module.py:1783)
+      1.404 ms/step   0.9%  run (triton/runtime/jit.py:779)
+      1.277 ms/step   0.8%  forward_native (vllm/model_executor/layers/layernorm.py:171)
+      1.277 ms/step   0.8%  isend (torch/distributed/distributed_c10d.py:3286)
+      1.021 ms/step   0.7%  run (triton/runtime/jit.py:731)
+      1.021 ms/step   0.7%  compute_cache_key (triton/runtime/jit.py:594)
+      1.021 ms/step   0.7%  _forward_core (vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py:2040)
+      1.021 ms/step   0.7%  _forward_core (vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py:2379)
+      0.894 ms/step   0.6%  apply (vllm/model_executor/layers/fused_moe/modular_kernel.py:1687)
+  anywhere on the stack (ms per step):
+    133.149 ms/step  execute_model
+      8.809 ms/step  build_attn_metadata
+      3.702 ms/step  build (vllm/v1/attention/backends/gdn_attn.py
+      1.787 ms/step  build (vllm/v1/attention/backends/short_conv_attn.py
+      1.277 ms/step  build (vllm/models/qwen4_exp/common/qsa_indexer.py
+     18.766 ms/step  stage_host_rows
+      4.340 ms/step  _read_rows
+      1.277 ms/step  sample
+      5.106 ms/step  fused_marlin_moe
+      0.128 ms/step  pp_hop
+      1.149 ms/step  update_block_table
+      0.511 ms/step  _build_chunk_metadata
+      0.383 ms/step  compute_causal_conv1d_metadata
+    134.043 ms/step  execute
+      0.511 ms/step  _sample
+     98.936 ms/step  forward
+     22.723 ms/step  prepare_inputs
+
+######## Worker_PP1 [storm] MainThread 11.24 s seen in a 16.10 s window (70%); steps in window 78 -> 205.6 ms per step
+  blocked  16.1% =  23.11 ms/step (explicit sync   0.4% =   0.51 ms/step; comms/other  15.7%)
+  host work  83.9% = 120.38 ms/step
+  threads: {'tqdm_monitor': 2278, 'WorkerAsyncOutputCopy': 1139, 'DeathPipeMonitor': 1139, 'MainThread': 1124}
+  GDN builder lines with samples (line: ms per step; * = host-mask index of a device tensor):
+    *540: 2 samples =  0.255 ms/step
+    *550: 1 samples =  0.128 ms/step
+     622: 6 samples =  0.766 ms/step
+    *632: 1 samples =  0.128 ms/step
+     635: 4 samples =  0.511 ms/step
+    all host-mask index lines together: 4 samples =  0.511 ms/step
+  top leaves (ms per step):
+     18.000 ms/step  12.5%  recv (torch/distributed/distributed_c10d.py:3433)
+      7.149 ms/step   5.0%  cuda_unquantized_gemm (vllm/model_executor/layers/utils.py:708)
+      6.766 ms/step   4.7%  __call__ (torch/_ops.py:1350)
+      3.447 ms/step   2.4%  KernelInterface.__getitem__.<locals>.<lambda> (triton/runtime/jit.py:374) (?)
+      3.447 ms/step   2.4%  run (triton/runtime/jit.py:778)
+      3.064 ms/step   2.1%  dynamic_func (<string>:4)
+      2.936 ms/step   2.0%  __call__ (triton/backends/nvidia/driver.py:331)
+      2.170 ms/step   1.5%  run (triton/runtime/jit.py:741)
+      2.170 ms/step   1.5%  rearrange_mixed_qkv (vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py:1360)
+      2.043 ms/step   1.4%  run (triton/runtime/jit.py:779)
+      1.660 ms/step   1.2%  forward (vllm/model_executor/layers/fused_moe/router/gate_linear.py:383)
+      1.660 ms/step   1.2%  _call_impl (torch/nn/modules/module.py:1794)
+      1.404 ms/step   1.0%  apply_qsa_rope (vllm/models/qwen4_exp/nvidia/qsa_indexer.py:39)
+      1.277 ms/step   0.9%  irecv (torch/distributed/distributed_c10d.py:3343)
+      1.277 ms/step   0.9%  hc_gate_mix (vllm/models/qwen4_exp/nvidia/ops/hc.py:170)
+      1.277 ms/step   0.9%  split (torch/_tensor.py:1069)
+      1.277 ms/step   0.9%  hc_silu (vllm/models/qwen4_exp/nvidia/ops/hc.py:111)
+      1.021 ms/step   0.7%  forward_native (vllm/model_executor/layers/layernorm.py:171)
+      1.021 ms/step   0.7%  compute_cache_key (triton/runtime/jit.py:594)
+      0.894 ms/step   0.6%  _resize_cache (vllm/model_executor/layers/fused_moe/utils.py:312)
+      0.894 ms/step   0.6%  quantize (vllm/models/qwen4_exp/nvidia/pp_hop.py:30)
+      0.766 ms/step   0.5%  async_tensor_h2d (vllm/utils/torch_utils.py:738)
+      0.766 ms/step   0.5%  run (triton/runtime/autotuner.py:482)
+      0.766 ms/step   0.5%  hc_combine_norm (vllm/models/qwen4_exp/nvidia/ops/hc.py:547)
+  anywhere on the stack (ms per step):
+    126.766 ms/step  execute_model
+      5.745 ms/step  build_attn_metadata
+      3.191 ms/step  build (vllm/v1/attention/backends/gdn_attn.py
+      0.638 ms/step  build (vllm/models/qwen4_exp/common/qsa_indexer.py
+      1.915 ms/step  sample
+      6.255 ms/step  fused_marlin_moe
+      0.894 ms/step  pp_hop
+      0.638 ms/step  update_block_table
+      0.894 ms/step  _build_chunk_metadata
+      0.638 ms/step  compute_causal_conv1d_metadata
+    127.787 ms/step  execute
+      0.894 ms/step  _sample
+     95.362 ms/step  forward
+      3.957 ms/step  prepare_inputs
+
+######## Worker_PP2 [storm] MainThread 12.51 s seen in a 16.10 s window (78%); steps in window 78 -> 205.6 ms per step
+  blocked  25.0% =  39.96 ms/step (explicit sync   4.1% =   6.51 ms/step; comms/other  20.9%)
+  host work  75.0% = 119.74 ms/step
+  threads: {'tqdm_monitor': 2532, 'WorkerAsyncOutputCopy': 1266, 'DeathPipeMonitor': 1266, 'MainThread': 1251}
+  GDN builder lines with samples (line: ms per step; * = host-mask index of a device tensor):
+     473: 3 samples =  0.383 ms/step
+    *540: 1 samples =  0.128 ms/step
+    *550: 1 samples =  0.128 ms/step
+    *560: 2 samples =  0.255 ms/step
+    *578: 1 samples =  0.128 ms/step
+     622: 4 samples =  0.511 ms/step
+    *632: 2 samples =  0.255 ms/step
+    all host-mask index lines together: 7 samples =  0.894 ms/step
+  top leaves (ms per step):
+     29.234 ms/step  18.3%  recv (torch/distributed/distributed_c10d.py:3433)
+      6.638 ms/step   4.2%  __call__ (torch/_ops.py:1350)
+      6.511 ms/step   4.1%  cuda_unquantized_gemm (vllm/model_executor/layers/utils.py:708)
+      4.851 ms/step   3.0%  synchronize (torch/cuda/streams.py:254)
+      4.213 ms/step   2.6%  __call__ (triton/backends/nvidia/driver.py:331)
+      3.574 ms/step   2.2%  run (triton/runtime/jit.py:778)
+      3.064 ms/step   1.9%  dynamic_func (<string>:4)
+      2.553 ms/step   1.6%  _call_impl (torch/nn/modules/module.py:1794)
+      2.298 ms/step   1.4%  forward (vllm/model_executor/layers/fused_moe/router/gate_linear.py:383)
+      2.298 ms/step   1.4%  KernelInterface.__getitem__.<locals>.<lambda> (triton/runtime/jit.py:374) (?)
+      1.915 ms/step   1.2%  run (triton/runtime/jit.py:741)
+      1.404 ms/step   0.9%  run (triton/runtime/jit.py:779)
+      1.149 ms/step   0.7%  forward_native (vllm/model_executor/layers/layernorm.py:171)
+      1.149 ms/step   0.7%  _resize_cache (vllm/model_executor/layers/fused_moe/utils.py:312)
+      1.149 ms/step   0.7%  broadcast (torch/distributed/distributed_c10d.py:3781)
+      1.021 ms/step   0.6%  _forward_core (vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py:2082)
+      1.021 ms/step   0.6%  forward_cuda (vllm/model_executor/layers/activation.py:149)
+      1.021 ms/step   0.6%  solve_tril (vllm/third_party/flash_linear_attention/ops/solve_tril.py:495)
+      0.894 ms/step   0.6%  run (triton/runtime/autotuner.py:483)
+      0.894 ms/step   0.6%  _wrapped_call_impl (torch/nn/modules/module.py:1783)
+      0.894 ms/step   0.6%  hc_combine_norm (vllm/models/qwen4_exp/nvidia/ops/hc.py:547)
+      0.894 ms/step   0.6%  hc_silu (vllm/models/qwen4_exp/nvidia/ops/hc.py:111)
+      0.766 ms/step   0.5%  _forward_core (vllm/model_executor/layers/mamba/gdn/qwen_gdn_linear_attn.py:2083)
+      0.766 ms/step   0.5%  split (torch/_tensor.py:1069)
+  anywhere on the stack (ms per step):
+    124.085 ms/step  execute_model
+      7.149 ms/step  build_attn_metadata
+      4.085 ms/step  build (vllm/v1/attention/backends/gdn_attn.py
+      1.149 ms/step  build (vllm/models/qwen4_exp/common/qsa_indexer.py
+     14.426 ms/step  propose
+     19.532 ms/step  sample
+      5.362 ms/step  fused_marlin_moe
+      0.894 ms/step  update_block_table
+      0.638 ms/step  _build_chunk_metadata
+      0.255 ms/step  compute_causal_conv1d_metadata
+    143.106 ms/step  execute
+      2.426 ms/step  _sample
+      0.383 ms/step  compute_logits
+     90.638 ms/step  forward
+      3.064 ms/step  prepare_inputs
+
+==== summary (ms per engine step)
+worker     window      seen  blocked hostwork masklines
+Worker_PP0 control    19.53     0.52    19.01     0.000
+Worker_PP1 control    20.22    12.58     7.65     0.000
+Worker_PP2 control    19.27     9.17    10.10     0.000
+Worker_PP0 storm     156.77     5.23   151.53     0.766
+Worker_PP1 storm     143.49    23.11   120.38     0.511
+Worker_PP2 storm     159.70    39.96   119.74     0.894

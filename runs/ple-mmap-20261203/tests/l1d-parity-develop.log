@@ -1,0 +1,32 @@
+/usr/local/lib/python3.14/dist-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+.s.s.s.s.s.s..............ss........................ssss..ssssssssss.... [ 44%]
+................ssssssssssssssssssssssssssssssssssssssssssssssssssssssss [ 89%]
+sssssss.sssssssss                                                        [100%]
+=============================== warnings summary ===============================
+vllm/distributed/engram_pool/verbs.py:257
+  /work/vllm/distributed/engram_pool/verbs.py:257: DeprecationWarning: Due to '_pack_', the 'mlx5_wqe_ctrl_seg' Structure will use memory layout compatible with MSVC (Windows). If this is intended, set _layout_ to 'ms'. The implicit default is deprecated and slated to become an error in Python 3.19.
+    class mlx5_wqe_ctrl_seg(Structure):
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+SKIPPED [6] tests/models/qwen4_exp/test_ple.py:119: CUDA required
+SKIPPED [2] tests/models/qwen4_exp/test_ple.py:556: CUDA is required
+SKIPPED [1] tests/models/qwen4_exp/test_ple.py:1019: requires CUDA
+SKIPPED [2] tests/models/qwen4_exp/test_ple.py:1047: requires CUDA
+SKIPPED [1] tests/models/qwen4_exp/test_ple.py:1111: requires CUDA
+SKIPPED [3] tests/models/qwen4_exp/test_ple.py:1399: requires two CUDA GPUs
+SKIPPED [7] tests/models/qwen4_exp/test_ple.py:1444: host staging is CUDA-only
+SKIPPED [10] tests/models/qwen4_exp/test_ple.py:2043: fused PLE needs CUDA
+SKIPPED [1] tests/models/qwen4_exp/test_ple.py:2132: fused PLE needs CUDA
+SKIPPED [42] tests/models/qwen4_exp/test_ple.py:2797: fused conv needs CUDA
+SKIPPED [8] tests/models/qwen4_exp/test_ple.py:2953: fused conv needs CUDA
+SKIPPED [2] tests/models/qwen4_exp/test_ple.py:3074: fused gate needs CUDA
+SKIPPED [2] tests/models/qwen4_exp/test_ple.py:3217: requires CUDA or ROCm
+SKIPPED [1] tests/models/qwen4_exp/test_ple.py:3261: requires CUDA or ROCm
+SKIPPED [2] tests/models/qwen4_exp/test_ple.py:3280: requires CUDA or ROCm
+SKIPPED [2] tests/models/qwen4_exp/test_ple.py:3317: requires CUDA or ROCm
+SKIPPED [2] tests/models/qwen4_exp/test_ple.py:3366: only the ROCm backend runs the n-gram embedding under torch.compile
+67 passed, 94 skipped, 1 warning in 42.25s

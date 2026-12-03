@@ -1,0 +1,11 @@
+  936 samples; 346 steps in 10.03 s -> 27.05 ms/step
+     13.01 ms/step  48.1%  comms: wait prev stage  [torch op 72%, vllm code 28%]
+      5.29 ms/step  19.6%  attn metadata  [vllm code 91%]
+      2.49 ms/step   9.2%  scheduler rpc  [vllm code 86%]
+      1.91 ms/step   7.1%  runner prepare_inputs  [vllm code 82%]
+      1.27 ms/step   4.7%  comms: wait last stage's tokens  [torch op 80%]
+      1.21 ms/step   4.5%  comms: send  [torch op 52%, vllm code 48%]
+      1.04 ms/step   3.8%  model-state prepare  [vllm code 83%]
+      0.38 ms/step   1.4%  other  [triton launch 38%, stdlib/other 38%]
+      0.38 ms/step   1.4%  postprocess / pp update  [triton launch 38%, vllm code 31%, stdlib/other 23%]
+      0.09 ms/step   0.3%  model forward (host)  [triton launch 67%, vllm code 33%]

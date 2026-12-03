@@ -6,7 +6,7 @@
 # launcher was run-qwen38fn.sh. Differences from it:
 #   - image: the upstream nightly of main 70b67cf805 (here under the test
 #     image's tag, which is that nightly plus a few test packages);
-#   - fork tree: the worktree on jump/develop (25 changed files, one bind
+#   - fork tree: the worktree on jump/develop (26 changed files, one bind
 #     each, over the image's own package), not the 44 of the old base;
 #   - vLLM lives under python3.14 in the new image;
 #   - no PLE staging, no PLE prefill-checkpoint switch, no DFlash/SWA knobs:
@@ -28,6 +28,11 @@
 #   - the GDN causal conv multiplies in fp32 (since 2026-12-02): upstream #52905's
 #     two lines in the Triton kernels, which rounded every product to bf16 before
 #     the fp32 accumulation; one more bind (runs/gdn-conv-fp32-trial-20261202.txt).
+#   - the PLE disk-offload reader gathers its rows from mappings of the shard
+#     files (since 2026-12-03) instead of one read syscall per row: with the
+#     pages in the page cache a step issues no syscall per row (34 % of every
+#     prefill step was that loop); a cold shard keeps upstream's read-ahead
+#     hint; one more bind (runs/ple-mmap-reader-20261203.txt).
 #
 # All serve args live in configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml; this
 # script is only container plumbing and the env knobs that are not CLI args.
@@ -101,6 +106,7 @@ exec docker run -d --pull=never --name "$NAME" \
   -v "$D/model_executor/layers/fused_moe/experts/marlin_moe.py:$V/model_executor/layers/fused_moe/experts/marlin_moe.py:ro" \
   -v "$D/models/qwen4_exp/common/qsa_indexer.py:$V/models/qwen4_exp/common/qsa_indexer.py:ro" \
   -v "$D/models/qwen4_exp/nvidia/hyperconnection.py:$V/models/qwen4_exp/nvidia/hyperconnection.py:ro" \
+  -v "$D/models/qwen4_exp/nvidia/ngram_embedding.py:$V/models/qwen4_exp/nvidia/ngram_embedding.py:ro" \
   -v "$D/models/qwen4_exp/nvidia/ops/hc.py:$V/models/qwen4_exp/nvidia/ops/hc.py:ro" \
   -v "$D/models/qwen4_exp/nvidia/ops/cute_dsl/hc_up_gate_mix_small_m.py:$V/models/qwen4_exp/nvidia/ops/cute_dsl/hc_up_gate_mix_small_m.py:ro" \
   -v "$D/model_executor/layers/mamba/ops/causal_conv1d.py:$V/model_executor/layers/mamba/ops/causal_conv1d.py:ro" \

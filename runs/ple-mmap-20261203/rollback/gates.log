@@ -1,0 +1,13 @@
+15:12:59 container started 2026-12-03T15:09:04.511130037Z
+15:13:59 autowarm: 2026-12-03T15:12:58Z warm (new server instance 15b9f98cf4d1); before: PLE files=33 resident=12.87/47.68GiB (27.0%) least|2026-12-03T15:13:55Z after: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.sa|2026-12-03T15:13:55Z server 200 after the warm|
+15:13:59 health 200
+prompt tokens 14844, logprobs 14843, 2.73 s, sha256 5bbe80673b2867ac -> /tmp/l1/ref-v2boot.json
+prompt tokens 14844, logprobs 14843, 1.95 s, sha256 5bbe80673b2867ac -> /tmp/l1/ref-v2boot-again.json
+15:14:53 sd_bench 8 rc=0 : 160.0 tok/s | aggregate 954.7 tok/s | TTFT 311 ms|114.9 tok/s | aggregate 847.3 tok/s | TTFT 244 ms|171.7 tok/s | aggregate 1312.1 tok/s | TTFT 236 ms|
+15:15:01 greedy texts rc=0 : 4 tasks
+15:16:51 needle_1m rc=0 : ctrl-ZULU: ['OK-neg'] needle queries passed: 18/18 
+15:17:07 filler right after the needle: filler@0 draw 0: prompt_tokens=230421 ttft=12.42s 18549 tok/s
+15:17:18 never-read code after it    : code@540000 draw 0: prompt_tokens=130752 ttft=7.86s 16632 tok/s
+prompt tokens 14844, logprobs 14843, 2.00 s, sha256 5bbe80673b2867ac -> /tmp/l1/ref-v2boot-post.json
+15:17:20 health 200 restarts 0 error lines 0
+15:17:20 AFTER DONE

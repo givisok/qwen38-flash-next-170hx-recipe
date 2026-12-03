@@ -1,0 +1,6 @@
+2026-12-03T14:34:52Z warm (new server instance f379276e2e19); before: PLE files=33 resident=12.58/47.68GiB (26.4%) least=official-fp8-ple-model-00036-of-00131.safetensors 4% | OTHER shards files=56 resident=44.63GiB of 85.2 | MemTotal=72.0 MemAvailable=59.3 Cached=59.2 Shmem=0.9 GiB
+2026-12-03T14:35:56Z after: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=72.0 MemAvailable=59.2 Cached=49.7 Shmem=0.9 GiB (rc=0)
+2026-12-03T14:35:56Z server 200 after the warm
+2026-12-03T15:12:58Z warm (new server instance 15b9f98cf4d1); before: PLE files=33 resident=12.87/47.68GiB (27.0%) least=official-fp8-ple-model-00025-of-00131.safetensors 1% | OTHER shards files=56 resident=38.49GiB of 85.2 | MemTotal=72.0 MemAvailable=59.2 Cached=53.5 Shmem=0.9 GiB
+2026-12-03T15:13:55Z after: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=72.0 MemAvailable=59.2 Cached=49.9 Shmem=0.9 GiB (rc=0)
+2026-12-03T15:13:55Z server 200 after the warm

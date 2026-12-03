@@ -1,0 +1,31 @@
+doc chars=1535949 tokens=1010326 (target 1010000)
+codes={'ALPHA': '969031', 'BRAVO': '091797', 'CHARLIE': '815557', 'DELTA': '150011', 'ECHO': '976679', 'FOXTROT': '044416'}
+r1 ALPHA@5%: PASS | ptok=1010360 cached=0 | ttft=61.8s total=61.8s comp=7 | '969031'
+r1 BRAVO@20%: PASS | ptok=1010361 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '091797'
+r1 CHARLIE@40%: PASS | ptok=1010362 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '815557'
+r1 DELTA@60%: PASS | ptok=1010361 cached=1009152 | ttft=2.6s total=2.7s comp=7 | '150011'
+r1 ECHO@80%: PASS | ptok=1010361 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '976679'
+r1 FOXTROT@95%: PASS | ptok=1010362 cached=1009152 | ttft=2.6s total=2.6s comp=7 | '044416'
+r2 ALPHA@5%: PASS | ptok=1010354 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '969031'
+r2 BRAVO@20%: PASS | ptok=1010355 cached=1009152 | ttft=2.6s total=2.6s comp=7 | '091797'
+r2 CHARLIE@40%: PASS | ptok=1010356 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '815557'
+r2 DELTA@60%: PASS | ptok=1010355 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '150011'
+r2 ECHO@80%: PASS | ptok=1010355 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '976679'
+r2 FOXTROT@95%: PASS | ptok=1010356 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '044416'
+r3 ALPHA@5%: PASS | ptok=1010359 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '969031'
+r3 BRAVO@20%: PASS | ptok=1010360 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '091797'
+r3 CHARLIE@40%: PASS | ptok=1010361 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '815557'
+r3 DELTA@60%: PASS | ptok=1010360 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '150011'
+r3 ECHO@80%: PASS | ptok=1010360 cached=1009152 | ttft=2.4s total=2.5s comp=7 | '976679'
+r3 FOXTROT@95%: PASS | ptok=1010361 cached=1009152 | ttft=2.4s total=2.5s comp=7 | '044416'
+ctrl ZULU (absent station): OK-neg | ptok=1010362 cached=1009152 | ttft=2.4s total=2.6s comp=32 | 'There is no secret access code for station ZULU mentioned in'
+
+=== SUMMARY (per depth, rounds in order) ===
+ALPHA@5%: ['PASS', 'PASS', 'PASS']
+BRAVO@20%: ['PASS', 'PASS', 'PASS']
+CHARLIE@40%: ['PASS', 'PASS', 'PASS']
+DELTA@60%: ['PASS', 'PASS', 'PASS']
+ECHO@80%: ['PASS', 'PASS', 'PASS']
+FOXTROT@95%: ['PASS', 'PASS', 'PASS']
+ctrl-ZULU: ['OK-neg']
+needle queries passed: 18/18

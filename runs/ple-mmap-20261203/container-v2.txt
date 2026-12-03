@@ -1,0 +1,5 @@
+started=2026-12-03T13:23:10.194162542Z restarts=0
+error lines: 0
+2026-12-03T11:08:47Z up=0d00h44m restarts=0 lines=1128(+1128) realign cow=0 promote=0 tb=0 err=0 | total: cow=0 promote=0 tb=0 err=0 | PLE=100.0% | OK
+2026-12-03T12:09:16Z up=0d01h45m restarts=0 lines=1395(+267) cow=0 promote=0 tb=0 err=0 | total: cow=0 promote=0 tb=0 err=0 | PLE=100.0% | OK
+2026-12-03T13:09:46Z up=0d02h45m restarts=0 lines=1402(+7) cow=0 promote=0 tb=0 err=0 | total: cow=0 promote=0 tb=0 err=0 | PLE=100.0% | OK

@@ -1,0 +1,9 @@
+# 2026-12-03 14:59-15:00 UTC (17:59-18:00 MSK), reader v3's boot, 25 minutes after the gates:
+# one filler and one never-read code draw (scripts/ttft_draw.py) with PP0's fault counters
+# and the PLE mappings' resident size around them.
+PP0 pid 401253; 14:59:27 UTC; before minflt 2172552 majflt 23319 | PLE mapped 48383 MiB
+filler@0 draw 0: prompt_tokens=230421 ttft=12.44s 18520 tok/s
+after filler : minflt 2172568 majflt 23319 | PLE mapped 48383 MiB
+code corpus from char 540000: 539986 chars
+code@540000 draw 0: prompt_tokens=130752 ttft=7.40s 17673 tok/s
+after code   : minflt 2176126 majflt 23319 | PLE mapped 48512 MiB

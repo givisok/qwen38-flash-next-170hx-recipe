@@ -1,0 +1,140 @@
+/usr/local/lib/python3.14/dist-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+..........................ssssssssssssssssssssssssssssssssssssssssssssss [ 14%]
+sssssssssssssssssssssssssssssssssssssss......................sssssssssss [ 28%]
+.............s.s.s.s.s.s..............ss........................ssss..ss [ 42%]
+ssssssss.......................sssssssssssssssssssssssssssssssssssssssss [ 56%]
+ssssssssssssssssssssss.sssssssss.....................ssssssssssssssssss. [ 70%]
+ss.................sssssssssssssssssssssssssssssssssssssssssssssssssssss [ 84%]
+sssssssssssssssssssssssssssssssssssssssssss.............sss............. [ 98%]
+........                                                                 [100%]
+==================================== ERRORS ====================================
+___________ ERROR collecting tests/models/qwen4_exp/test_qsa_amd.py ____________
+tests/models/qwen4_exp/test_qsa_amd.py:18: in <module>
+    from vllm.models.qwen4_exp.amd.ops import qsa as qsa_ops
+vllm/models/qwen4_exp/amd/ops/qsa.py:13: in <module>
+    from vllm.platforms.rocm import get_cdna_version
+vllm/platforms/rocm.py:217: in <module>
+    _GCN_ARCH = _get_gcn_arch()
+                ^^^^^^^^^^^^^^^
+vllm/platforms/rocm.py:211: in _get_gcn_arch
+    return torch.cuda.get_device_properties("cuda").gcnArchName
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/torch/cuda/__init__.py:799: in get_device_properties
+    _lazy_init()  # will define _get_device_properties
+    ^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/torch/cuda/__init__.py:591: in _lazy_init
+    torch._C._cuda_init()
+E   RuntimeError: Found no NVIDIA driver on your system. Please check that you have an NVIDIA GPU and installed a driver from http://www.nvidia.com/Download/index.aspx
+_______ ERROR collecting tests/models/qwen4_exp/test_qsa_prepare_amd.py ________
+tests/models/qwen4_exp/test_qsa_prepare_amd.py:9: in <module>
+    from vllm.models.qwen4_exp.amd.ops.qsa import (
+vllm/models/qwen4_exp/amd/ops/qsa.py:13: in <module>
+    from vllm.platforms.rocm import get_cdna_version
+vllm/platforms/rocm.py:217: in <module>
+    _GCN_ARCH = _get_gcn_arch()
+                ^^^^^^^^^^^^^^^
+vllm/platforms/rocm.py:211: in _get_gcn_arch
+    return torch.cuda.get_device_properties("cuda").gcnArchName
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/torch/cuda/__init__.py:799: in get_device_properties
+    _lazy_init()  # will define _get_device_properties
+    ^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/torch/cuda/__init__.py:591: in _lazy_init
+    torch._C._cuda_init()
+E   RuntimeError: Found no NVIDIA driver on your system. Please check that you have an NVIDIA GPU and installed a driver from http://www.nvidia.com/Download/index.aspx
+________________ ERROR collecting tests/kernels/test_engram.py _________________
+tests/kernels/test_engram.py:21: in <module>
+    from vllm.models.deepseek_v41.amd import engram as rocm_engram_ops
+vllm/models/deepseek_v41/amd/engram.py:18: in <module>
+    from vllm.platforms.rocm import get_cdna_version
+vllm/platforms/rocm.py:217: in <module>
+    _GCN_ARCH = _get_gcn_arch()
+                ^^^^^^^^^^^^^^^
+vllm/platforms/rocm.py:211: in _get_gcn_arch
+    return torch.cuda.get_device_properties("cuda").gcnArchName
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/torch/cuda/__init__.py:799: in get_device_properties
+    _lazy_init()  # will define _get_device_properties
+    ^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/torch/cuda/__init__.py:591: in _lazy_init
+    torch._C._cuda_init()
+E   RuntimeError: Found no NVIDIA driver on your system. Please check that you have an NVIDIA GPU and installed a driver from http://www.nvidia.com/Download/index.aspx
+=============================== warnings summary ===============================
+vllm/distributed/engram_pool/verbs.py:257
+  /work/vllm/distributed/engram_pool/verbs.py:257: DeprecationWarning: Due to '_pack_', the 'mlx5_wqe_ctrl_seg' Structure will use memory layout compatible with MSVC (Windows). If this is intended, set _layout_ to 'ms'. The implicit default is deprecated and slated to become an error in Python 3.19.
+    class mlx5_wqe_ctrl_seg(Structure):
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+ERROR tests/models/qwen4_exp/test_qsa_amd.py - RuntimeError: Found no NVIDIA ...
+ERROR tests/models/qwen4_exp/test_qsa_prepare_amd.py - RuntimeError: Found no...
+ERROR tests/kernels/test_engram.py - RuntimeError: Found no NVIDIA driver on ...
+SKIPPED [1] tests/models/qwen4_exp/test_mega_moe.py:38: could not import 'vllm.third_party.deep_gemm.utils.math': No module named 'vllm.third_party.deep_gemm.utils'
+SKIPPED [1] tests/models/qwen4_exp/test_qsa_topk_tiefix.py:25: CUDA, or TRITON_INTERPRET=1, required for the top-k tests
+SKIPPED [1] tests/models/qwen4_exp/test_tpsp.py:18: Qwen4Exp SP requires CUDA or ROCm
+SKIPPED [1] tests/models/qwen4_exp/test_hc_ops.py:56: HC kernels require CUDA and Triton
+SKIPPED [1] tests/models/qwen4_exp/test_hc_ops.py:70: HC kernels require CUDA and Triton
+SKIPPED [1] tests/models/qwen4_exp/test_hc_ops.py:84: HC kernels require CUDA and Triton
+SKIPPED [1] tests/models/qwen4_exp/test_hc_ops.py:100: HC kernels require CUDA and Triton
+SKIPPED [1] tests/models/qwen4_exp/test_hc_ops.py:112: HC kernels require CUDA and Triton
+SKIPPED [3] tests/models/qwen4_exp/test_hc_ops.py:138: HC kernels require CUDA and Triton
+SKIPPED [5] tests/models/qwen4_exp/test_hc_ops.py:159: fused HC down+SiLU requires SM90+
+SKIPPED [9] tests/models/qwen4_exp/test_hc_ops.py:180: fused HC down+SiLU SM100 requires an SM100-family build
+SKIPPED [6] tests/models/qwen4_exp/test_hc_ops.py:207: fused HC up+gate mix requires SM90 or an SM100-family build
+SKIPPED [1] tests/models/qwen4_exp/test_hc_ops.py:225: HC kernels require CUDA and Triton
+SKIPPED [6] tests/models/qwen4_exp/test_hc_ops_amd.py:63: AMD HC kernels require ROCm and Triton
+SKIPPED [3] tests/models/qwen4_exp/test_hc_ops_amd.py:75: AMD HC kernels require ROCm and Triton
+SKIPPED [3] tests/models/qwen4_exp/test_hc_ops_amd.py:87: AMD HC kernels require ROCm and Triton
+SKIPPED [3] tests/models/qwen4_exp/test_hc_ops_amd.py:102: AMD HC kernels require ROCm and Triton
+SKIPPED [6] tests/models/qwen4_exp/test_hc_ops_amd.py:117: AMD HC kernels require ROCm and Triton
+SKIPPED [14] tests/models/qwen4_exp/test_hc_ops_amd.py:179: AMD HC kernels require ROCm and Triton
+SKIPPED [6] tests/models/qwen4_exp/test_hc_ops_amd.py:224: AMD HC kernels require ROCm and Triton
+SKIPPED [1] tests/models/qwen4_exp/test_hc_ops_amd.py:301: AMD HC kernels require ROCm and Triton
+SKIPPED [14] tests/models/qwen4_exp/test_hc_small_m_sm80.py:36: the kernel needs CUDA
+SKIPPED [10] tests/models/qwen4_exp/test_marlin_moe_token_order.py:147: needs a GPU or TRITON_INTERPRET=1
+SKIPPED [1] tests/models/qwen4_exp/test_marlin_moe_token_order.py:220: needs a GPU
+SKIPPED [6] tests/models/qwen4_exp/test_ple.py:120: CUDA required
+SKIPPED [2] tests/models/qwen4_exp/test_ple.py:557: CUDA is required
+SKIPPED [1] tests/models/qwen4_exp/test_ple.py:1020: requires CUDA
+SKIPPED [2] tests/models/qwen4_exp/test_ple.py:1048: requires CUDA
+SKIPPED [1] tests/models/qwen4_exp/test_ple.py:1112: requires CUDA
+SKIPPED [3] tests/models/qwen4_exp/test_ple.py:1400: requires two CUDA GPUs
+SKIPPED [7] tests/models/qwen4_exp/test_ple.py:1445: host staging is CUDA-only
+SKIPPED [10] tests/models/qwen4_exp/test_ple.py:2126: fused PLE needs CUDA
+SKIPPED [1] tests/models/qwen4_exp/test_ple.py:2215: fused PLE needs CUDA
+SKIPPED [42] tests/models/qwen4_exp/test_ple.py:2880: fused conv needs CUDA
+SKIPPED [8] tests/models/qwen4_exp/test_ple.py:3036: fused conv needs CUDA
+SKIPPED [2] tests/models/qwen4_exp/test_ple.py:3157: fused gate needs CUDA
+SKIPPED [2] tests/models/qwen4_exp/test_ple.py:3300: requires CUDA or ROCm
+SKIPPED [1] tests/models/qwen4_exp/test_ple.py:3344: requires CUDA or ROCm
+SKIPPED [2] tests/models/qwen4_exp/test_ple.py:3363: requires CUDA or ROCm
+SKIPPED [2] tests/models/qwen4_exp/test_ple.py:3400: requires CUDA or ROCm
+SKIPPED [2] tests/models/qwen4_exp/test_ple.py:3449: only the ROCm backend runs the n-gram embedding under torch.compile
+SKIPPED [16] tests/models/qwen4_exp/test_qsa_prepare.py:142: QSA kernels require CUDA and Triton
+SKIPPED [1] tests/models/qwen4_exp/test_qsa_reference.py:67: QSA kernels require CUDA and Triton
+SKIPPED [1] tests/models/qwen4_exp/test_qsa_reference.py:118: QSA kernels require CUDA and Triton
+SKIPPED [1] tests/models/qwen4_exp/test_qsa_reference.py:397: QSA metadata kernels require CUDA or ROCm and Triton
+SKIPPED [1] tests/models/qwen4_exp/test_qsa_reference.py:449: QSA metadata kernels require CUDA or ROCm and Triton
+SKIPPED [1] tests/models/qwen4_exp/test_qsa_reference.py:617: QSA metadata kernels require CUDA or ROCm and Triton
+SKIPPED [3] tests/models/qwen4_exp/test_qsa_reference.py:656: QSA kernels require CUDA and Triton
+SKIPPED [1] tests/models/qwen4_exp/test_qsa_reference.py:746: QSA kernels require CUDA and Triton
+SKIPPED [12] tests/models/qwen4_exp/test_qsa_reference.py:810: QSA metadata kernels require CUDA or ROCm and Triton
+SKIPPED [1] tests/models/qwen4_exp/test_qsa_reference.py:900: QSA metadata kernels require CUDA or ROCm and Triton
+SKIPPED [1] tests/models/qwen4_exp/test_qsa_reference.py:955: QSA kernels require CUDA and Triton
+SKIPPED [10] tests/models/qwen4_exp/test_qsa_reference.py:1003: QSA kernels require CUDA and Triton
+SKIPPED [24] tests/models/qwen4_exp/test_qsa_reference.py:1111: QSA kernels require CUDA and Triton
+SKIPPED [1] tests/models/qwen4_exp/test_qsa_reference.py:1226: QSA kernels require CUDA and Triton
+SKIPPED [14] tests/models/qwen4_exp/test_qsa_reference.py:1261: QSA kernels require CUDA and Triton
+SKIPPED [2] tests/models/qwen4_exp/test_qsa_reference.py:1438: FlashInfer QSA prefill runs on sm_100/sm_103
+SKIPPED [16] tests/models/qwen4_exp/test_qsa_reference.py:1581: the fp8 kernel runs on sm_100/sm_103
+SKIPPED [2] tests/models/qwen4_exp/test_qsa_reference.py:1689: QSA kernels require CUDA and Triton
+SKIPPED [2] tests/models/qwen4_exp/test_qsa_reference.py:1785: QSA kernels require CUDA and Triton
+SKIPPED [4] tests/models/qwen4_exp/test_qsa_reference.py:1990: QSA kernels require CUDA and Triton
+SKIPPED [1] tests/models/qwen4_exp/test_qsa_reference.py:2090: QSA kernels require CUDA and Triton
+SKIPPED [1] tests/models/qwen4_exp/test_qsa_reference.py:2130: QSA kernels require CUDA and Triton
+SKIPPED [2] tests/distributed/test_engram_dp_shard.py:1136: CUDA or ROCm required
+SKIPPED [1] tests/distributed/test_engram_dp_shard.py:1149: ROCm required
+203 passed, 312 skipped, 1 warning, 3 errors in 242.56s (0:04:02)

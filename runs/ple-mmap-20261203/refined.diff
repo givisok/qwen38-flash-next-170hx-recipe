@@ -1,0 +1,254 @@
+diff --git a/tests/models/qwen4_exp/test_ple.py b/tests/models/qwen4_exp/test_ple.py
+index 956fd311f6..c10471c884 100644
+--- a/tests/models/qwen4_exp/test_ple.py
++++ b/tests/models/qwen4_exp/test_ple.py
+@@ -1562,6 +1562,82 @@ def test_disk_offload_fails_closed_on_truncation_and_reload(
+         module.load_weights([("ngram_embedding.shard_0.weight", torch.zeros(6, 32))])
+ 
+ 
++def _spy_row_reads(monkeypatch) -> list[str]:
++    """Record every read and advice syscall the disk-offload reader issues."""
++    issued: list[str] = []
++    for call in ("preadv", "posix_fadvise"):
++        real = getattr(os, call)
++
++        def spy(*args, _real=real, _call=call):
++            issued.append(_call)
++            return _real(*args)
++
++        monkeypatch.setattr(os, call, spy)
++    return issued
++
++
++@pytest.mark.parametrize("fmt", ["bf16", "fp8"])
++def test_disk_offload_resident_rows_cost_no_syscall(monkeypatch, tmp_path, fmt) -> None:
++    """With the shard pages in the page cache, a step reads its rows from memory."""
++    path = tmp_path / "model.safetensors"
++    _save_ple_checkpoint(path, fmt)
++    module = _make_ple_from_checkpoint(monkeypatch, path, fmt, disk_offload=True)
++    embedding = module.ngram_embedding
++    assert isinstance(embedding, Qwen4ExpPLEDiskOffloadEmbedding)
++    # the gather path, on the 24-row test table
++    monkeypatch.setattr(nvidia_ngram_embedding_module, "_GATHER_MIN_ROWS", 4)
++    issued = _spy_row_reads(monkeypatch)
++    ids = [0, 23, 5, 6, 12, 17, 23, 23]
++    embedding.copy_ids_to_host(torch.tensor([[0, 23], [5, 6], [12, 17], [23, 23]]))
++    embedding.stage_rows(4)
++    assert issued == []
++    with safe_open(path, framework="pt") as checkpoint:
++        table = torch.cat(
++            [
++                checkpoint.get_tensor(f"ngram_embedding.shard_{i}.weight")
++                for i in range(4)
++            ]
++        )
++    staged = embedding._planes["weight"][1][:4].reshape(-1)
++    assert torch.equal(staged.view(torch.uint8), table[ids].view(torch.uint8).flatten())
++
++
++def test_disk_offload_small_batch_keeps_per_row_reads(monkeypatch, tmp_path) -> None:
++    """A decode-sized batch reads its rows one by one, unadvised while resident."""
++    path = tmp_path / "model.safetensors"
++    _save_ple_checkpoint(path, "fp8")
++    module = _make_ple_from_checkpoint(monkeypatch, path, "fp8", disk_offload=True)
++    embedding = module.ngram_embedding
++    issued = _spy_row_reads(monkeypatch)
++    embedding.copy_ids_to_host(torch.tensor([[0, 23], [5, 6], [12, 17], [23, 23]]))
++    embedding.stage_rows(4)
++    assert issued == ["preadv"] * 6  # the six distinct rows
++
++
++def test_disk_offload_cold_rows_are_advised_before_the_reads(
++    monkeypatch, tmp_path
++) -> None:
++    """With a page missing from the page cache, every page run is queued first."""
++    path = tmp_path / "model.safetensors"
++    _save_ple_checkpoint(path, "fp8")
++    module = _make_ple_from_checkpoint(monkeypatch, path, "fp8", disk_offload=True)
++    embedding = module.ngram_embedding
++    monkeypatch.setattr(nvidia_ngram_embedding_module, "_GATHER_MIN_ROWS", 4)
++    issued = _spy_row_reads(monkeypatch)
++    embedding.copy_ids_to_host(torch.tensor([[0, 23], [5, 6], [12, 17], [23, 23]]))
++    # A shard of the 6-row table sits on one page: one run per shard of ids
++    # 0, 5 | 6 | 12, 17 | 23.
++    monkeypatch.setattr(embedding, "_all_resident", lambda: False)
++    embedding._scanned = 0.0
++    embedding.stage_rows(4)
++    assert issued == ["posix_fadvise"] * 4
++    monkeypatch.setattr(embedding, "_all_resident", lambda: True)
++    embedding._scanned = 0.0
++    issued.clear()
++    embedding.stage_rows(4)
++    assert issued == []
++
++
+ @pytest.mark.parametrize("fp8", [False, True], ids=["bf16", "fp8"])
+ @pytest.mark.parametrize("rank", [0, 1])
+ def test_host_memory_ple_stages_owned_rows(
+diff --git a/vllm/models/qwen4_exp/nvidia/ngram_embedding.py b/vllm/models/qwen4_exp/nvidia/ngram_embedding.py
+index 2229036a2c..c8db0bff48 100644
+--- a/vllm/models/qwen4_exp/nvidia/ngram_embedding.py
++++ b/vllm/models/qwen4_exp/nvidia/ngram_embedding.py
+@@ -2,10 +2,13 @@
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+ """Qwen4Exp n-gram embeddings with device, host, disk and peer storage."""
+ 
++import ctypes
+ import mmap
+ import os
++import time
+ from collections.abc import Iterable
+ 
++import numpy as np
+ import torch
+ from torch import nn
+ from transformers import Qwen4ExpTextConfig
+@@ -70,6 +73,34 @@ def _maps_entry(ptr: int) -> tuple[str, int]:
+     return "", 0
+ 
+ 
++# How often the disk-offload reader checks whether the shard pages are all in
++# the page cache: that decides between plain gathers and a read-ahead hint
++# before every row.
++_RESIDENCY_SCAN_SECONDS = 30.0
++
++# A batch below this many distinct rows keeps the per-row reads: a decode step
++# reads one row per head and token, a few hundred spread over every shard,
++# where a gather per shard costs more than the reads it saves.
++_GATHER_MIN_ROWS = 4096
++
++
++def _map_shard(fd: int) -> tuple[mmap.mmap, int, int]:
++    """Map a checkpoint shard read-only: the mapping, its address, its pages."""
++    mapping = mmap.mmap(fd, 0, access=mmap.ACCESS_READ)
++    pages = (len(mapping) + mmap.PAGESIZE - 1) // mmap.PAGESIZE
++    return mapping, np.frombuffer(mapping, dtype=np.uint8).ctypes.data, pages
++
++
++def _pages_in_cache(address: int, pages: int) -> bool:
++    """Return whether every page of a mapping is in the page cache (mincore)."""
++    vector = np.empty(pages, dtype=np.uint8)
++    mincore = ctypes.CDLL(None).mincore
++    mincore.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p]
++    if mincore(address, pages * mmap.PAGESIZE, vector.ctypes.data) != 0:
++        return False
++    return bool(np.all(vector & 1))
++
++
+ class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
+     """PLE rows read on the host from the checkpoint shard files.
+ 
+@@ -88,7 +119,13 @@ class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
+         self._shard_size = 0
+         self._bound = False
+         self._fds: dict[str, int] = {}
++        # One mapping per shard file: a resident row is then a memory read,
++        # not a read syscall.
++        self._maps: dict[str, tuple[mmap.mmap, int, int]] = {}
++        self._tables: dict[str, dict[int, np.ndarray]] = {n: {} for n in self._planes}
+         self._sources: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
++        self._resident = False
++        self._scanned = 0.0
+ 
+     def allocate_embedding_weight(
+         self,
+@@ -142,10 +179,18 @@ class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
+                     )
+                 if path not in self._fds:
+                     self._fds[path] = os.open(path, os.O_RDONLY)
++                    self._maps[path] = _map_shard(self._fds[path])
+                 fds[index], bases[index] = self._fds[path], offset
++                self._tables[name][index] = np.frombuffer(
++                    self._maps[path][0],
++                    dtype=np.uint8,
++                    count=shard.numel(),
++                    offset=offset,
++                ).reshape(shard.shape)
+             self._sources[name] = (fds, bases)
+         self._shards.clear()
+         self._bound = True
++        self._scanned, self._resident = time.monotonic(), self._all_resident()
+ 
+     def _gather_host_rows(self, ids: torch.Tensor) -> None:
+         num_tokens = ids.shape[0]
+@@ -164,6 +209,12 @@ class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
+             out = host[:num_tokens].flatten(0, 1).view(torch.uint8)
+             torch.index_select(rows, 0, inverse, out=out)
+ 
++    def _all_resident(self) -> bool:
++        """Return whether every shard file's pages are in the page cache."""
++        return all(
++            _pages_in_cache(address, pages) for _, address, pages in self._maps.values()
++        )
++
+     def _read_rows(
+         self,
+         name: str,
+@@ -172,27 +223,52 @@ class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
+         rows: torch.Tensor,
+     ) -> None:
+         """Read one plane's rows for sorted distinct ids into `rows`."""
++        if time.monotonic() - self._scanned > _RESIDENCY_SCAN_SECONDS:
++            self._scanned, self._resident = time.monotonic(), self._all_resident()
+         fds, bases = self._sources[name]
+         page, row_bytes = mmap.PAGESIZE, rows.shape[1]
+         start = bases[shard] + local * row_bytes
+-        first, last = start // page, (start + row_bytes - 1) // page
+-        run = torch.ones_like(first, dtype=torch.bool)
+-        run[1:] = (first[1:] > last[:-1] + 1) | (shard[1:] != shard[:-1])
+-        # Queue every page run before the serial reads.
+-        for fd, lo, hi in zip(
+-            fds[shard[run]].tolist(),
+-            first[run].tolist(),
+-            last[run.roll(-1)].tolist(),
+-        ):
+-            os.posix_fadvise(
+-                fd, lo * page, (hi - lo + 1) * page, os.POSIX_FADV_WILLNEED
+-            )
+-        for row, fd, offset in zip(rows.numpy(), fds[shard].tolist(), start.tolist()):
+-            if os.preadv(fd, [row], offset) != row_bytes:
++        if not self._resident:
++            # Queue every page run before the serial reads.
++            first, last = start // page, (start + row_bytes - 1) // page
++            run = torch.ones_like(first, dtype=torch.bool)
++            run[1:] = (first[1:] > last[:-1] + 1) | (shard[1:] != shard[:-1])
++            for fd, lo, hi in zip(
++                fds[shard[run]].tolist(),
++                first[run].tolist(),
++                last[run.roll(-1)].tolist(),
++            ):
++                os.posix_fadvise(
++                    fd, lo * page, (hi - lo + 1) * page, os.POSIX_FADV_WILLNEED
++                )
++        if rows.shape[0] < _GATHER_MIN_ROWS:
++            for row, fd, offset in zip(
++                rows.numpy(), fds[shard].tolist(), start.tolist()
++            ):
++                if os.preadv(fd, [row], offset) != row_bytes:
++                    raise ValueError(
++                        f"PLE shard file {os.readlink(f'/proc/self/fd/{fd}')} is "
++                        f"truncated at offset {offset}"
++                    )
++            return
++        # A prefill-sized batch is gathered from the mappings of the shard
++        # files, one gather per shard: a page costs a fault on its first
++        # touch, then plain memory, where a read syscall per row is the
++        # whole cost.
++        index, count = shard.unique_consecutive(return_counts=True)
++        tables = self._tables[name]
++        fd_of, sizes = fds.tolist(), {}
++        local_rows, out, start_rows = local.numpy(), rows.numpy(), start.numpy()
++        begin = 0
++        for piece, end in zip(index.tolist(), count.cumsum(0).tolist()):
++            fd, limit = fd_of[piece], int(start_rows[end - 1]) + row_bytes
++            if sizes.setdefault(fd, os.fstat(fd).st_size) < limit:
+                 raise ValueError(
+                     f"PLE shard file {os.readlink(f'/proc/self/fd/{fd}')} is "
+-                    f"truncated at offset {offset}"
++                    f"truncated at offset {limit - row_bytes}"
+                 )
++            np.take(tables[piece], local_rows[begin:end], axis=0, out=out[begin:end])
++            begin = end
+ 
+ 
+ class Qwen4ExpPLEPoolEmbedding(Qwen4ExpPLEDeviceEmbedding, WeightReloadValidator):

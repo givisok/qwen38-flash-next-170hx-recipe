@@ -1,0 +1,28 @@
+== nd_probe tag=ple-mmap2 sets=shape start 2026-12-03T13:39:20Z
+
+== shape: standard seeds, cold re-reads under different salts
+  code-a: 720 tokens, 3 cold re-reads, distinct results 1
+      run 0 vs 1: differ     0/719 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+      run 0 vs 2: differ     0/719 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+      run 1 vs 2: differ     0/719 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+  code-b: 614 tokens, 3 cold re-reads, distinct results 1
+      run 0 vs 1: differ     0/613 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+      run 0 vs 2: differ     0/613 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+      run 1 vs 2: differ     0/613 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+  code-c: 672 tokens, 3 cold re-reads, distinct results 1
+      run 0 vs 1: differ     0/671 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+      run 0 vs 2: differ     0/671 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+      run 1 vs 2: differ     0/671 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+  prose-a: 650 tokens, 3 cold re-reads, distinct results 1
+      run 0 vs 1: differ     0/649 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+      run 0 vs 2: differ     0/649 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+      run 1 vs 2: differ     0/649 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+  prose-b: 911 tokens, 3 cold re-reads, distinct results 1
+      run 0 vs 1: differ     0/910 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+      run 0 vs 2: differ     0/910 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+      run 1 vs 2: differ     0/910 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+  ru-a: 863 tokens, 3 cold re-reads, distinct results 1
+      run 0 vs 1: differ     0/862 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+      run 0 vs 2: differ     0/862 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+      run 1 vs 2: differ     0/862 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+== wrote /root/qwen38fn/runs/ssm-ab/ple-mmap2.json (6 s)

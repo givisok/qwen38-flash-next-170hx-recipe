@@ -1,0 +1,299 @@
+# Sweep 2026-12-03, eighth pass (sweep time 2026-12-03 07:41-08:25 UTC = 10:41-11:25 MSK;
+# user: "Проверь что новое появилось что нас интересует"). Nothing pulled, prod
+# untouched (main 70b67cf805 + jump/develop 083042a882, container started 12-02 18:31:22 UTC
+# = 21:31:22 MSK, restarts 0, ERROR-level lines 0, Traceback 0; HTTP 200 at 07:47 UTC with
+# the rig idle - GPUs 0 % at 44-57 W; hourly tripwire lines OK, the file's two ALERT lines
+# are the 11-29 night's; PLE 100 %).
+#
+# ANSWER: Nothing to take from main. 43 commits since the seventh pass (main 05cf66df29 ->
+# d5e91d72bc), none on a path the rig runs (section 2). The release did not move: still
+# v0.35.0rc0, the final is expected around 12-06. The fork over the new main has one
+# conflict more than yesterday, an import block in a test file (section 5).
+# From the PR/issue pass (106 new PRs and issues since 12-02 17:30 UTC) ONE open PR is on
+# our path and applies clean to the prod base: #71495, which removes five CPU-GPU syncs
+# from every step that mixes a prefill chunk with spec-decoding requests (section 3.1).
+# Its benefit here is unproven - our only profile (N=6, pure decode) says host work is
+# hidden behind the scheduler's look-ahead, and mixed steps were never profiled. Offered
+# as a no-restart measurement first, then as a rider at the next restart (section 3.1).
+# Everything else that looked close is not our path: #71489 (Marlin Split-K race) - the
+# rig never takes the atomic-add path; issue #70730's fix (#66277) is B12X / SM12x only;
+# FITQ still has no converter; no multilingual DFlash2 drafter appeared.
+# One watch item from the Marlin -> Humming tracking issue: new A100 data where Humming
+# beats Marlin on a g128 W4A16 MoE (section 3.9) - on our 512-expert g32 shape it lost
+# at every M on 12-01, so the trigger to re-run the side microbench is a
+# humming-kernels release carrying their SM80 MoE tiles (vllm-project/humming#247).
+# UPDATE 12-03 12:20 MSK: #71495 measured on the word and CLOSED (<= 1.7 ms per mixed
+# step); the probe found the real costs of a prefill step - runs/
+# mixed-step-profile-20261203.txt.
+
+## Headlines
+1. RELEASE: no change. v0.35.0rc0 = 6b013f5773 (tagged 12-01 21:27 MSK), releases/v0.35.0
+   at the same commit, no rc1 tag. Main at the sweep = d5e91d72bc (2026-12-02 23:17:39
+   -08:00 = 12-03 07:17 UTC = 10:17 MSK), 121 past the tag, 276 past the prod base
+   70b67cf805. The final is still expected around 12-06.
+2. THE 43 COMMITS (05cf66df29..d5e91d72bc), by lane - none on a path the rig runs:
+   - In our lane by file, inert in fact: #57968 (RL aux outputs; scheduler.py is a fork
+     file), #69998 (Kimi K3 decode; envs.py is a fork file), #69020 (Humming WNA16),
+     #61152 (rejection sampler), #64878 + #71473 (MRV2 idle DP batches), #67084 (warmup
+     block IDs per KV pool), #69978 (auto NUMA binding). Section 2.
+   - KV offload / connectors, not used on the rig: #71179, #70941, #70192, #68845,
+     #70930, #71368, #69317, #71317 (8).
+   - ROCm x9: #71357, #70114, #68680, #68681, #63729, #69521, #67392, #60042, #65690.
+     XPU x4: #70978, #71451, #67891, #71227.
+   - Other models / backends x9: #70108 (HY V4), #71389, #68577, #71285, #63985,
+     #68818 (SM120 MLA), #71358 and #71323 (Transformers backend), #53273 (Gemma4).
+   - DFlash lane, parked: #71155 (Laguna DFlash SWA layers on a sliding-window KV cache).
+   - DSA top-k kernel, not ours: #71343. RL / CI / metrics: #71384, #71130, #70347.
+   - Fork-file touches among the 43: vllm/v1/core/sched/scheduler.py (#57968),
+     vllm/envs.py (#69998), tests/v1/e2e/spec_decode/mtp/qwen3_5/test_mtp.py (#64878).
+
+## 2. The in-lane merges, and why they change nothing here
+#57968 "[RL] Deliver routed experts through shared objects scoped by cache_salt" (37
+   files, +3209). A new optional store for auxiliary outputs (RL training reads the
+   routed experts); everything hangs off `aux_output_config.enabled`, off unless a
+   request asks for aux outputs. On the rig no request does. The scheduler.py part is a
+   factory call instead of a direct constructor and two `if self.aux_output_connector is
+   not None` guards - auto-merges over the fork's file (section 5).
+#69998 "[Kimi K3][Specialized decode] ...": vllm/envs.py gains two Kimi-K3-only switches
+   (VLLM_KIMI_K3_HYBRID_EP_MOE, VLLM_KIMI_K3_LOW_LATENCY_DECODE). Auto-merges.
+#69020 "[Perf] Use Humming instead of per-forward dequantization for WNA16 linear
+   layers": merged 12-02 21:11 UTC, still under `VLLM_BATCH_INVARIANT=1` only
+   (`prefer_batch_invariant = envs.VLLM_BATCH_INVARIANT and is_cuda()`); compressed-
+   tensors WNA16 linears only. The rig runs neither (batch invariance fails closed for
+   GDN; only the MoE is quantized).
+#61152 "[Bugfix][Spec Decode] Preserve target-only tokens with narrower draft
+   vocabularies": the rejection sampler masks draft logits at `draft_vocab_size` instead
+   of clamping the whole vocabulary to it. Reaches a rig step only as
+   `draft_vocab_size = draft_logits.size(-1) = vocab_size`: the MTP drafter has no head
+   of its own (the fork's draft_head.py: its lm_head is the target's, here the W4A16
+   copy of it with the same 248,320 rows), so both masks are the same tensor values.
+   A no-op here; it matters for drafters with a smaller vocab (DFlash, MiMo).
+#64878 "[Bugfix][MRV2] Preserve MTP query lengths in idle DP batches" (+ #71473, a CI
+   fix after it): `make_dummy` gets a `uniform_token_count`; with it the active dummy
+   rows take the uniform query length (MTP's 5) and the rest of the graph is zero-length
+   padding, instead of tokens spread evenly over the rows. The trigger is a DP rank
+   with no request (the rig is DP=1, so `dp_sync_state` is None); at DP=1 the argument
+   falls back to `uniform_tok_count` for non-piecewise graphs, so the SHAPE of dummy
+   batches under FULL graphs does change a little. Dummy-run bookkeeping, exercised at
+   capture and in idle steps: a first-boot watch item at the rebase (graph capture with
+   MTP), nothing to do now. It also touches the fork's test file test_mtp.py (section 5).
+#67084 "[Bugfix] Keep warmup block IDs within each KV block pool": warmup only, and
+   only where a host-resident pool exists (`hisparse_host_num_blocks`); with one pool
+   `block_pool_ids` is all zeros and the handed-out IDs are the same 1..N unless the
+   old code overran the pool (which is the bug).
+#69978 "[Bugfix] Resolve automatic NUMA binding before starting workers concurrently":
+   a race on the multiprocessing executable when `numa_bind=None` resolves to True
+   inside each worker's start (#67851). The host has one NUMA node (lscpu in CT101:
+   "NUMA node(s): 1"), so automatic binding never turns on.
+#70108 (HY V4 iHC sequence parallelism): three files under vllm/models/hy_v4/, not
+   Qwen4Exp. #70114: ROCm QSA (qwen4_exp/amd/). #71343: the DSA top-k kernel (assessed
+   in the seventh pass; merged 12-02 19:05 UTC). #69521 / #68818: ROCm / SM120 attention.
+
+## 3. Open PRs and issues: what is on our path
+3.1 #71495 "[Perf][SpecDecode][Mamba] Avoid CPU-GPU syncs in the mixed spec-decode branch
+   of GDNAttentionMetadataBuilder.build" (eaglewangao-us, opened 12-03 05:57 UTC, a
+   3 KB diff in vllm/v1/attention/backends/gdn_attn.py, not a fork file).
+   What it fixes: when a step mixes a prefill chunk with spec-decoding requests, the GDN
+   metadata builder selects rows by indexing DEVICE tensors with HOST bool masks
+   (`block_table_tensor[spec_sequence_masks_cpu, : self.num_spec + 1]`,
+   `query_lens[spec_sequence_masks_cpu]`, `num_accepted_tokens[...]`, the non-spec
+   twins). Each such index copies the mask to the device and runs `nonzero`, whose
+   output size is data-dependent - a sync; up to five per Mamba group per mixed step.
+   The pure spec-decode branch just above already slices `[:num_spec_decodes]` instead.
+   The PR turns the masks into int64 row positions on the host and `index_select`s.
+   On the rig: the prod base has the same mixed branch (gdn_attn.py build(), the `else`
+   after `if num_prefills == 0 and num_decodes == 0`); `git apply --check` of the PR's
+   diff on the base worktree is clean; `async_tensor_h2d` is already imported there;
+   the fork does not modify the file. With MTP-4 every decode is a spec-decode row, so
+   the branch is taken by EVERY chunked-prefill step that shares a step with a
+   decoding request - the normal state of the rig under several agents.
+   What it would buy: not known. runs/n6-profile-20261201.txt shows pure-decode steps
+   GPU-bound with the host work (13 ms of 30.2 at PP0: attention metadata 4 ms, PLE
+   reads 2 ms, launches, copies) hidden behind the scheduler's look-ahead - that
+   profile has no mixed step in it, and the syncs only matter where the host work
+   becomes the critical path. The author has no serving number either ("the win shows
+   up on mixed prefill + spec-decode steps ... I would value a reviewer's measurement").
+   Proposal, on the word: (a) no restart - one long prompt (a cold 100-200K prefill,
+   10-15 s of chunked steps) while 3-4 streams decode, py-spy on the three workers as
+   on 12-01, read the time PP0-PP2 spend under `build` in `nonzero` /
+   `_local_scalar_dense` and whether the GPU idles between mixed steps; ~10 min of load.
+   (b) If the syncs are on the critical path: the 16-line patch as a 26th launcher bind
+   (a restart, 3.5-4 min) with the usual gates. Not a restart reason on its own.
+   MEASURED 12-03 11:40-12:20 MSK on the user's "давай попробуем" (runs/
+   mixed-step-profile-20261203.txt): CLOSED. In a real storm (139K tokens beside four
+   decoders, 76 mixed steps of 267 ms) the six host-mask gathers cost 1.3 / 1.6 / 1.7
+   ms per step on PP0 / PP1 / PP2 and the threads are not blocked there. The same
+   probe found what does bind a prefill step: the PLE row reader (34 % of a solo
+   prefill step, all GPUs idle) and the fully eager mixed step (PP0 95 % busy in host
+   work). Branch, bind and restart not started.
+
+3.2 #71489 "[Bugfix][Kernel] Use GPU-scope release store to unlock Marlin Split-K
+   atomic-add slices" (fixes issue #71347, both 12-02): in the dense Marlin and the MoE
+   WNA16 Marlin templates, the slice that zeroes the output tile and unlocks its peers
+   uses a weak store; under the PTX memory model a peer can see the unlock before the
+   zeroing is visible - a race when `use_atomic_add` is on with `slice_count > 1`. The
+   author did not trigger it on hardware.
+   NOT OUR PATH, three times over: (1) the rig's MoE is `fused_marlin_moe`, which
+   passes `use_atomic_add=False` at both entry points (the fork's marlin_moe.py as
+   served, lines 295/346); (2) the dense Marlin path - here the fork's W4A16 MTP draft
+   head (auto_gptq -> GPTQMarlin) - decides by `should_use_atomic_add_reduce`, which
+   returns False for `n >= 2048` (the head is 248,320 wide), for BF16 on sm8x ("sm8x
+   doesn't support atomicAdd + bfloat16 natively"), and unless VLLM_MARLIN_USE_ATOMIC_ADD
+   is set, which the container does not set; (3) it is a csrc change, so it needs an
+   image rebuild anyway - it arrives with the rebase's image. No action.
+
+3.3 #68185 "[Perf] Add Triton skinny GEMM plans for A100 and L40S/L4 decode" (open since
+   11-17, re-reviewed 12-02): on SM80 cuBLAS reads some BF16 decode GEMMs at 60-85 % of
+   DRAM bandwidth at 16-256 tokens; a small Triton GEMM takes those shapes. End to end
+   (`vllm bench latency`): less latency at batch 32-128 (Llama-3.1-8B 4.1-12.5 %,
+   Qwen3-14B 2.9-10.0 %, Qwen3-8B 0-3.6 %); the runs are at batch 32/64/128, no
+   single-stream gain is claimed. It
+   applies ONLY to (N, K) pairs in a table measured on both A100 variants, and the
+   table holds just the validated models (Llama-3.1-8B, Qwen3-8B/14B; 96 SM80 entries
+   after review). None of the rig's shapes is in it, so the PR changes nothing here;
+   the unquantized linears are also a minor share of our step (the MoE is 431 us of a
+   layer at M=30). Parked idea, not started: the PR's `--tune N,K` in a side container
+   on GPU 1 for the GDN / attention projections at M=5..40.
+
+3.4 Looked at and not ours: #71416 (FULL-replay draft metadata for a separate DFlash
+   draft model), #71518 (draft prefill CUDA graphs under prefill context parallelism),
+   #71510 (DP prefill throttling; DP=1 here), #71487 (A100 batch-invariant matmul has no
+   config - we do not run batch invariance), #71445 (Qwen3Next shared_expert_gate),
+   #71441 / #71397 / #71437 (mimo / Gemma4 parsers). Rebase items, correctness-only:
+   #71511 (draft: `tool_choice="none"` + a stream that ends inside a tool call must not
+   return the call from the final flush; the fork's tools-less guard keys on "no tools
+   offered", not on tool_choice - arrives with main if merged), #71482 (streamed
+   prefix lost during schema argument coercion, parser_engine.py), #71459 (split top-p
+   keeps extra tokens at the boundary for near-uniform rows; sampled requests only).
+
+3.5 Issue #70730 (Qwen3.8-Flash-Next-FP4 on one RTX PRO 6000: EngineCore dies in
+   cudaGraphLaunch with MTP and 2 requests in flight) got its answer on 12-03 07:33 UTC:
+   reproduces on main, and with #66277 applied 10/10 requests complete. #66277 keeps the
+   B12X programs launched during CUDA graph capture loaded (B12X indexes them in a
+   WeakValueDictionary; CuTe DSL unloads a program's library in `__del__`; the
+   `gc.collect()` at the end of `freeze_gc_for_cudagraph_capture()` unloaded 14 per
+   worker while the captured graphs still pointed at them). #64766 is its sibling.
+   B12X exists on SM12x only (FlashInfer's backends), so the rig cannot hit it: none of
+   B12X's launch hooks or its weak indexing is in our stack. The one CuTe-DSL kernel
+   the rig runs under graphs (the fork's HC small-M kernel, in production since 12-01
+   20:22 MSK) has drawn no ALERT line in the tripwire log since.
+
+3.6 Issue #54122 "Cold AOT compilation is charged as peak activation memory, shrinking
+   KV cache until restart" (open since 08-27, 3 comments): the upstream name for what
+   we saw at every first boot of a new image ("6 min and 4.6 % smaller pool - Triton
+   compiles"). Their case is torch.compile on a Qwen3.8-Flash-Next image (first boot
+   377,645 KV tokens, second boot 3,135,478); ours is smaller because the rig runs
+   compilation mode NONE. Unfixed upstream. For the rebase: the first boot of the new
+   image sizes the pool from a contaminated peak - restart once before judging the
+   pool, or accept the 4.6 %.
+
+3.7 PLE disk reader: #66464 (batched O_DIRECT spans via io_uring, PR 1 of RFC #66467)
+   and #66941 (read the next prefill chunk's rows during the current step, PR 2), both
+   active (u 12-03). Their GB300 table for `disk_offload` (our mode:
+   `engram-config: {disk_offload: true}`): TTFT 128K x1 6.83 s -> 4.10 s -> 3.24 s,
+   against `cpu_offload` 2.52 s. Not transferable here: those numbers are a host-bound
+   prefill (the reader is syscall-bound at ~10^5 `preadv` per long prefill); the rig's
+   prefill is GPU-bound (16-17.7k tok/s cold) and its PLE reads are 2 ms of overlapped
+   host work per decode step. The PR's own cost also applies: with a warm page cache
+   (the rig's normal state, PLE 100 %) the O_DIRECT reader is 2-5 % slower at c=1
+   decode. Nothing to take.
+
+3.8 RFC #71516 (should hybrid KV cache groups share capacity at different physical page
+   sizes): a measurement proposal around #71224 (KV slabs); rebase ground only.
+
+3.9 Marlin -> Humming, new SM80 data (#65560, comment 12-03 05:26 UTC: one A100 80 GB
+   PCIe, vLLM main 9bb6428ab, humming-kernels 0.1.20 - the version in the prod image).
+   Qwen3-30B-A3B W4A16 INT4 (128 experts, g128) against Marlin, end to end:
+     Humming MoE only      decode c=1 +4.4 %, c=8 +1.2 %, c=32 -2.7 %; prefill -4..-5.5 %
+     Humming lin + moe     c=1 +8.2 %, c=8 +7.3 %, c=32 -1.7 %; prefill -6.4 %
+     + their SM80 MoE tiles (vllm-project/humming#247, not in a release)
+                           c=1 +13.0 %, c=8 +10.3 %, c=32 +4.3 %; prefill -11..-14 %
+   Their advice: dense INT8 / FP8 and MXFP4 MoE are ready to flip on SM80; W4A16 and
+   block-FP8 MoE after #247 ships.
+   For us this does not transfer as it stands. On the rig's shape (512 experts,
+   intermediate 640, group 32) Humming 0.1.20 was slower than Marlin + canonical order
+   at EVERY M on 12-01 (runs/humming-moe-sm80-20261201.txt: M=5 +6 %, M=10..512 parity
+   within 3 %, M=2048 +16 %), while their g128, 128-expert shape shows Humming ahead in
+   prefill from 0.1.20 already - the difference is the shape (many small experts,
+   group 32), not the card. The other two blockers stand: the c=32 dips go away only
+   with #247, which no humming-kernels release carries, and Humming is not
+   batch-composition-invariant (27 % of the output elements move with the batch
+   against 0.2 % for Marlin + canonical order), while single-request reproducibility
+   is a product feature here (11-30). Trigger to re-run the side microbench on GPU 1:
+   a humming-kernels release with #247 (their "2-CTA block_n <= 128 data-parallel
+   SM80 MoE tile"), 15 min, no downtime.
+
+## 4. Tracked PRs and issues - what changed since the seventh pass
+- Merged: #70838 (Mamba decode states on the common block grid, 12-02 13:16 UTC;
+  assessed in the sixth pass), #71242 (QSA raw-key ring; sixth pass), #69020, #61152,
+  #71343.
+- Closed unmerged: #70816 (block size a multiple of the QSA ring capacity, 12-03 00:40
+  UTC) - its capacity half was #71242.
+- Updated, no exit: #70080 (a test commit 12-03 02:15 UTC and a merge of main 02:22;
+  the CUDA causal-conv pad-slot fix to carry at the rebase), #70994 (u 07:40),
+  #70254 (u 12-03 00:48), #67044, #66792, #71176, #71224, #71193, #67590, #66787
+  (u 12-02 20:15), #70529, #65560 (u 12-03 05:26: a new SM80 row, section 3.9).
+- Untouched: #61217 (since 11-03; its rule is in our production since 12-02), #71326,
+  #70469 / #70060, #71075, #63361, #70439, #65630, #54912, #58286.
+- Searches (GitHub search API, unauthenticated; window: updated after 12-02 17:30 UTC):
+  GDN, qwen4_exp / Qwen3.8, QSA / sparse indexer, marlin / Ampere / sm80, mamba /
+  hyperconnection, MTP / spec decode, prefix caching / ngram / pipeline parallel - 106
+  PRs and issues created in the window, 384 unique items touched; FITQ / trellis
+  mentions in vLLM: 6, none a kernel; CMP 170HX issues: the same old set.
+
+## 5. The fork over the new main
+With the real production tip (jump/develop 083042a882, fetched from CT101 as a bundle
+`70b67cf805..jump/develop`, 36 commits, sha256 6cc0c395...):
+  git merge-tree --write-tree --name-only --merge-base=70b67cf805 origin/main
+      ct/jump-develop-083042a   -> tree 2b632dd348, rc = 1, FOUR conflicts:
+  vllm/model_executor/layers/fused_moe/experts/marlin_moe.py,
+  vllm/models/qwen4_exp/nvidia/hyperconnection.py, vllm/models/qwen4_exp/nvidia/ops/hc.py
+  (the three of the fifth to seventh pass) and, new,
+  tests/v1/e2e/spec_decode/mtp/qwen3_5/test_mtp.py. The new one is one hunk in the
+  import block (`import asyncio`): #64878 adds 106 lines to a file the ngram port
+  touched (+23/-4) - tests only, trivial. Auto-merging: envs.py, scheduler.py,
+  common/qsa_indexer.py, test_qsa_reference.py.
+  Over the tag v0.35.0rc0: tree f51b4907, the same THREE conflicts as before (the tag
+  did not move, so no test_mtp.py conflict there).
+
+## 6. What this pass adds to the rebase notes
+- #57968 (scheduler.py) and #69998 (envs.py) auto-merge; nothing to carry.
+- #64878 conflicts in test_mtp.py only: keep both (the fork's import + the new tests).
+- The new image's first boot sizes the pool 4.6 % small (issue #54122): restart once
+  before reading the pool.
+- #69020 merged: no change for the rig (batch invariance off).
+- #71495, if still open at the rebase: the patch is against main's gdn_attn.py; our
+  base takes it clean.
+
+## 7. Method
+- Workspace /home/givis/Projects/vllm/sweep-20261203 (tools copied from the seventh
+  pass with the path changed; fork-files.txt the same 43 names; new43.txt in the record
+  format; diffs/ = the PR diffs via patch-diff.githubusercontent.com, which is not
+  rate-limited; jd-083042a.bundle = the production develop tip).
+- Merged commits were read from the blobless clone (git show); the REST budget went to
+  the tracked statuses (34 calls), the issue comments (#70730, #66277, #65560) and
+  four bodies (#71347, #70730, #66277, #64766) and #65560's comments: 15 of 60 left at
+  the end. The comments endpoint returns ascending order even with direction=desc: the
+  first read showed the six OLDEST comments; the full list (`per_page=100`) was then
+  read and its last entry is the SM80 row of section 3.9.
+- The "is it on our path" checks were read from the fork's tree as served: marlin_moe.py
+  (`use_atomic_add=False`), marlin_utils.py at the base (`should_use_atomic_add_reduce`),
+  draft_head.py (the head is the target's), the container's env (no
+  VLLM_MARLIN_USE_ATOMIC_ADD), the engine's non-default args (async_scheduling on,
+  mp executor, compilation mode NONE, cudagraph_mode FULL_AND_PIECEWISE).
+- The rig was read only: container state, /health, nvidia-smi, the tripwire log, the
+  serving log, one `git bundle create` in the fork checkout's worktree directory (the
+  bundle written to /tmp and removed); nothing written in the worktree.
+
+## Verdict
+Nothing to take from main; no restart reason. Prod stays at main 70b67cf805 + fork
+jump/develop 083042a882 (the parser-fix build in production since 12-02 21:34 MSK).
+The rebase target is still the v0.35.0 final (about 12-06). Worth the word: #71495,
+the mixed-step sync removal in the GDN metadata builder - a no-restart measurement
+first (py-spy under a long prefill beside decodes), the patch as a rider at the next
+restart only if the syncs turn out to be on the critical path.
+UPDATE 12-03 12:20 MSK: the measurement was run (runs/mixed-step-profile-20261203.txt)
+- #71495 is CLOSED (1.3-1.7 ms per mixed step, not blocking). What it found instead
+is larger: the PLE row reader costs 34 % of every solo prefill step on real text, and
+mixed steps run fully eager at 267 ms for ~1,830 tokens. Three levers are written up
+there (mmap row reader; piecewise graphs for prefill; the FN12 cap), none started.

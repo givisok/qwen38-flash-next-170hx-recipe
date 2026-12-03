@@ -1,0 +1,14 @@
+128 shards x 2500012 rows = 320001536 rows, 33 files
+contiguous extents: 34 (rows per extent [5000024, 10000048])
+
+per call, us (median of 12 id sets, warm page tables; min in brackets)
+  N  rows pieces |         upstream |               v1 |           refine |          lean128 |           np-row |     np-gather128 | np-gather-extent
+  1    80     59 |       529 [  468] |      1050 [  938] |       296 [  243] |       303 [  263] |       297 [  197] |       277 [  221] |       270 [  180]
+  2   160     88 |       751 [  668] |      1430 [ 1326] |       400 [  360] |       388 [  354] |       356 [  305] |       370 [  319] |       296 [  222]
+  4   320    122 |      1806 [ 1775] |      2188 [ 2089] |       763 [  753] |       567 [  547] |       605 [  538] |       454 [  399] |       275 [  232]
+  6   480    125 |      1843 [ 1832] |      2321 [ 2204] |      1071 [ 1029] |       636 [  615] |       837 [  769] |       522 [  444] |       298 [  239]
+  8   640    128 |      2403 [ 2359] |      2420 [ 2341] |      1347 [ 1310] |       682 [  655] |      1143 [ 1089] |       544 [  484] |       334 [  290]
+ 16  1280    128 |      3972 [ 3857] |      2574 [ 2495] |      2530 [ 2481] |       795 [  774] |      2009 [ 1912] |       646 [  598] |       434 [  367]
+np-gather-extent N=1: first touch 455 us, second 216 us
+np-gather-extent N=4: first touch 1325 us, second 273 us
+np-gather-extent N=8: first touch 2275 us, second 291 us

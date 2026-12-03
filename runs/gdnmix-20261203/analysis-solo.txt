@@ -1,0 +1,23 @@
+139242 prompt tokens in ~20.1 steps of 6912 tokens
+
+PP0: 11.00 s of MainThread samples = 546 ms seen per step
+     245.2 ms/step   44.9%  PLE stream sync (stage_host_rows:789, GPU busy)
+     187.6 ms/step   34.4%  PLE row reads (_read_rows, host, GPU idle)
+     111.2 ms/step   20.4%  forward launches (eager, non-PLE)
+       1.5 ms/step    0.3%  input preparation (other)
+       0.5 ms/step    0.1%  attention metadata
+   top leaves: stage_host_rows@789 233 ms | _read_rows@191 88 ms | _read_rows@187 66 ms | poll@106 52 ms | _read_rows@190 14 ms | _read_rows@188 7 ms
+
+PP1: 11.63 s of MainThread samples = 577 ms seen per step
+     451.7 ms/step   78.2%  PP receive (waiting for the previous stage)
+     122.1 ms/step   21.2%  forward launches (eager, non-PLE)
+       2.5 ms/step    0.4%  input preparation (other)
+       1.0 ms/step    0.2%  attention metadata
+   top leaves: recv@3433 451 ms | poll@106 48 ms | cuda_unquantized_gemm@708 6 ms | sched_yield@47 5 ms | __call__@1350 5 ms | KernelInterface.__getitem__.<locals>.<lambda>@374) (? 3 ms
+
+PP2: 11.52 s of MainThread samples = 572 ms seen per step
+     288.4 ms/step   50.4%  PP receive (waiting for the previous stage)
+     280.5 ms/step   49.0%  forward launches (eager, non-PLE)
+       2.0 ms/step    0.3%  attention metadata
+       1.0 ms/step    0.2%  input preparation (other)
+   top leaves: recv@3433 288 ms | poll@106 57 ms | __call__@331 45 ms | cuda_unquantized_gemm@708 42 ms | __call__@1350 25 ms | forward@383 10 ms

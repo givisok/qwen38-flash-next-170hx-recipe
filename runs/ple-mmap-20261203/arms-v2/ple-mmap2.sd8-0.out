@@ -1,0 +1,6 @@
+== code ==
+  N=8: per-req median 146.2 tok/s | aggregate 925.1 tok/s | TTFT 289 ms | passes 3/3
+== prose ==
+  N=8: per-req median 110.6 tok/s | aggregate 827.2 tok/s | TTFT 335 ms | passes 3/3
+== structured ==
+  N=8: per-req median 170.2 tok/s | aggregate 1300.8 tok/s | TTFT 241 ms | passes 3/3

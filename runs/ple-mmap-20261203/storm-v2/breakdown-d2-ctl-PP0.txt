@@ -1,0 +1,11 @@
+  904 samples; 346 steps in 10.03 s -> 26.13 ms/step
+     10.69 ms/step  40.9%  PLE stage (ids, read, gather)  [vllm code 96%]
+      6.16 ms/step  23.6%  attn metadata  [vllm code 94%]
+      1.85 ms/step   7.1%  model-state prepare  [vllm code 89%]
+      1.71 ms/step   6.5%  runner prepare_inputs  [vllm code 80%]
+      1.65 ms/step   6.3%  scheduler rpc  [vllm code 72%]
+      1.45 ms/step   5.5%  comms: wait last stage's tokens  [torch op 76%, vllm code 22%]
+      1.13 ms/step   4.3%  comms: send  [torch op 59%, vllm code 41%]
+      0.81 ms/step   3.1%  postprocess / pp update  [vllm code 54%, triton launch 36%]
+      0.58 ms/step   2.2%  other  [triton launch 50%, stdlib/other 40%]
+      0.12 ms/step   0.4%  model forward (host)  [vllm code 75%, triton launch 25%]

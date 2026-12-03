@@ -1,0 +1,15 @@
+=== 1. SOLO TG (code battery, temp 0, 400 tok, x2 rounds) ===
+  py: [171.5, 173.0] median 172.2 tok/s (decode-only)
+  rust: [204.8, 205.6] median 205.2 tok/s (decode-only)
+  edit: [161.3, 199.3] median 180.3 tok/s (decode-only)
+  sql: [311.3, 317.1] median 314.2 tok/s (decode-only)
+  battery acceptance: 69.8% | emitted/step 3.79
+=== 2. N=6 AGGREGATE (6 concurrent code tasks, 400 tok) ===
+  wall 3.7s | aggregate 642 tok/s | acceptance 67.2% | emitted/step 3.69
+=== 3. COLD PREFILL 32k (x2, unique nonce each) ===
+  run0: TTFT 3.22s | ~prefill 9.94k tok/s (approx tokens/TTFT)
+  run1: TTFT 3.23s | ~prefill 9.90k tok/s (approx tokens/TTFT)
+=== 4. NEEDLE at 64k ===
+  secret=5148 | found=True | answer head: '<think>\nThe user is asking me to recall the secret access code for the north gat'
+=== 5. GREEDY x2 byte-identity ===
+  byte-identical: True (len 1168 vs 1168)

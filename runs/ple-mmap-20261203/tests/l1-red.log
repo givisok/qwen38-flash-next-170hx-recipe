@@ -1,0 +1,35 @@
+/usr/local/lib/python3.14/dist-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+....FFF                                                                  [100%]
+=================================== FAILURES ===================================
+____________ test_disk_offload_resident_rows_cost_no_syscall[bf16] _____________
+tests/models/qwen4_exp/test_ple.py:1585: in test_disk_offload_resident_rows_cost_no_syscall
+    assert issued == []
+E   AssertionError: assert ['posix_fadvi...'preadv', ...] == []
+E     
+E     Left contains 10 more items, first extra item: 'posix_fadvise'
+E     Use -v to get more diff
+_____________ test_disk_offload_resident_rows_cost_no_syscall[fp8] _____________
+tests/models/qwen4_exp/test_ple.py:1585: in test_disk_offload_resident_rows_cost_no_syscall
+    assert issued == []
+E   AssertionError: assert ['posix_fadvi...'preadv', ...] == []
+E     
+E     Left contains 10 more items, first extra item: 'posix_fadvise'
+E     Use -v to get more diff
+___________ test_disk_offload_cold_rows_are_advised_before_the_reads ___________
+tests/models/qwen4_exp/test_ple.py:1614: in test_disk_offload_cold_rows_are_advised_before_the_reads
+    monkeypatch.setattr(embedding, "_all_resident", lambda: False)
+E   AttributeError: Qwen4ExpPLEDiskOffloadEmbedding(num_embeddings=24, num_embeddings_per_partition=24, embedding_dim=32, org_vocab_size=24, num_embeddings_padded=24, tp_size=1) has no attribute '_all_resident'
+=============================== warnings summary ===============================
+vllm/distributed/engram_pool/verbs.py:257
+  /work/vllm/distributed/engram_pool/verbs.py:257: DeprecationWarning: Due to '_pack_', the 'mlx5_wqe_ctrl_seg' Structure will use memory layout compatible with MSVC (Windows). If this is intended, set _layout_ to 'ms'. The implicit default is deprecated and slated to become an error in Python 3.19.
+    class mlx5_wqe_ctrl_seg(Structure):
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/models/qwen4_exp/test_ple.py::test_disk_offload_resident_rows_cost_no_syscall[bf16]
+FAILED tests/models/qwen4_exp/test_ple.py::test_disk_offload_resident_rows_cost_no_syscall[fp8]
+FAILED tests/models/qwen4_exp/test_ple.py::test_disk_offload_cold_rows_are_advised_before_the_reads
+3 failed, 4 passed, 148 deselected, 1 warning in 5.21s

@@ -1,0 +1,6 @@
+# 2026-12-03 15:14 UTC (18:14 MSK), v2's second boot after its warm, a separate CPU-only
+# process inside the serving container (scripts/ple_walk_check.py): one fully cached
+# shard file, walked as reader v3 does (one byte per 64 KiB), then its own page tables.
+official-fp8-ple-model-00020-of-00131.safetensors: 390628 pages, 1600008328 bytes
+before the walk: {'Size:': 1562512, 'Rss:': 0}
+walk 54 ms; mapped 390628 / 390628 pages = 100.00 %; smaps Rss 1525 MiB of 1525 MiB

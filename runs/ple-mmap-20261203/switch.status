@@ -1,0 +1,4 @@
+2026-12-03T10:23:55Z before: 2026-12-02T18:31:22.486886959Z, /v1/models 200
+2026-12-03T10:23:56Z stopped the serving container
+2026-12-03T10:27:27Z prod: HTTP 200 after 211 s
+2026-12-03T10:27:27Z SWITCHED to prod config in 212 s

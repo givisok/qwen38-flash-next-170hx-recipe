@@ -1,0 +1,223 @@
+# Where a prefill step's time goes: mixed steps and the PLE row reader - 2026-12-03
+# 11:40-12:20 MSK. User: "Кандидат: #71495 (открыт сегодня) давай попробуем." - step 1 of
+# the plan announced with sweep No.8: the no-restart measurement that decides whether
+# the patch's restart is worth it. Prod untouched (main 70b67cf805 + jump/develop
+# 083042a882, up since 12-02 21:31 MSK, restarts 0, HTTP 200 and 0 error lines after
+# every run; the rig idle before each run, max 56 W).
+#
+# ANSWER 1 (#71495): not worth a restart. In the mixed steps the GDN builder's six
+#   host-mask gathers cost 1.3 / 1.6 / 1.7 ms per step on PP0 / PP1 / PP2 - 0.5-0.6 %
+#   of the step - and the threads are not blocked there. The announced condition ("the
+#   syncs on the critical path") is false, so steps 2-3 (branch, bind, restart) were
+#   not started.
+# ANSWER 2 (what the probe found instead): a prefill step is bound by stage 0's HOST,
+#   not by the GPUs, in two ways.
+#   a. PLE row reads. 188 ms of every 6912-token prefill step at PP0 (34 % of the
+#      step) with the GPU idle: about 89k rows per step (12.9 per token), each
+#      costing two syscalls, a read-ahead hint and a read, 1.04 + 1.07 us (the
+#      fadvise half was measured at 12:50 MSK; the first draft of section 5
+#      divided by one syscall and got 176k rows). PP1 then waits 78 % of the
+#      step and PP2 50 %. On real text a cold prefill runs at 13.1-13.9k tok/s, not the
+#      16-17.7k of the README ladder: the ladder's filler is a repeated template with
+#      few distinct n-grams - it reproduces 17.6k tok/s today, so nothing regressed
+#      since 11-29; the number was about the text. A gather from an mmap of the same
+#      shard does the same rows at 0.07-0.14 us each once the pages are mapped
+#      (8-16x); the first touch of a page costs 1.1-1.2 us, the same as today.
+#   b. Mixed steps - a prompt chunk beside decoding requests, i.e. every agent turn
+#      over ~500 new tokens that arrives while somebody decodes - run fully eager:
+#      267 ms per ~1830-token step, of which PP0's main thread does 196 ms of host
+#      work (95 % busy): 113 ms launching the layers, 55 ms PLE reads, 12 ms attention
+#      metadata. The GPUs' share of such a step is about 145 ms for the whole model.
+#      A 139K storm beside four decoders: 20.3 s against 11.0 s solo, the decoders at
+#      12.6 tok/s each against 125 in pure decode. Why eager: no piecewise graph
+#      exists above 512 tokens (the default cap, max_prefill_cudagraph_capture_tokens
+#      unset), the breakable piecewise path is off (use_breakable_cudagraph None,
+#      VLLM_USE_BREAKABLE_CUDAGRAPH unset) and the compilation mode is NONE - the
+#      thirteen "PIECEWISE" captures in the boot log take 2 s and capture nothing.
+#   Three levers follow (section 7), each needing a restart; none started.
+
+## 1. Load and windows (scripts/gdnmix-host.sh -> gdnmix-ct.sh -> mix_run.py, CT101)
+Four decoding streams (short coding prompts, greedy, thinking off, streamed), then a
+10 s CONTROL window of pure decode, then a STORM: one cold prompt of 540,000
+characters of the code corpus (139,242 tokens, a unique cache_salt) while the four
+streams keep decoding. py-spy 0.4.4 --nonblocking -r 100 --threads --idle --format raw
+on the three worker processes in each window; metrics snapshots at the window edges;
+nvidia-smi at 1 Hz. Two draws; the first run of the day had a typo in the env file's
+name (no load sent), the second lost draw 1's files (both draws wrote one directory;
+fixed in the saved tool) - the numbers below are draw 2, plus draw 1's log line
+(storm TTFT 18.79 s against draw 2's 20.26 s). Two more solo runs: the typo run's
+draws were solo storms by accident (the decoders had finished before the window) and
+gave the solo profile; solo_ttft.py gave the text comparison.
+
+Steps per window = delta(spec_decode_num_drafts_total) / 4: every decoding request
+drafts once per step it is in, and the four were in every step (the control window's
+34.9 steps/s at 28.7 ms is the known N=4 decode step). vllm:iteration_tokens_total is
+flushed with the stats every 10 s and cannot bound a window (it read 1046 steps in
+the 10 s control window).
+
+## 2. The storm: 139,242 tokens beside four decoders (draw 2)
+  TTFT 20.26 s = 6.87k tok/s (solo: 11.0 s = 12.7k). 304 drafts / 4 = 76 steps, 267 ms
+  each, about 1,830 prefill tokens per step (139,242 / 76). The decoders: 1,023
+  accepted tokens in 20.3 s = 12.6 tok/s each (control: 34.9 steps/s x 3.62 = 126).
+  Power at 1 Hz: PP0's CMP 240-270 W, PP1's CMP 85-103 W (it is waiting), the A100
+  76-220 W; in the control window 160-200 / 145-196 / 194-220 W.
+
+  ms per step                         PP0 (CMP @05)   PP1 (CMP @06)   PP2 (A100)
+  MainThread samples seen                  207              210             211
+  blocked                                   10.5            80.7            87.2
+    of which PP recv / wait                  3.7            72.7            77.8
+    of which explicit stream sync            6.8             2.0             5.7
+  host work (busy)                         196.2           129.6           123.4
+    forward launches, non-PLE              112.9           104.5            95.3
+    PLE row reads (_read_rows)              54.6               -               -
+    sampling (+ drafter at PP2)              2.2             2.6            18.0
+    attention metadata                       12.0             8.4            10.7
+    the rest (staging, input prep, misc)     14.5            14.1             -0.6*
+  GDN builder host-mask index lines          1.3             1.6             1.7
+  (* the "anywhere" counts overlap by a few samples; sums are from the leaf tables)
+  (full leaf tables: runs/gdnmix-20261203/analysis-storm.txt)
+
+  PP0's main thread is 95 % busy; PP1 and PP2 spend 70-75 ms per step in recv, i.e.
+  waiting for the previous stage (PP2 also runs the drafter: 11.4 of its 18 ms of
+  sampling time). The whole model's GPU time for 1,830 tokens is about 145 ms at the
+  solo rate (79 us per token), so the step is host-bound.
+  The forward's host time is the eager path of a prefill chunk: Triton's Python
+  launch wrappers (jit.py run / compute_cache_key, driver __call__), the GDN mixed
+  rearrange, torch splits, hc ops, RMSNorm forward_native, the cuBLAS call
+  (cuda_unquantized_gemm 7.9 ms per step) - about 6.6 ms per layer at PP0.
+
+## 3. The solo storm: 139,242 tokens in ~20 steps of 6912 (11.02 s, 546 ms per step)
+  ms per step                         PP0             PP1             PP2
+  MainThread samples seen                  546             577             572
+  PLE row reads (host; GPU idle)          187.6              -               -
+  PLE stream sync (stage_host_rows:789)   245.2              -               -
+  PP receive (waiting for PP0)              -             451.7           288.4
+  forward launches, non-PLE               111.2           122.1           280.5
+  attention metadata + preparation          2.0             3.5             3.0
+  (runs/gdnmix-20261203/analysis-solo.txt)
+
+  The order inside PP0's step is: ids on the GPU -> stream sync (the GPU finishing
+  the previous step's layers, 233 ms) -> the row reads (188 ms, nothing queued on
+  the GPU) -> the launches (111 ms, the GPU running as they land). So PP0's cycle
+  is its GPU time (~350 ms) plus the reads; PP1 and PP2 are fed at that rhythm and
+  wait. The reads are the only part of the step with every GPU idle.
+
+## 4. Cold prefill by text (solo_ttft.py, 2 draws each, solo, idle rig)
+  text                                   prompt tokens   TTFT            tok/s
+  the README ladder's filler (ab_batt)        230,421   13.06 / 13.11 s   17.6k
+  the code corpus (vLLM sources)              139,242   10.56 / 10.60 s   13.2k
+  random Russian word salad (prefill.py)      169,942   12.22 / 12.17 s   13.9k
+  The ladder's filler reproduces the 11-29 number (17.7k at 208K) on today's
+  production - no prefill regression from the five changes taken since. Its text is
+  one template sentence with varying numbers: few distinct n-grams, so few PLE rows.
+  Real text has about one row per plane per token, and pays 188 ms per 6912 tokens.
+  The README's cold-prefill numbers (10.7k / 16.0k / 17.7k / 17.4k / 14.8k) describe
+  that filler.
+
+## 5. The reader (scripts/ple_reader_bench.py: CPU only, inside the serving container
+##   as a separate process, one PLE shard already in the page cache, 55,296 rows)
+  os.preadv in a Python loop (what _read_rows does)   59.4 ms   1.07 us per row
+  np.take on an mmap of the same file                  3.7 ms   0.07 us per row
+  sorted or unsorted rows: the same. CORRECTED 12:50 MSK: the reader issues TWO
+  syscalls per row, posix_fadvise(WILLNEED) 1.04 us and preadv 1.07 us, so
+  188 ms / 2.11 us = 89k rows per 6912-token step = 12.9 per token (ngram_heads
+  is 16: ngram_size 3, heads_per_ngram 8; distinct n-gram ids, so fewer); the
+  first draft divided by one syscall and wrote 176k rows and 25 per token.
+  The table: 128 shards of the weight plane in 33 files of 1.6 GB, 47.7 GiB.
+  Cold arm (12:35 MSK, the same tool, shards 12 / 14 / 16, a fresh mapping per
+  shard - the 16x above is the re-touch case, a serving step mostly reads rows the
+  process has not mapped yet):
+  first gather from a fresh mapping (page tables cold)  61.6-68.4 ms  1.11-1.24 us
+  second gather, the same rows                        6.0-8.0 ms    0.11-0.14 us
+  a new row set in the same mapping                   11.7-12.9 ms   0.21-0.23 us
+  A first touch costs what preadv costs (one minor fault against one syscall).
+  Fault-around maps 64 KB = 409 rows per fault, so 176k rows map about a fifth of
+  a shard per step and after a few steps nearly every row is a re-touch - if the
+  page cache keeps the pages and the PTEs are not reclaimed (the CT sits at its
+  memory limit; autowarm keeps the PLE resident). The gain is therefore a range,
+  see L1.
+  _read_rows (ngram_embedding.py:170-194 as served): per plane, posix_fadvise over
+  each page run, then `for row, fd, offset in zip(rows.numpy(), fds[shard].tolist(),
+  start.tolist()): os.preadv(fd, [row], offset)`.
+
+## 6. #71495, measured
+The PR removes five of the six host-mask gathers (the sixth, has_initial_state at
+line 632 of the base file, is not in the PR). In the storm they are 1.3-1.7 ms per
+step on each stage, with the thread not blocked (PP0's whole blocked time is 10.5 ms
+per step); the PR also brings no serving number of its own. A no-op for the rig at
+the price of a restart and a 26th bind: closed. The diff, plus the sixth gather, is
+kept as /home/givis/Projects/vllm/sweep-20261203/gdnfix/gdn-mixed-no-sync.diff
+(+29/-9 on the base's gdn_attn.py, applies clean) in case a restart comes for other
+reasons.
+
+## 7. Levers (each needs a restart; nothing started)
+L1  PLE row reader: gather from an mmap of the shards instead of the per-row preadv.
+    A fork patch in vllm/models/qwen4_exp/nvidia/ngram_embedding.py (_read_rows,
+    _gather_host_rows; not a fork file today - a new launcher bind). Same bytes, so
+    the result is bit-identical; the page cache stays the backing store (the PLE
+    residency metric keeps its meaning). Expected from sections 3 and 5, as a range
+    because of the cold arm: with the mapping warm the reads cost 176k rows x
+    0.1-0.2 us = 18-35 ms, so the solo step 546 -> ~375-395 ms, i.e. real-text
+    prefill -28...-31 % (139K: 10.6 -> ~7.3-7.6 s); the first prefill after a boot
+    gains less, about -20 % (my estimate: pages still being mapped, 73 % of the
+    full gain over 20 steps); a mixed step -45...-50 ms of PP0's 196 ms. To prove
+    on the rig: the standard same-bits
+    gates (prompt logprobs `differ 0`, greedy x2, needle) plus solo_ttft and the
+    storm probe. This is the "mmap gather 30 ms -> 3 ms per 32k-row step" idea noted
+    from g4bwy on 11-28 and never tried; the native disk-offload PLE is what prod
+    runs since the jump.
+L2  Piecewise CUDA graphs for prefill and mixed batches: the breakable piecewise
+    path (graphs without torch.compile, split at the attention ops) is off; turning
+    it on and lifting the 512-token cap (compilation-config: use-breakable-cudagraph
+    true, max-prefill-cudagraph-capture-tokens 8192 - two config lines) would take
+    the 113 ms of layer launches out of every such step. Config only, but unproven on
+    this stack: the fork's kernels inside captured pieces for large token counts, the
+    PLE staging (host reads mid-forward) must stay outside the pieces, capture time
+    and memory at boot, padding to the grid's sizes (<= 7 % by design). Correctness
+    gates decide; rollback is the two lines.
+L3  The FN12 cap (VLLM_MIXED_PREFILL_CHUNK=864). It was tuned on the old stack
+    (10-28: decode stalls >1 s during a 120K prefill 37-38 -> 0) where a mixed step
+    was GPU-bound; today a mixed step costs ~200 ms of host time whatever its size,
+    so the cap multiplies that cost. After L1 and L2 the step is GPU-bound and the
+    trade-off (decoder latency per step against prefill speed) should be measured
+    again rather than assumed.
+Order: L1 first (largest, cheapest, provable bit-identical), L2 as a trial, L3 last.
+TRIED the same day: L1's first version went to production at 13:27 MSK and the
+gates found decode paying for it; the refinement is on the branch - the whole
+story, with the measured numbers against the expectations above, is
+runs/ple-mmap-reader-20261203.txt.
+
+## 8. What this changes in earlier statements
+- runs/upstream-sweep-20261203.txt 3.1: "benefit unmeasured" is now measured: closed.
+- README section 8 / runs/perf-20261129.txt: the cold-prefill ladder measures a
+  PLE-friendly filler; real text is 25-35 % slower. The ladder should gain a
+  real-text row (the code corpus) when it is next run.
+- The FN12 cap of 864 x prompts awaiting: the measured mixed step carries ~1,830
+  prefill tokens, not 864 (one Mamba block plus the decoders' rows); why - the
+  awaiting count or the aligned split - was not investigated.
+- The boot log's "Capturing CUDA graphs (PIECEWISE): 13" is not evidence of prefill
+  graphs: with the mode NONE and the breakable path off they capture nothing.
+
+## 9. Method notes
+- A worker's "blocked" time is read from the leaf frame: recv / wait / the PLE sync
+  line; "host-mask index lines" are gdn_attn.py 537-542, 550, 560, 578, 632 at the
+  prod base (main: 594-622 and 676).
+- py-spy's raw format has no time axis: one recording per window; the storm recording
+  starts 0.5 s before the send and is stopped with SIGINT when the answer is in.
+- power.csv's columns are u0,w0,u1,w1,u2,w2 (nvidia-smi prints util, power per GPU),
+  not the header's order; GPU index 0 / 1 / 2 = CMP @05 / CMP @06 / A100 = PP0 / PP1
+  / PP2.
+- The two probe directories stay on CT101 (runs/gdnmix-20261203T084335Z = the solo
+  runs, runs/gdnmix-20261203T084858Z = draw 2); copies of the raw files are in
+  runs/gdnmix-20261203/raw-pyspy*.tgz.
+- Files: runs/gdnmix-20261203/{analysis-storm.txt, analysis-solo.txt,
+  summary-storm-d2.json, power-storm-d2.csv, raw-pyspy.tgz, raw-pyspy-solo.tgz};
+  scripts/{gdnmix-host.sh, gdnmix-ct.sh, mix_run.py, mix_analyze.py, mix_solo.py,
+  solo_ttft.py, ple_reader_bench.py}.
+
+## Verdict
+#71495 closed by measurement (<= 1.7 ms per mixed step). The probe it was measured
+with found the real costs of a prefill step on this stack: the PLE row reader (34 %
+of a solo prefill step, the only time all three GPUs idle) and the eager mixed step
+(95 % of PP0's time in host work). Prod unchanged; three levers written up for the
+user's word, L1 first.

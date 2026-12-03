@@ -1,0 +1,481 @@
+# L1: the PLE disk-offload reader gathers its rows from mappings of the shard
+# files (2026-12-03; work 12:42-18:25 MSK = 09:42-15:25 UTC)
+# User: "да делаем." on lever L1 of runs/mixed-step-profile-20261203.txt (section 7);
+# after the first version's gates: "давай посмотрим что там еще есть и может быть
+# как то можно пофиксить чтоб декод не падал" (15:00 MSK) -> section 5: the decode
+# autopsy and reader v2; "делаем v3" (17:31 MSK) -> section 12: v3 in production
+# for 35 minutes and back.
+#
+# STATE AT WRITING (18:25 MSK): PROD = vLLM main 70b67cf805 + fork jump/develop
+# a568ed1007 = reader v2 (17 branches incl. it, 26 binds), serving since
+# 18:12:35 MSK (15:12:35 UTC) after the rollback of reader v3, restarts 0,
+# HTTP 200, ERROR-prefixed lines 0, KV pool 8,495,773 tokens (same as before).
+# v2 first served 16:26:46-17:31 MSK (deployed on the user's "да" at 16:23):
+# outputs bit-identical to the old reader, decode above it (N=1 +1.0...+1.3 %,
+# steps +2.4 %), no more one-second hitches (sections 5, 9). The gain is a
+# fifth of the bench's promise (section 10: a first touch costs a minor fault).
+# Reader v3 (branch head bd30a07970) served 17:34:31-18:09 MSK: it made
+# never-read text prefill at the warm speed and its prefill numerics are
+# bit-identical to v2's, but decode did not gain and that boot's greedy texts
+# differed where every other boot agrees (section 12) -> rolled back by the
+# announced rule. v3 stays on the branch.
+#
+# ANSWER IN ONE LINE: prefill got what the profile promised - real-text cold
+# prefill -27 % (139K tokens 10.6 -> 7.7 s), a 139K storm beside decoders -17...-21 %,
+# the mixed step 267 -> ~200 ms - with bit-identical outputs (prompt logprobs and
+# the greedy texts of four tasks equal across the builds, needle 1M 18/18). The
+# first version (v1, 13:27-16:23 MSK) made decode pay for it: the per-shard
+# gather price for small batches, and a page-cache check that cost the main
+# thread 1.05 s every 30 s. Reader v2 (in production) removes both: decode is
+# above the old reader again, by 1-2 % - less than the bench promised (7-10 %),
+# because a row's FIRST TOUCH through the mapping costs a minor fault as dear
+# as the old read, and new text is all first touches. Reader v3 maps the pages
+# in the background and did remove that penalty (never-read text 7.40 s against
+# 7.86-8.63 s), but its boot answered differently in three of four greedy tasks
+# and in the needle's negative control, so it is back on the branch (section 12).
+
+## 1. What changed (vllm/models/qwen4_exp/nvidia/ngram_embedding.py, not a fork file before)
+Qwen4ExpPLEDiskOffloadEmbedding, the disk-offload PLE reader (engram-config
+disk_offload: true is how prod serves the table):
+- bind_file_shards: besides the fd per shard file, one read-only mmap per file.
+- _read_rows: a residency check (mincore) decides whether the per-row read-ahead
+  hint is issued. While any page is missing from the page cache, the hint loop
+  stays exactly as it was (the cold-cache behaviour is upstream's). The rows are
+  then gathered from the mappings instead of one os.preadv per row.
+- A truncated shard still fails closed: fstat before the gather raises the same
+  "truncated at offset" ValueError (a gather into a truncated mapping would be
+  SIGBUS, which is the one case where the two readers differ: a truncate between
+  the fstat and the gather).
+Why it is fast: a row cost TWO syscalls before (posix_fadvise + preadv), and a
+prefill step reads about 89k distinct rows (12.9 per token; 188 ms per step at
+the 2.11 us the syscalls cost on their own; section 5c has what
+the whole per-row path costs on the real files). That corrects section 5 of
+runs/mixed-step-profile-20261203.txt: 12.9 rows per token, not 25.
+First touch of a page through the mapping costs a minor fault, 1.1-1.2 us, the
+same as the old read; the gain is on re-touches (0.07-0.23 us), and fault-around
+maps 409 rows per fault, so a warmed mapping re-touches nearly everything.
+
+Three versions of the reader exist on the branch:
+- v1 (052fac4048, in prod as jump/develop aebc401060): gather per SHARD piece
+  (128 pieces for a full batch) for every batch; the residency check looks at
+  every page of the table, at bind and then at most every 30 s.
+- the refinement (7dff598e5d, never deployed): batches under 4,096 rows keep
+  upstream's per-row preadv loop (no hint while resident); the gather serves
+  prefill-sized batches; same 30 s check.
+- v2 (53f90f7dbc + d81a78a1ec + 2d80253d68 on top, the branch head): section 5c.
+
+## 2. Order of work
+1. Branch jump/feat/ple-mmap-reader in the worktree /root/src/vllm-jump/feat-ple-mmap.
+2. Tests first, CPU, image vllm-jump-test:70b67cf8 through runs/nd/jump-test.sh.
+   v1: the three new tests RED on the old reader (10 syscalls for 8 rows) ->
+   7 passed (3 new + the 4 disk tests upstream has, truncation included).
+   Refinement: 4 RED on v1 -> 8 passed. ruff clean after the formatter each time.
+3. My own bug caught by the tests before anything was deployed: the per-shard fd
+   was taken with a row index (fds is indexed by shard) - IndexError in all four.
+4. CPU suites, jump/develop against v1: tests/models/qwen4_exp + tests/kernels/
+   test_engram.py + tests/distributed/test_engram_dp_shard.py: 191 passed / 312
+   skipped / 3 collection errors vs 194 / 312 / the same 3 (no NVIDIA driver in
+   the CPU container: test_qsa_amd, test_qsa_prepare_amd, test_engram); new
+   failing ids 0. The refinement: test_ple.py 61 -> 62 passed, same failing ids.
+5. GPU 1 beside the serving container (runs/nd/hc-gputest.sh):
+   test_host_staged_ple_matches_resident_table_under_graph_replay, the three
+   disk sources (bf16, fp8, nvfp4): 3 passed, for v1 and again for the refinement.
+6. Baseline on the running server BEFORE the restart: runs/nd/hc-arm.sh ple-base
+   needle (13:11-13:22 MSK), the server idle.
+7. Deploy v1: merge --no-ff -> jump/develop aebc401060 (tree = the branch's),
+   ref jump/prod-ple-mmap-20261203, the launcher's 26th bind
+   (runs/nd/run-qwen38fn-jump.sh.before-ple-mmap = the launcher before), relaunch
+   through runs/ssm-ab/switch-config.sh 13:23:54 -> 13:27:27 MSK = 212 s. The
+   file in the container: sha 406697c702e9f238 = jump/develop's; 26 mounts.
+   The first deploy attempt stopped at its own precondition before the merge:
+   the bind counter looked for `"$V/`, the launcher writes `:$V/`.
+8. After: solo_ttft, the storm probe, hc-arm.sh ple-mmap needle, sd_bench 8 x2,
+   then the refinement on the branch (section 5a).
+9. 15:00-15:50 MSK, on the user's "давай посмотрим что там еще есть": the pure
+   decode windows of the two storm probes re-read from the raw stacks
+   (scripts/pyspy_call_tree.py, pyspy_decode_breakdown.py), a host-only bench of
+   the reader variants on the real shard files inside the serving container
+   (scripts/ple_decode_bench.py: no GPU, no request, nothing written), the cost
+   of the page-cache check measured (1.05 s), then v2 on the branch: tests first
+   (8 RED on the refinement's reader, 5 guards green) -> 13 passed; ruff clean;
+   test_ple.py 61 (v1) -> 67 passed, same failing ids; the wider CPU suite
+   200 passed / 312 skipped / the same 3 collection errors as develop; GPU 1
+   graph test with disk sources 3 passed (runs/ple-mmap-20261203/tests/l1c-*).
+10. One more sd_bench 8 window on v1 at 16:21 MSK (a same-hour reference), then
+    on the user's "да": v2 merged --no-ff -> jump/develop a568ed1007 (tree = the
+    branch's), ref jump/prod-ple-mmap-20261203 moved, relaunch 16:23:10 ->
+    16:26:46 MSK = 216 s; the file in the container = develop's, 26 binds.
+11. v2's gates, detached (runs/nd/l1c-after.log): autowarm 100 % at 16:28:04;
+    sd_bench 8 x3; hc-arm.sh ple-mmap2 needle (16:30-16:42); hc_compare against
+    ple-base; solo_ttft; then the storm probe, two draws (16:44-16:45). Section 9.
+12. v2's control window read against v1's (section 10): the staging cost 3x the
+    bench's number. The first-touch bench (scripts/ple_first_touch.py) found the
+    minor faults and their cure; v3 written on the branch, tests first (3 RED on
+    v2 -> 16 passed), test_ple.py 67 -> 70, wider CPU suite 203 passed / same
+    failing ids, GPU 1 graph test 3 passed (tests/l1d-*). Section 11.
+
+## 3. Correctness (v1 against the baseline arm)
+- Prompt logprobs, nd_probe --sets shape: six texts (614-911 tokens, code, prose,
+  Russian), three cold re-reads each under different salts: differ 0 everywhere in
+  both arms, and the two arms' outputs are identical except the tag (the rows
+  went through the new reader for every one of them).
+- Greedy texts, four tasks, 400 tokens: byte-identical inside each arm
+  (std_battery: `byte-identical: True`), IDENTICAL across the arms (hc_compare).
+- needle 64k: found in both; needle_1m: 18/18, the negative control OK in both.
+- Battery acceptance 69.8 % in both.
+- v2 copies the same bytes by construction; its own evidence: the unit tests
+  compare the staged rows with the checkpoint's (bf16 and fp8, 6-row and random
+  14-row batches, shards adjacent in a file and with a gap), the GPU graph test
+  as for v1, and the bench checks every variant's bytes against the upstream
+  reader's on the real layout (12 id sets at each N = 1...16). The serving-side
+  gates of section 3 are repeated after v2's deploy (arm ple-mmap2).
+
+## 4. Speed (v1 against the baseline)
+  solo cold prefill, idle rig          before            after
+  the code corpus, 139,242 tokens    10.56 / 10.60 s     7.68 / 7.73 s   (-27 %; 13.2k -> 18.1k tok/s)
+  the ladder's filler, 230,421       13.06 / 13.11 s     12.73 / 12.75 s (-2.7 %, inside the noise)
+  32k cold prefill (std_battery)     3.44 / 3.41 s       3.22 / 3.23 s   (-6 %)
+  139K storm beside decoders        TTFT 18.79 / 20.26 s  16.06 / 16.71 s (-17 / -21 %)
+    mixed step                      76 x 267 ms           78 x 205.6 ms (draw 1, 3 decoders)
+                                                         84 x 198.2 ms (draw 2, 2 decoders)
+    ~1,700-1,800 prefill tokens per step in both
+    PP0 host work per step          196.2 ms              151.5 / 139.8 ms
+    PP0 _read_rows per step          54.6 ms              4.3 / 11.0 ms
+    PP0 blocked per step             10.5 ms              5.2 / 5.7 ms
+  The step is still host-bound (the layer launches, ~110 ms): lever L2 is next.
+  v1's after-numbers carry the 1 s check of section 5a wherever a window of 30 s
+  or more fell on one: every storm window did, so v2 should show a little more.
+
+  decode, where the first version PAYS:
+  sd_bench 1 4, six windows          before            after
+    N=1 medians code / prose / structured  231.0-231.4 / 182.2-182.7 / 268.3-268.9
+                                          221.7-222.7 / 177.0-177.8 / 260.9-261.7 (-4.0 / -2.7 / -2.6 %)
+    N=4 steps per s                   49.2-50.8          48.4-49.5
+    ms per step                       19.69-20.33        20.20-20.66 (means 19.98 -> 20.44, +2.3 %)
+    acceptance length                 4.10-4.14          4.14-4.15
+  std_battery, N=6 aggregate          690 tok/s          642 tok/s (a 3.5 s measure)
+  std_battery, decode-only medians    py 177.3 rust 211.5 edit 204.8 sql 323.8
+                                      py 172.2 rust 205.2 edit 180.3 [161.3, 199.3] sql 314.2
+  sd_bench 8 (the rig's aggregate), two windows, 13:56-13:58 MSK:
+                         per-req / aggregate tok/s        TTFT ms
+    code                 155.0 / 885.8, 148.2 / 894.9      303, 252
+    prose                105.9 / 788.9, 112.7 / 854.1      251, 241
+    structured           179.7 / 1338.8, 170.7 / 1304.3   298, 240
+    reference, the old build on 12-02 (runs/parser-skipped-span-20261202.txt):
+    code 145.2-149.1 / 847.0-871.7, prose 108.4-113.2 / 814.2-856.3,
+    structured 201.1-207.5 / 1494.3-1563.8 -> code +2...+5 %, prose -1...-8 %,
+    structured -13...-15 %. NOT a same-day baseline: my miss, the baseline arm
+    carries sd_bench 1 4 and the N=6 battery, not sd_bench 8. Section 5a gives
+    the two mechanisms behind these numbers.
+
+## 5. What the gates found
+### 5a. v1 costs decode in two ways
+1. The gather's price per piece. A decode step reads one row per head and token
+   - 80 rows at N=1, 320 at N=4, 640 at N=8 (MTP-4) - spread over 59 / 122 / 128
+   of the 128 shards, and v1 paid about 11 us per piece (two tensor indexings, an
+   fstat, a take) where the old reader paid 3.8-4.5 us per row. The pure-decode
+   windows of the storm probe: _read_rows was 5.4 % of PP0's main thread before,
+   9.7-11.1 % after. N=4's +2.3 % ms per step is this.
+2. The page-cache check. mincore over the table's 12.5M pages costs 1.05 s
+   (measured 15:20 MSK, runs/ple-mmap-20261203/decode/mincore.out), and v1 runs
+   it on the worker's main thread every 30 s, resident or not: one step per 30 s
+   stands still for a second = -3.5 % of sustained decode and a one-second
+   hitch for whoever is generating. I never timed the check; the test table is
+   one page. The refinement carried it too, which is why it was not deployed
+   as the answer.
+Neither shows in prefill: there a step reads 29k rows and the gather wins by
+an order of magnitude; a 10 s TTFT window loses at most one second.
+
+### 5b. What else a decode step is made of (the autopsy)
+Two to three draft rounds per step in decode (scheduler iterations per step,
+1.9-3.0 in the probes; section 10 corrects "one"); a round reads N x 16 rows of
+the table, so the PLE staging runs once per round. The decoder layers run under
+CUDA graphs (their host cost is 0.2 ms per step). The
+step is bound by the HOST work that has to happen before each stage can launch,
+and the stages run one after another: PP1 blocks in recv until PP0's host has
+sent, then builds its own metadata. PP0 of the v1 window (N=3, 21.8 ms per
+step; base = the old reader at N=4, 28.7 ms; share of PP0's main thread):
+                                            v1            base
+  waiting for this step's tokens (the stream sync before the PLE read;
+  i.e. PP0's GPU and the two stages downstream)   37 %  7.4 ms   33 %  8.6 ms
+  attention metadata (GDN, QSA indexer, short conv builders, per stage)
+                                                    20 %  4.0 ms   24 %  6.2 ms
+  PLE staging                                        15 %  3.0 ms   10 %  2.6 ms
+  model-runner prepare_inputs                         5 %  1.0 ms    7 %  2.0 ms
+  waiting for the last stage's tokens (gloo)          5 %  1.0 ms    6 %  1.6 ms
+  scheduler rpc, model-state prepare, sends, rest   18 %  3.5 ms   20 %  5.3 ms
+PP1: 59 % of its thread waiting for PP0 (12.0 ms per step), then 3.1 ms of
+attention metadata and 4.5 ms of other host work. PP2: 43 % in its sampling
+path (5.1 ms of it an Event.synchronize on its own GPU), 3.1 ms of metadata,
+5.3 ms of other host work. So the per-step host
+work adds up across the stages, and every millisecond of it lands in the step
+time: v1's +0.5 ms of PLE reads came out as +2.3 % at N=4.
+After PLE, attention metadata is the next lever for decode: about 10 ms of
+host work per step over the three stages, a hundred small torch / numpy /
+Triton calls in vllm/v1/worker/gpu/attn_utils.py, gdn_attn.py, qsa_indexer.py,
+short_conv_attn.py, mamba_hybrid.py. Not touched today.
+Files: runs/ple-mmap-20261203/decode/{tree-*,breakdown-*}.txt.
+
+### 5c. The reader on the real shard files (scripts/ple_decode_bench.py)
+The table: 128 shards of 2,500,012 rows (320,001,536 rows, 51.2 GB = 47.68
+GiB), 4 shards per file in 31 files and 2 in 2; consecutive shards are adjacent
+in their file (94 of 95 pairs), so the table is 33 (34) contiguous extents.
+Per call = the whole host staging of one step (unique, reads, rows into the
+token order), 12 id sets per N, page tables warm, us:
+  N   rows  pieces   old reader       v1          refinement   v2 (extent)
+  1     80     59     529-542    978-1050     287-296      270-275
+  2    160     88     694-751   1430-1465     394-400      283-296
+  4    320    122    1782-1806  2188-2668     763-994      269-275
+  6    480    125    1843-2416  2321-2771    1071-1400     270-298
+  8    640    128    2403-2851  2420-2912    1347-1753     326-334
+ 16   1280    128    3972-4393  2574-3042    2530-2960     390-434
+Two runs 25 minutes apart; the per-row variants move 15-20 % between them, the
+extent gather does not. v2 adds about 33 fstats per call (1.2 us each).
+Why the old reader is so dear: a row is two syscalls (2.1 us) inside a Python
+loop over numpy rows and lists (another 1.7-2.3 us). First touch of a fresh page
+through the mapping costs 1.1-1.2 us more per row (2275 us for 640 rows on a
+cold mapping, 291 us after), which is still under the old reader's 2403-2851.
+
+### 5d. Reader v2 (branch head 2d80253d68, tested, not deployed)
+- _gather_host_rows: numpy for the index maths (np.unique on the pinned ids,
+  shard = id // shard_size), no torch ops; the rows go back into the token
+  order with np.take straight into the pinned plane.
+- bind_file_shards -> _bind_extents: runs of consecutive shards that sit next to
+  each other in one file become one array; a step gathers one np.take per run
+  it touches (33 for the real table, whatever the batch size), with the fd of
+  the run's file and the run's end offset for the truncation guard (fstat once
+  per file per step). A layout without adjacency degrades to one take per
+  shard; a gap splits the run (tests for both).
+- The residency check samples 16 chunks of 256 pages per file (~11 ms) and
+  repeats every 60 s while the pages are resident, every 10 s while some are
+  missing (then each step pays the hint loop, so it pays to look again). A
+  missing page the sample does not see costs a major fault on first touch.
+- The per-row preadv path and the 4,096-row threshold are gone: one path for
+  every batch.
+Tests (tests/models/qwen4_exp/test_ple.py): 8 RED on the refinement's reader ->
+13 passed; test_ple.py 61 -> 67; wider CPU suite 200 passed / 312 skipped / the
+same 3 collection errors as develop; GPU 1 graph test with the three disk
+sources 3 passed. Diff: patches/ple-mmap-row-reader.diff (518 lines).
+Expected once deployed, against the OLD reader: step time -1.3 % at N=1, -7 %
+at N=4, -9...-11 % at N=8 (the table above over 17.8 / 20.2 / 21.9 ms steps),
+about 0.3 ms of reads where there were 0.5-2.9, no one-second hitches, prefill as v1 minus the hitches (the storm windows carry
+one). To measure after the restart: one warm-up sd_bench 8 window (first
+touches), then sd_bench 8 x2, sd_bench 1 4 (the arm), the storm probe, the arm
+ple-mmap2 against ple-base. Rule: not back at the 12-02 band at N=8 -> roll
+back to 083042a882 and measure the old reader's same-day sd_bench 8.
+
+## 6. Rollback
+In /root/src/vllm-jump/develop: git reset --hard 083042a882 (moves jump/develop
+back; the ref jump/prod-ple-mmap-20261203 keeps the merge), then
+runs/ssm-ab/switch-config.sh without arguments (212 s). The 26th bind may stay:
+the file then equals the image's own. The worktree may stay.
+
+## 7. Autowarm and the first minutes after a boot
+At the boot the loader reads the weight shards and the PLE fell to 51 %
+(24.39 of 47.68 GiB) at 13:27:45; ple-autowarm had it back at 100 % by 13:28:49
+and dropped the weight shards from the cache. My first after-TTFT ran inside
+that window: the code corpus 10.67 s on the half-cold table (the reader in its
+slow, hinted mode) and 7.79 s on the next draw; the clean numbers are in
+section 4. Measure prefill only after "server 200 after the warm".
+After any start the server's mappings are fresh: every page costs its first
+touch once (section 5c), so the first minutes of decode are a little slower
+than the steady state even after the warm. Warm up before measuring decode.
+
+## 8. Method and gotchas
+- steps of a storm window = delta(spec_decode_num_drafts_total) / K, and K is the
+  number of decoders alive IN that window: in the after-run one decoder ended at
+  640 tokens after 4.9 s (greedy, batch-dependent), so K was 3 in draw 1 and 2
+  in draw 2; mix_analyze.py takes K from summary.json's "k". The control
+  windows of the base run had all four alive (running=4 at both ends).
+- A py-spy raw capture is 100 Hz: one sample is 10 ms of one thread, so a
+  function needs 10 ms of total time per step to show at all; ms per step =
+  samples x 10 / steps, and the main thread is "seen" about 91 % of the time.
+- pgrep -f inside `bash -c "..."` matches that shell itself: a wait loop on it
+  ran to its own limit (8 idle minutes). Use a bracketed pattern, `[p]le_resident`.
+- A single request is bit-reproducible on this stack; four concurrent greedy
+  streams are not (the batch changes under them), so the decoders of the storm
+  probe may end at different lengths from run to run. The bit-level gates are
+  the single-request ones (section 3).
+- Time anything that runs on the worker's main thread on the real size before
+  it ships: the page-cache check costs microseconds on the test table and a
+  second on the real one.
+- Files: runs/ple-mmap-20261203/{arms/,tests/,storm/,decode/,switch.status,
+  autowarm.log,mounts.txt,commits.txt,deployed-v1.diff,refined.diff,
+  reader-v2.diff,ngram_embedding.v2.py,run-qwen38fn-jump.sh.before-ple-mmap};
+  patches/ple-mmap-row-reader.diff; scripts/{solo_ttft.py, mix_*.py, gdnmix-*.sh,
+  ple_reader_bench.py, ple_decode_bench.py, pyspy_call_tree.py,
+  pyspy_decode_breakdown.py}.
+
+## 9. Reader v2 in production (16:23-16:26:46 MSK): the gates
+Correctness, against the old reader's arm (ple-base): prompt logprobs differ
+0/862; the greedy texts of the four battery tasks IDENTICAL across the builds
+(py, rust, edit 400 tokens, sql 292); needle 64k found; needle_1m 18/18 with
+the negative control OK; battery acceptance 69.8 % in all three arms; KV pool
+8,495,773 tokens; restarts 0, ERROR-prefixed lines 0.
+  decode, N=1 medians code / prose / structured tok/s   old reader        v1              v2
+                                                          231.0-231.4       221.7-222.7     233.7-234.0
+                                                          182.2-182.7       177.0-177.8     184.4-184.9
+                                                          268.3-268.9       260.9-261.7     271.5-272.2
+    v2 against the old reader +1.0 / +1.2 / +1.3 %; against v1 +5.2 / +4.0 / +4.1 %
+  engine steps per s over the six sd_bench 1 4 windows    49.2-50.8         48.4-49.5       50.0-52.2
+  ms per step (means)                                      19.98             20.44           19.70
+  std_battery, N=6 aggregate (a 3.5 s measure)             690               642             654
+  sd_bench 8, per-req / aggregate tok/s
+    code        v1 at 13:56 and 16:21: 155.0/885.8, 148.2/894.9, 147.7/916.2
+               v2: 146.2/925.1 (warm-up), 144.9/1006.3, 153.1/957.1
+               old build, 12-02: 145.2-149.1 / 847.0-871.7
+    prose       v1: 105.9/788.9, 112.7/854.1, 106.1/790.7
+               v2: 110.6/827.2, 113.6/844.9, 114.8/847.0
+               old build, 12-02: 108.4-113.2 / 814.2-856.3
+    structured  v1: 179.7/1338.8, 170.7/1304.3, 171.5/1308.7
+               v2: 170.2/1300.8, 211.1/1590.1, 171.1/1305.1
+               old build, 12-02: 201.1-207.5 / 1494.3-1563.8
+  structured (and code at N=4) has TWO modes on every build: eight copies of
+  one prompt under greedy decoding follow one of two continuations, and the
+  acceptance length differs between them (N=4 on the old reader: 173-176 tok/s
+  or 220-222). So a window's structured number is a coin flip; 12-02 drew the
+  high mode twice, v1 the low mode twice, v2 once in three. That is what
+  section 4's "-13 % at N=8" was: not the reader. Code's aggregates are above
+  both references; prose sits in the upper part of its band.
+  prefill, solo cold TTFT (solo_ttft 1700): filler 12.38 / 12.32 s (v1 12.73 /
+  12.75, old 13.06 / 13.11); the code corpus 8.63 / 7.81 s - the first draw,
+  ~1 s after the arm's needle, is the first-touch price of a corpus nobody had
+  read in this process yet (section 10); the second equals v1's 7.68 / 7.73.
+  storm, two draws: TTFT 16.27 / 16.80 s (v1 16.06 / 16.71; old 18.79 / 20.26);
+    the mixed step 209 ms with 3 decoders (v1 205.6), 223 ms with 3.7 (the old
+    build: 267 ms with 4): the gather itself did not change, by design.
+Verdict of the gates: kept. The announced rule ("N=8 back in the 12-02 band or
+roll back") is met by code and prose; structured is decided by the coin flip.
+
+## 10. The first touch: why v2 gains 1-2 % and not 7-10 %
+v2's control window (N=4, 346 steps): the stream sync 8.6 ms per step as in
+the other builds; the staging (stage_rows) 1.42 ms per step - v1 2.57, the old
+reader 1.91-1.95. The bench had promised ~0.3. Two things were wrong in my
+model, both read off the same window:
+- A decode step is not one staging of N x 5 x 16 rows. It is two to three draft
+  ROUNDS (iterations per step 1.9-3.0 in every probe), each staging N x 16
+  rows (one token per sequence): 64 rows a round at N=4, ~2.5 rounds a step.
+- A row the process has never touched costs a minor fault. On the real files,
+  per round (scripts/ple_first_touch.py, cold = a fresh process):
+      rows   first touch of every row   the same rows again   after section 11's mapping
+       16           162 us                   70 us                     72 us
+       64           380                      107                       116
+      128           653                      133                       136
+    About 4-5 us per first-touch row, the price of the old read (the old reader
+    in the same windows: 0.75 / 1.25 / 1.9 ms per step at N=1 / 4 / 8). Fault-
+    around maps a 64 KB window per fault, but a decode round's rows sit one to
+  a window. The n-grams of text the process has not seen are first touches
+  by definition, and they stay a large share for hours: v2 in a fresh process
+  prices new text like the old reader did, and wins only on repeats. (Section
+  12 corrects the "for hours": a first touch maps the whole window, 409 rows,
+  so traffic maps the table by itself - 59 % after three minutes of it.)
+  So today's production gain is real but small, and the prefill gain of section
+  4 was measured on a corpus read twice (its second read is warm). For text
+  nobody has read in this process the gain is about a quarter of that.
+  madvise(MADV_POPULATE_READ) fails here with EINVAL on these mappings.
+
+## 11. Reader v3 (branch head bd30a07970; in production 17:34-18:09 MSK, section 12)
+v2 plus: once a check finds every page in the cache, a daemon thread touches
+one byte per 64 KB of every shard file (8 MB chunks, so the main thread gets
+the GIL between them): 1.9-2.0 s on one core, +98 MB of page tables (the CT
+has ~6 GiB of headroom), and from then on no row is a first touch - the third
+column above. The flag drops when a later check finds pages missing (a kernel
+eviction drops the PTEs), so the next warm table maps them again. If the
+table is resident at bind, the thread starts there.
+Tests: 3 RED on v2 -> 16 passed (the mapping starts once per warm table and
+again after pages went missing; one read per 64 KB window, by window
+arithmetic on a fake view; every mapped file is handed to the reader);
+test_ple.py 67 (v2) -> 70; wider CPU suite 203 passed / 312 skipped / the same
+3 collection errors; GPU 1 graph test with disk sources 3 passed.
+Expected against the OLD reader, per step at N=1 / 4 / 8: about -0.6 / -1.0 /
+-1.6 ms of staging (-3 / -5 / -7 % of the step), and the full -27 % of prefill
+on text the process has never read. Section 12 has what the restart measured:
+the prefill part held, the decode step did not move.
+
+## 12. Reader v3 in production (17:34:31-18:09 MSK), rolled back
+Deployed on "делаем v3" at 17:31 (merge a724d4ca1d, HTTP 200 in 213 s, gates
+tag ple-mmap3). The mapping, from a /proc watcher (scripts/ple_mapping_watch.py,
+one sample per 5 s; runs/ple-mmap-20261203/pte/): at 17:34:52 the autowarm found
+26.4 % of the table in the cache and read it back in 50 s (17:35:56 "server 200
+after the warm"). PP0's PLE mappings held 2.3 GiB at 17:35:31 (first touches of
+the startup's dummy runs, my reading), 11.7 GiB at 17:36:00, 47.6 GiB at
+17:36:07, 48.0 GiB by 18:00: the background walk started with the first request
+after the warm and took about 10 s beside sd_bench 8 (about 5 GB/s with the GIL
+shared; alone it is 25 GB/s - a fresh process maps one fully cached shard file,
+100 % of it, in 54 ms). In the worker 1-3 % of every file stayed unmapped (15 of
+33 files under 98 %, 1.27 GiB in all) and were mapped one window at a time by
+traffic's first touches (3,558 faults in one 131k-token prefill). Why: a page
+first touched while NOT in the cache (the boot's dummy runs, 26 % resident) is
+mapped alone, and the walk's byte on it is no fault, so the other 15 pages of
+its window are never mapped by the walk (my reading of the per-file numbers).
+VmPTE 13 -> 106 MB (the tables of 12.5M pages; v2 reaches 109 MB the same way).
+The walk cost the worker about 590k minor faults and no major ones.
+What v3 changed (its boot against v2's first boot of section 9):
+  decode N=1 medians code / prose / structured tok/s   233.2-234.2 / 184.3-185.0 / 271.3-272.2 = v2
+  engine steps per s, ms per step                       49.8-51.7, 19.33-20.06          = v2
+  sd_bench 8 code / prose / structured, aggregate       953-976 / 846-847 / 1308-1592   v2's bands
+  battery, N=6 aggregate                                703 (v2 654, old reader 690)
+  solo cold TTFT, filler 230K                           22.77 / 20.89 s (v2 12.38 / 12.32)
+  solo cold TTFT, code corpus 139K                      14.32 / 7.85 s (v2 8.63 / 7.81)
+  the same at 17:59 MSK: filler 12.44 s; never-read code (chars 540k-1080k) 7.40 s
+So the mechanism works where it was aimed: text nobody has read prefills at the
+warm speed (7.40 s; v2 measured 7.86 s on the same text with ~60 % of the table
+mapped and 8.63 s at low coverage). Decode did not move although the staging
+got cheaper: the step is bound elsewhere, and I did not learn where (the storm's
+control window was not taken).
+Correctness of that boot: prompt logprobs within the boot 0/862; needle 1M
+18/18, but its NEGATIVE CONTROL answered 'LEAK' ('OK-neg' in base, v1, v2 and
+v2's second boot); greedy texts of the battery tasks against base = v1 = v2: py
+diverged at char 1270 (83.6 % of the text shared), rust at 452 (36.1 %), sql at
+76 (7.1 %), edit IDENTICAL. By the announced rule that is a failed gate:
+rolled back at 18:09 (develop reset to a568ed1007, HTTP 200 in 213 s, deployed
+file = develop, 26 binds, KV pool the same).
+v2's second boot (18:12-18:17 MSK) is the control:
+  prompt logprobs of one never-read code prompt (scripts/logprob_ref.py, 14,843
+  values, runs/ple-mmap-20261203/refs/)  BIT-IDENTICAL to the v3 boot's: three
+  files, one sha256 (72102166e6ad824a). Weights, prefill kernels and the rows
+  read through the mapped pages are the same in both boots.
+  greedy texts run COLD (before any battery traffic): py, rust, edit = base;
+  sql differs late (the JOIN order at line 167) - with v2's code.
+  needle 1M 18/18, control 'OK-neg'; sd_bench 8 code 954.7 / prose 847.3 /
+  structured 1312.1; filler right after the needle 12.42 s (the v3 boot: 22.77
+  s at the same point); never-read code 7.86 s.
+Two lessons about the gate itself:
+- the greedy texts are not a boot-stable gate. The sql task gave another text in
+  a v2 boot, and the texts depend on what ran before (the prefix-cache and batch
+  history: the arms ran them after the battery, the control cold). Compare them
+  cold, right after the warm; expect a late flip in sql; a flip in py or rust is
+  a signal, not a proof.
+- v2 maps the table by itself: a first touch maps a 64 KiB window, 409 rows, and
+  3.5 minutes of gate traffic left 59 % of the table mapped in v2's second boot
+  (28.9 GiB). Section 10's first-touch penalty is a young-boot penalty; v3 only
+  shortens it (7.40 against 7.86 s once traffic has mapped most of the table).
+Not understood, one boot each, not reproduced: why that boot's decode outputs
+differed where the control boot's did not (the bytes are the same - the logprob
+reference proves it for prefill - so timing is what is left: the staging is
+faster and the pipeline's step pattern may change with it), and why its first
+long prefills after needle_1m took 70 % longer (22.77 / 14.32 / 20.89 s; 12.44 s
+seven minutes later; 12.42 s in the control at the same point).
+v3 stays on the branch (bd30a07970; the merge a724d4ca1d is in develop's
+reflog). To try it again: deploy, run the greedy texts cold, and take a py-spy
+capture of the first long prefill after a 1M request.
+Files: runs/ple-mmap-20261203/{arms-v3/, rollback/, pte/, refs/, gates-v3.log,
+  switch-v3.status, autowarm-v3.log, commits-v3.txt, container-v3.txt,
+  ttft-v3-remeasure.out, decode/walk-check.out}; scripts/{ttft_draw.py,
+  logprob_ref.py, logprob_ref_compare.py, ple_walk_check.py,
+  ple_mapping_watch.py}.
+
+## Verdict
+L1 works where the profile said it would, bit-identically, in production as
+reader v2 since 16:27 MSK (again since 18:12 MSK): prefill -27 % on a corpus the
+process has read before, the storm's step -23 %, decode 1-2 % above the old
+reader, and none of v1's costs. The first-touch finding (section 10) caps that
+at "repeats" until the pages are mapped: v3 does that in the background and
+removed the penalty on never-read text (7.40 s against 7.86-8.63 s), but brought
+no decode gain and its one boot answered differently in three of four greedy
+tasks and the needle's control, so it is back on the branch (section 12); v2
+maps most of the table by traffic within minutes anyway. The structured-at-N=8
+number of sd_bench is a coin flip between two greedy continuations, on every
+build, and the greedy texts are not boot-stable either (sql). Next levers:
+attention metadata for decode (section 5b), L2 (piecewise graphs for prefill and
+mixed batches), L3 (the FN12 cap).

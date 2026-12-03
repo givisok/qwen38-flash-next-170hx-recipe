@@ -1,0 +1,6 @@
+128 shards in 33 files; scale tensor in ['official-fp8-ple-model-00005-of-00131.safetensors']
+shard shape F8_E4M3 [0, 400001920] data base 504
+shards per file: [(2, 2), (4, 31)]
+consecutive shards adjacent in the same file: 94 of 95
+tensors in the first file: 4 ['__metadata__', 'model.language_model.layers.1.ple.ple_embedding.ngram_embedding.shard_0.weight', 'model.language_model.layers.1.ple.ple_embedding.ngram_embedding.shard_1.weight', 'model.language_model.layers.1.ple.ple_embedding.ngram_embedding.weight_scale']
+file sizes: [(0.745, 1), (1.49, 24), (1.49, 7), (0.745, 1)]

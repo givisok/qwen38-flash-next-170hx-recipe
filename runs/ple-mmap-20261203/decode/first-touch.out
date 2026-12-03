@@ -1,0 +1,17 @@
+=== cold
+variant cold: 33 files, 320001536 rows, page tables 408 kB
+  N= 1 rows  16: new rows  median    162 us  min    130  max    297 | again     70 us
+  N= 4 rows  64: new rows  median    380 us  min    355  max    445 | again    107 us
+  N= 8 rows 128: new rows  median    653 us  min    563  max    725 | again    133 us
+=== touch
+variant touch: 33 files, 320001536 rows, page tables 400 kB
+touch one byte per 64 KB: 1957 ms, page tables 98256 kB
+  N= 1 rows  16: new rows  median     72 us  min     61  max    205 | again     65 us
+  N= 4 rows  64: new rows  median    116 us  min    109  max    169 | again    105 us
+  N= 8 rows 128: new rows  median    136 us  min    129  max    184 | again    120 us
+=== madvise
+variant madvise: 33 files, 320001536 rows, page tables 404 kB
+madvise(MADV_POPULATE_READ): errors [22, 22, 22], page tables 404 kB
+  N= 1 rows  16: new rows  median    157 us  min    137  max    328 | again     72 us
+  N= 4 rows  64: new rows  median    405 us  min    375  max    528 | again    112 us
+  N= 8 rows 128: new rows  median    649 us  min    595  max    750 | again    134 us
