@@ -4146,6 +4146,107 @@ index 5080afeccb..f1ac8e5624 100644
  def test_logits_processing_cache_only_checks_active_requests():
      sampler = _make_sampler()
      sampler.add_request(0, SamplingParams(temperature=0.0))
+diff --git a/tests/v1/worker/test_utils.py b/tests/v1/worker/test_utils.py
+index 97a17a38bc..d55b9d7524 100644
+--- a/tests/v1/worker/test_utils.py
++++ b/tests/v1/worker/test_utils.py
+@@ -47,6 +47,7 @@ from vllm.v1.worker.replayssm_utils import (
+     initialize_replayssm_ring_trackers,
+ )
+ from vllm.v1.worker.utils import (
++    _block_copy_runs,
+     allocate_kv_cache,
+     bind_kv_cache,
+     bind_kv_cache_to_layers,
+@@ -651,6 +652,88 @@ def test_copy_kv_cache_blocks_inplace_cuda_unaligned_blocks():
+     torch.testing.assert_close(cache, expected)
+ 
+ 
++def _block_copy_runs_view_order(
++    blocks: torch.Tensor, block_ids: np.ndarray
++) -> np.ndarray:
++    """The pre-fix splitter (dims merged in view order), as a coverage reference."""
++    shape, strides = list(blocks.shape[1:]), list(blocks.stride()[1:])
++    run_len = 1
++    while shape and (shape[-1] == 1 or strides[-1] == run_len):
++        run_len *= shape.pop()
++        strides.pop()
++    offsets = np.zeros(1, dtype=np.int64)
++    for size, stride in zip(shape, strides):
++        offsets = (offsets[:, None] + np.arange(size) * stride).ravel()
++    elements = (block_ids[:, :, None] * blocks.stride(0) + offsets).reshape(2, -1)
++    addresses = blocks.data_ptr() + elements * blocks.element_size()
++    sizes = np.full((1, addresses.shape[1]), run_len * blocks.element_size())
++    return np.concatenate([addresses, sizes])
++
++
++def _run_coverage(runs: np.ndarray, data_ptr: int, nbytes: int) -> np.ndarray:
++    mask = np.zeros(nbytes, dtype=bool)
++    for base, size in zip(runs[0], runs[2]):
++        mask[base - data_ptr : base - data_ptr + size] = True
++    for base, size in zip(runs[1], runs[2]):
++        mask[base - data_ptr : base - data_ptr + size] = True
++    return mask
++
++
++@pytest.mark.parametrize(
++    "shape,perm",
++    [
++        ((2, 3, 4), None),  # dense
++        ((2, 3, 4), (0, 2, 1)),  # [H, N, C] over [N, H, C] - the LBNHC page
++        ((3, 4, 1, 2), (0, 1, 3, 2)),  # a size-1 dim in the middle
++        ((2, 1, 3, 4), (0, 2, 1, 3)),  # size-1 dims and a permutation
++    ],
++)
++def test_block_copy_runs_merges_in_memory_order(shape, perm):
++    """Dim permutations must not split a contiguous page into tiny runs, and
++    must copy exactly the bytes the view-order walk copies."""
++    nblocks = 3
++    backing = torch.arange(1, nblocks * int(np.prod(shape)) + 1, dtype=torch.uint8)
++    dense = backing.view(nblocks, *shape)
++    blocks = dense if perm is None else dense.permute(0, *(i + 1 for i in perm))
++    block_ids = np.array([[2, 0]])
++    runs = _block_copy_runs(blocks, block_ids)
++    reference = _block_copy_runs_view_order(blocks, block_ids)
++    assert runs.shape[1] <= reference.shape[1]
++    nbytes = backing.numel()
++    assert np.array_equal(
++        _run_coverage(runs, backing.data_ptr(), nbytes),
++        _run_coverage(reference, backing.data_ptr(), nbytes),
++    )
++
++
++def test_block_copy_runs_lbnc_attention_page_is_one_run():
++    """The rig's attention geometry: 1728 tokens x 2 KV heads x 512 B stored
++    LBNHC ([N, H, C]) and read as [H, N, C]. Before the fix one page was
++    3456 runs of 512 B; now it is one run."""
++    h, n, c = 2, 1728, 512
++    page = h * n * c
++    backing = torch.zeros(2 * page, dtype=torch.uint8)
++    attn = torch.as_strided(backing, (2, h, n, c), (page, c, h * c, 1))
++    runs = _block_copy_runs(attn, np.array([[1, 0]]))
++    assert runs.shape[1] == 1
++    assert runs[2, 0] == page
++    assert runs[0, 0] == backing.data_ptr() + page
++
++
++@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
++def test_copy_kv_cache_blocks_inplace_cuda_lbnc_page():
++    """A permuted LBNHC page copies whole and byte-exactly on the GPU."""
++    h, n, c = 2, 1728, 512
++    page = h * n * c
++    nblocks = 4
++    backing = torch.zeros(nblocks * page, dtype=torch.uint8, device="cuda")
++    cache = torch.as_strided(backing, (nblocks, h, n, c), (page, c, h * c, 1))
++    cache[1].fill_(7)
++    cache[0].zero_()
++    copy_kv_cache_blocks_inplace([cache], nblocks, [KVCacheBlockCopy(1, 0)])
++    torch.testing.assert_close(cache[0], cache[1])
++
++
+ @pytest.mark.parametrize("shared,rank", [(False, 0), (True, 0), (True, 1)])
+ @pytest.mark.parametrize("has_copies", [False, True])
+ def test_hisparse_host_copy_waits_for_writes_on_writer_only(
 diff --git a/tests/watermarking/test_watermarking.py b/tests/watermarking/test_watermarking.py
 index 3db6972c35..17ea1e78a9 100644
 --- a/tests/watermarking/test_watermarking.py
@@ -11321,3 +11422,24 @@ index b409f79a0a..654e99857c 100644
      @torch.inference_mode()
      def _run_model(
          self,
+diff --git a/vllm/v1/worker/utils.py b/vllm/v1/worker/utils.py
+index 0f4718dc28..26a2bce74f 100644
+--- a/vllm/v1/worker/utils.py
++++ b/vllm/v1/worker/utils.py
+@@ -995,6 +995,16 @@ def _block_copy_runs(blocks: torch.Tensor, block_ids: np.ndarray) -> np.ndarray:
+ 
+     """
+     shape, strides = list(blocks.shape[1:]), list(blocks.stride()[1:])
++    # Walk the dims in memory order (decreasing stride), so a view whose dims
++    # are permuted against memory (e.g. [H, N, C] over an LBNHC page stored
++    # [N, H, C]) still merges into whole pages. The set of copied bytes does
++    # not depend on the order in which the dims are enumerated.
++    dims = sorted(
++        ((size, stride) for size, stride in zip(shape, strides) if size != 1),
++        key=lambda dim: dim[1],
++        reverse=True,
++    )
++    shape, strides = [dim[0] for dim in dims], [dim[1] for dim in dims]
+     run_len = 1
+     while shape and (shape[-1] == 1 or strides[-1] == run_len):
+         run_len *= shape.pop()

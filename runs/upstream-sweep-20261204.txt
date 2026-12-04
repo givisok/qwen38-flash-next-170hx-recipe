@@ -1,0 +1,153 @@
+# Sweep 2026-12-04, tenth pass (sweep time 21:29-21:48 UTC = 00:29-00:48 MSK 12-04;
+# user: "Посмори че новое есть").
+# Nothing pulled, prod untouched (main 70b67cf805 + jump/develop bcc8c1faf3 = reader v2 +
+# #66792 exact sampler, serving since 12-03 22:36:25 MSK, container up, HTTP 200 on the
+# mapped :8080, restarts 0). Read-only: one `git fetch --filter=blob:none` in the
+# workstation blobless clone (/home/givis/Projects/vllm/rebase-rc0/wt-base), one GitHub
+# search pass, no CT101 job beyond a health read.
+#
+# ANSWER: Nothing to take. 23 commits since the ninth pass (main 302831b2da -> 1bb0da2fcf),
+# and NOT ONE touches any of the fork's 47 files - no new conflict, nothing to carry.
+# Release is still frozen: v0.35.0rc0 = 6b013f5773, no rc1, no final. The one NEW item that
+# matches the rig's own configuration is an OPEN bug report, not a merge: #71642, a 42 ms
+# copy-on-write on hybrid (GDN + attention) models with the LBNHC layout and a
+# prefix-match-unit below the block size - which is exactly what the rig runs
+# (prefix-match-unit 16, block-size 1728, GDN hybrid, partial hash hits ON). It is not in
+# the build and has no PR; the fix is a 5-line change in `_block_copy_runs`
+# (vllm/v1/worker/utils.py, an IMAGE file - a trial needs a 33rd bind). Cost for our
+# geometry is unmeasured: their 42 ms is at 3776-token blocks / 64-token kernel blocks
+# (59 per block, 7,552 runs of 144 B); ours is 1728-token blocks / 16-token kernel blocks
+# (QSA returns MultipleOf(16) -> 108 per block, runs of head_dim bytes). Measure the run
+# count with our views before considering it.
+#
+# The other two PP/spec commits in the window are inert here:
+#   - #70906 PP microbatch cap (computed tokens): PPMicrobatchCap.create() returns None on
+#     any model with mamba layers + prefix caching (need_mamba_block_aligned_split=True,
+#     scheduler.py:449-457) - the cap does not exist for us, so the fix changes nothing.
+#   - #70961 SWA skip_page_size_padded: our config has no sliding_window / layer_types
+#     (config.json checked), so the SWA half is inactive; the `unify` half does touch the
+#     hybrid Mamba+attention page unification, but we see no symptom (pool 8,513,909 tok,
+#     no admission errors) - it arrives with a rebase, no action.
+
+## 1. Heads and counts
+- main at the sweep = 1bb0da2fcf (12-03 21:36:21 UTC = 12-04 00:36 MSK, "[Build] Declare
+  CUDA kernel sources with per-compiler arch lists" #71625), 339 past the prod base
+  70b67cf805, 184 past the tag.
+- releases/v0.35.0 = 6b013f5773 unchanged (12-01 21:27:20 MSK = v0.35.0rc0). No rc1, no
+  final; ~12-06 remains the expectation, and main is 184 past the tag -> the window's
+  commits do not enter that rebase unless cherry-picked.
+- Ninth pass saw main 302831b2da (12-03 18:52:24 MSK); the window is +23 commits,
+  103 files, +6,787/-1,463.
+- Prod: bcc8c1faf3 (18 branches, 32 binds) since 12-03 22:36:25 MSK; container up 2 h,
+  health 200 (the CT publishes 8080 -> container 8000; 8000 inside the CT is not the
+  endpoint - the earlier 000 was my wrong port, not an outage).
+
+## 2. The 23 commits (302831b2da..1bb0da2fcf), by lane - none on a path the rig runs
+- Build / CI x8: #71625 per-compiler arch lists, #71120 Transformers 5.25.1, #71664 ROCm
+  recorder in the AMD metadata step, #71640 skip failing inkling2 on ROCm, #71628 CPU
+  offload test race, #71538 HIP probe isolation, #71496 Ruff banned torch.cuda APIs
+  (+ #69010 closed feature request), #71601 was in the previous window.
+- ROCm x6: #70889 MXFP4 routed-experts capture, #70540 one-wave KV write on gfx950,
+  #69390 kFp8StaticChannelSym for FBGEMM/ModelOpt per-channel FP8 (+ #69388 closed),
+  #68033 gfx942 large-step MoE for DSv4.1, plus the two ROCm CI items above.
+- Other models x5: #71276 Nemotron Shortcut SDSA workspaces + decode CP, #71212 HY-V4
+  DFly writable KV alias, #71442 ModernBertDecoder middle PP stages, #68083 Qwen3-Omni
+  audio encoder FlashInfer metadata, #71608 video/jpeg frame-sequence charge.
+- PP / spec adjacent x3: #70906 (section 3.2), #61584 (DSpark DBO workspace reservation -
+  we run MTP + ngram, not DSpark), #70961 (section 3.3).
+- Loader / EP / kernels x3: #71321 runai_streamer streams weights to the GPU on one rank
+  (we load safetensors through mmap, not runai), #71423 Elastic EP CuteDSL accuracy
+  (EP=1 here), #71267 HiSparse residency scatter contiguity (not used).
+- Fork-file touches among the 23: ZERO. `git log 302831b2da..origin/main -- <the 47 files>`
+  is empty; `git diff --name-only` of the range has no intersection with the fork's list.
+
+## 3. New items on or beside the rig's path
+### 3.1 #71642 [Bug]: _copy_runs_kernel ~42 ms per copy-on-write on hybrid models with
+### LBNHC - OPEN, no PR, matches our config exactly
+Since #61051 (in our base: `copy_kv_cache_blocks_inplace` and `_copy_runs_kernel` are in
+vllm/v1/worker/utils.py:988-1100) CoW blocks are copied by a run-merging kernel.
+`_block_copy_runs` merges trailing dims in the order the view lists them; an attention view
+listed as [H, N, C] over an LBNHC page stored [N, H, C] stops merging at the first
+out-of-order dim, so a contiguous page becomes thousands of tiny runs. Reporter's geometry
+(Qwen3.5-MoE, TP2, nvfp4 KV, 3776-token blocks, --prefix-match-unit 64): 7,552 runs of
+144 B per attention view, 226,590 runs total, grid (226590, 33) = 7.48 M programs, 42 ms
+GPU time per copy step vs 1.5 ms for the old indexed copy; every prompt >= 64 tokens
+triggers a CoW, TTFT +45-50 ms. Proposed fix (in the issue, not a PR): drop size-1 dims and
+walk the remaining dims by decreasing stride before merging - 60 runs, 0.18 ms; property
+test 400 random views, byte sets identical, server-verified dst == src.
+
+Why it matters here: the trigger list is our config on the nose - hybrid GDN + attention,
+LBNHC (the default NHD alias in vllm/config/cache.py:27), prefix caching ON, and
+prefix-match-unit 16 below block-size 1728, with partial hash hits enabled
+(kv_cache_coordinator.py:627; scheduler.py:479 `mamba_partial_cache_hit`). Every new
+request that lands mid-block on a prefix hit goes through the CoW path before the forward.
+Unknown: the copy time with OUR geometry. Their 144-byte runs come from nvfp4 KV scales
+(128+16); our fp8 KV has head_dim 256 and 2 KV heads, and our kernel blocks are 16 tokens
+(QSA returns MultipleOf(16) -> 108 kernel blocks per 1728-token block). Runs per copied
+block should be ~108 x (2 KV heads x 2 K/V) = ~432 of 256 B, not 7.5k of 144 B, and the
+grid's second dim is set by the GDN state run (~1.5 MiB bf16) - so the cost is plausibly a
+few ms, i.e. under 0.2 % of TTFT, but that is an estimate from dims, not a measurement.
+Cheap check before any trial: run the issue's run-count repro with the live view shapes
+(CPU-only, no GPU); if the run count is in the thousands, the 5-line fix is a candidate
+trial through a 33rd bind (utils.py is an image file), measured with the usual gates.
+Not takeable today: no PR, no merge, and the fix must not be invented locally ahead of
+upstream review.
+
+### 3.2 #70906 [Core] PP microbatch cap: count waiting requests' computed tokens - MERGED,
+### inert for the rig
+Moves the prefix-cache memo into a WaitingPrefillEstimator and counts
+request.num_computed_tokens (connector-loaded / resumed tokens) when sizing the PP
+microbatch budget. Files: sched/pp_utils.py, sched/prefill_utils.py (new),
+test_async_scheduler.py - no overlap with our scheduler.py patch. But the cap itself is
+never created on the rig: PPMicrobatchCap.create returns None when
+need_mamba_block_aligned_split (scheduler.py:449-457: has_mamba_layers AND prefix caching),
+which is always true for our GDN hybrid with prefix caching. So the fix improves a feature
+we do not run; it arrives with a rebase, no action.
+
+### 3.3 #70961 [Bugfix][Attention] Avoid invalid or draft-inherited skip_page_size_padded
+### on SWA - MERGED, inactive for this model
+Draft layers no longer inherit the target's skip_page_size_padded, and
+unify_kv_cache_spec_page_size re-evaluates the unpadded attention page (integer block
+scaling) instead of only padding. The SWA trigger does not exist here (config.json has no
+sliding_window / layer_types), but the unify half does run for any hybrid: our MambaSpec
+pages + attention pages unify at startup. No symptom on the rig (pool 8,513,909 tokens, no
+page-size warnings, no admission failures), so nothing to do now; it comes with a rebase.
+
+### 3.4 New watch items (reading only)
+- #71685 [NIXL][PP] Mamba/SSM hybrids under PP in pull mode - NIXL is not used here.
+- #71391/#71382/#71379 SoloSpec (tree drafting / LiLiCorr / trained draft adapter) - a new
+  spec-decode family needing trained heads and a TreeFlash head; not our path.
+- #71316 Nemotron Shortcut: remove GPU syncs from ragged MTP verify in GDP - other model,
+  but the sync-removal pattern is the same class as our host-bound decode work.
+- #71633 Async repair-verdict groundwork - KV-repair policy, not used.
+- #69042 [CI][Eval] logprob drift eval - the same method as our logprob_ref, upstream
+  catching up; nothing to take.
+- #71193 per-group attention backend instances, #71224 KV cache slabs, #70919 PP
+  copy-engine broadcast, #71176 PP KV planning across stages, #69875 PP aux hidden-state
+  buffers - all still open, all still watch-only.
+
+## 4. Watch-item statuses (checked 12-04 00:40 MSK)
+- Unchanged open: #71553/#71544 prefill lane, #71605 Mamba resume-state LRU, #71617
+  two-slot spec state, #69160 GDN MTP state stores, #71295 PP sampled-token receive,
+  #71326 Qwen4Exp adaptive verification, #71495 GDN metadata syncs, #70254 prefix match
+  alignment, #71511/#71482 parser, #66464/#66941 PLE reader, #65630 Marlin MoE scale
+  batching, #70730 Qwen4Exp sm120 cudaGraph MTP segfault, #71075 GDN spec-prefix slicing.
+- Closed in the window: #71459 sampler split top-p (merged before this window; no rc0/tag
+  change).
+
+## 5. If the user wants the one actionable thing
+#71642 is the only new item that touches the rig's own configuration. Plan, on the word:
+1) CPU-only: build the same views the model runner builds (fp8 KV, 2 heads x 256, 1728
+   blocks, 16-token kernel blocks, GDN bf16 state) and run `_block_copy_runs` from the base
+   - counts runs, no GPU, no downtime;
+2) if the count is in the thousands, microbench `_copy_runs_kernel` on GPU-1 with the two
+   implementations (old vs stride-sorted) at our byte volume;
+3) only then a 33rd bind + gates (the usual: logprobs, greedy texts, battery, sd_bench,
+   ms/step) - and only if upstream has not landed its own fix by then.
+No prod change was made; this record is uncommitted.
+
+## 6. Incident note
+While reading the serve yml for this sweep I grepped for "api-key" and the key line went to
+the tool output. It is not written to any file or commit, and it is not repeated here. The
+key should be rotated at the next quiet window (yml + /root/.qwen38fn_env + pi config) -
+flagged for the user; no action taken without their word.

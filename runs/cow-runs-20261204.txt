@@ -1,0 +1,110 @@
+# CoW block-copy: dimensions merged in memory order (upstream issue #71642) - 2026-12-04
+# Status: IN PRODUCTION since 2026-12-04 01:41 MSK (18:41 UTC), kept on the
+# user's word "посмотри и потести нужно ли нам если да берем в работу".
+#
+# WHY. With prefix-match-unit 16 below the 1728-token block, a prefix hit is
+# almost always partial, and every such request redirects the shared tail block
+# to a private CoW block (vllm/v1/core/single_type_kv_cache_manager.py:508
+# `_partial_hit_reqs` -> one KVCacheBlockCopy per request) which is copied by
+# `_copy_runs_kernel` before the forward pass. `_block_copy_runs` merged the
+# trailing dims in the order the view lists them; the attention view is
+# [B, H, N, C] over a page stored LBNHC as [B, N, H, C], so the merge stopped
+# at the first out-of-order dim and one contiguous page became thousands of
+# tiny runs. Upstream report #71642 (opened 12-03): 7,552 runs of 144 B per
+# attention view on a Qwen3.5-MoE nvfp4 profile, 42 ms GPU per copy step on a
+# 5060 Ti vs 1.5 ms for the old indexed copy, every prompt >= match unit hit.
+# No PR exists; the proposed fix is in the issue body.
+#
+# OUR GEOMETRY (derived from the base code, confirmed by the prod log):
+#   model = 48 layers = 36 linear_attention (GDN) + 12 qwen_sparse_attention,
+#   block-size 1728, prefix-match-unit 16, fp8 e4m3 KV, layout LBNHC (NHD
+#   alias), 2 KV heads x (256+256) B = 1,024 B per token -> attention page
+#   1,769,472 B; GDN state = conv (10240x7 bf16) + recurrent (48x128x128 bf16)
+#   = 1,716,224 B, padded 3.10 % to the attention page (prod log line
+#   "Padding mamba page size by 3.10% ..."). QSA returns MultipleOf(16), so
+#   select_common_block_size keeps the manager block: one kernel block per
+#   scheduler block, no splitting.
+#   Per copy, view order: 12 attention views x (2 heads x 1728 tokens) =
+#   41,472 runs of 512 B + 36 GDN views x 1 run; grid (41,508, 53) = 2.2 M
+#   programs, the second grid dim set by the 1.72 MB GDN run and mostly masked.
+
+## 1. Bench (GPU 1 side container, image vllm-jump-test:70b67cf8 = base
+## 70b67cf805, the base's own `copy_kv_cache_blocks_inplace`/`_copy_runs_kernel`,
+## our view shapes via as_strided; script /root/qwen38fn/cow-bench/cow_bench.py)
+- OLD (view-order merge): 1 copy -> 41,508 runs, grid (41508, 53),
+  kernel 11.59 ms (min 9.06), numpy run-build 2.61 ms, dst == src verified.
+  4 copies -> 166,032 runs, 36.02 ms.
+- NEW (stride-sorted merge): 48 runs, grid (48, 54), kernel 0.19 ms,
+  build 0.99 ms, dst == src verified. 4 copies -> 0.45 ms.
+- VERDICT runs 41,508 -> 48 (865x), per-copy kernel 11.59 -> 0.19 ms (61x).
+  Impact per request on the rig: one CoW at prefill start, ~9-12 ms GPU
+  serialized before the forward + ~1.6 ms host -> below 0.5 % of a 3.2 s
+  TTFT, ~1-2 % of a short turn; the gate arms cannot resolve it (bench is
+  the evidence, gates are for correctness).
+
+## 2. The fix
+vllm/v1/worker/utils.py `_block_copy_runs`: drop size-1 dims and walk the
+remaining dims by decreasing stride before merging (5 lines + comment, as in
+the issue). The set of copied bytes does not depend on the enumeration order;
+source and destination share offsets, so the mapping is unchanged. The file
+is NOT one of the fork's 47 -> image file -> a new (33rd) bind is required.
+Branch `jump/feat/cow-runs` in /root/src/vllm-jump/feat-cow-runs off
+jump/develop bcc8c1faf3: commit 051b713862, +10 lines utils.py,
++83 lines tests/v1/worker/test_utils.py.
+
+## 3. Tests
+- lint (ruff check + format) clean on the two changed files.
+- CPU pytest tests/v1/worker/test_utils.py: 4 failures = the pre-existing
+  environment failures on develop (test_hisparse_cache_handles_join... and
+  the three test_bind_kv_cache, AttributeError on the CPU platform), same
+  ids on the develop control; the new tests pass: block_copy_runs property
+  tests over permuted + size-1 views with byte-coverage equality against the
+  old splitter (and runs_new <= runs_old), and the LBNHC 1728x2x512 page as
+  one run.
+- GPU-1 sm80 (hc-gputest.sh, tree over the image): 8 passed, 0 failed,
+  71 deselected (the copy family incl. the new CUDA LBNHC-page test and the
+  pre-existing CUDA CoW tests).
+
+## 4. Deploy
+- develop bcc8c1faf3 -> 9031ecf54f (merge --no-ff of jump/feat/cow-runs),
+  ref `jump/prod-cow-runs-20261204`, launcher gained the 33rd bind
+  `v1/worker/utils.py` (backup runs/nd/run-qwen38fn-jump.sh.before-cow-runs);
+  fork now 19 branches, 64 files, +7,786/-1,974.
+- FALSE START: the first relaunch (22:33:40 UTC, 211 s) came up with the
+  unchanged code - `git merge` said "Already up to date" because the branch
+  had not been committed yet; the 33rd bind mounted an identical file, so no
+  harm and no code change in that boot. My miss; the branch was committed
+  (051b713862) and the real deploy repeated.
+- REAL deploy: stopped 22:37:37 UTC, HTTP 200 at 22:41:14 = 218 s; container
+  started 22:37:38; 33 mounts; utils.py sha256 tree == container
+  (bd579d7e2207a627...); the fix line present inside the container; errors 0;
+  PLE warm 100 %; KV pool 8,513,909 tokens unchanged.
+
+## 5. Gates (arms cow-base on bcc8c1faf3, then cow-runs on 9031ecf54f)
+- Greedy texts: py / rust / edit 400 tokens and sql 292 IDENTICAL across the
+  arms (hc_compare.py).
+- Prompt logprobs (nd_probe --sets shape): differ 0/862 both arms.
+- Battery: acceptance 69.9 % -> 69.8 %, emitted/step 3.79 both, needle found
+  both, the 1168-byte answer byte-identical.
+- Speed (6 x sd_bench 1 4): baseline code 231.0-231.6 / prose 184.3-184.9 /
+  structured 271.6-271.9 tok/s, 50.1-50.3 steps/s, 19.88-19.96 ms/step; trial
+  code 231.7-232.3 (the first post-boot run 225.3) / prose 185.0-185.2 /
+  structured 271.5-272.8, 49.4-50.8 steps/s, 19.70-20.24 ms/step. Within
+  noise; no regression.
+
+## 6. Verdict
+KEPT. The copy itself is 61x cheaper and the outputs are bit-identical; the
+saving (~10 ms per partial-hit request, ~1-2 % of a short turn's TTFT) is
+below what the arm gates resolve, so the bench is the evidence and the gates
+are the correctness proof. The same lesson as #66792 in reverse: a cheaper
+GPU kernel on a host-bound step does not move the step - but here it removes
+real serialized work from every request.
+- Rollback: `git -C /root/src/vllm-jump/develop reset --hard bcc8c1faf3`,
+  restore runs/nd/run-qwen38fn-jump.sh.before-cow-runs, relaunch via
+  runs/ssm-ab/switch-config.sh.
+- Artifacts: patches/upstream-71642-cow-runs.diff (the issue's fix + our
+  tests, applies clean on the pristine 70b67cf805), patches/jump-increment-
+  20261129.diff regenerated for 9031ecf54f and re-checked on the pristine
+  base, scripts/run-qwen38fn-jump.sh synced (33 binds), README EN+RU
+  (head, 19 branches, 64 files, table row, §9.20, changelog).
+  Not committed at writing; commit + tag on the user's word.

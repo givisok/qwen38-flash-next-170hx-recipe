@@ -6,7 +6,7 @@
 # launcher was run-qwen38fn.sh. Differences from it:
 #   - image: the upstream nightly of main 70b67cf805 (here under the test
 #     image's tag, which is that nightly plus a few test packages);
-#   - fork tree: the worktree on jump/develop (26 fork files + 6 sampler files
+#   - fork tree: the worktree on jump/develop (27 fork files + 6 sampler files
 #     of the #66792 trial, one bind each, over the image's own package), not
 #     the 44 of the old base;
 #   - vLLM lives under python3.14 in the new image;
@@ -34,6 +34,10 @@
 #     pages in the page cache a step issues no syscall per row (34 % of every
 #     prefill step was that loop); a cold shard keeps upstream's read-ahead
 #     hint; one more bind (runs/ple-mmap-reader-20261203.txt).
+#   - the CoW block copy merges dimensions in memory order (since
+#     2026-12-04): one run per LBNHC page instead of 3,456, ~11.6 ->
+#     0.19 ms per partial-hit copy; one more bind
+#     (runs/cow-runs-20261204.txt).
 #
 # All serve args live in configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml; this
 # script is only container plumbing and the env knobs that are not CLI args.
@@ -111,6 +115,7 @@ exec docker run -d --pull=never --name "$NAME" \
   -v "$D/models/qwen4_exp/nvidia/ops/hc.py:$V/models/qwen4_exp/nvidia/ops/hc.py:ro" \
   -v "$D/models/qwen4_exp/nvidia/ops/cute_dsl/hc_up_gate_mix_small_m.py:$V/models/qwen4_exp/nvidia/ops/cute_dsl/hc_up_gate_mix_small_m.py:ro" \
   -v "$D/model_executor/layers/mamba/ops/causal_conv1d.py:$V/model_executor/layers/mamba/ops/causal_conv1d.py:ro" \
+  -v "$D/v1/worker/utils.py:$V/v1/worker/utils.py:ro" \
   -v "$D/v1/sample/ops/topk_topp_triton.py:$V/v1/sample/ops/topk_topp_triton.py:ro" \
   -v "$D/v1/sample/ops/topk_topp_sampler.py:$V/v1/sample/ops/topk_topp_sampler.py:ro" \
   -v "$D/v1/worker/gpu/model_runner.py:$V/v1/worker/gpu/model_runner.py:ro" \

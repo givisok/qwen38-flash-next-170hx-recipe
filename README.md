@@ -12,10 +12,10 @@ sm80/Ampere — see [cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx
 | | |
 |---|---|
 | Base | vLLM `main@70b67cf805` (`0.34.1rc1.dev319+g70b67cf805`) |
-| Fork | `jump/develop` @ `bcc8c1faf3` = base + 18 feature branches (five carry upstream work: #58449, the #70750 kernel, the #52905 conv fix, the #61217 parser rule, the #66792 exact sampler kernel ported onto this base; the 18th is our PLE reader change), published as one diff: [`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff) |
+| Fork | `jump/develop` @ `9031ecf54f` = base + 19 feature branches (six carry upstream work: #58449, the #70750 kernel, the #52905 conv fix, the #61217 parser rule, the #66792 exact sampler kernel ported onto this base, and #71642's CoW copy fix; the 19th is our PLE reader change), published as one diff: [`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff) |
 | Image | `vllm-jump-test:70b67cf8` — the nightly of that commit + test imports ([`docker/jump-test.Dockerfile`](docker/jump-test.Dockerfile)) |
 | Config / launcher | [`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml) / [`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) |
-| KV pool | **8,495,773 tokens / 8.10×** (45.11 GiB) — unchanged by the canonical token order; −0.04 % from the fused draft graph |
+| KV pool | **8,513,909 tokens / 8.12×** (45.1 GiB) — unchanged by the canonical token order; −0.04 % from the fused draft graph; the sampler workspace and the CoW fix left it as it was |
 | Switch / rollback | `./switch-stack.sh jump\|old` — 3.5–4 min, falls back to the other stack if the asked-for one does not serve (§6) |
 
 Measured on 2026-11-29 against the old base with the same kit on the same day
@@ -169,15 +169,16 @@ decode-resume fix `#70068` that `v0.34.1rc0` lacks.
 
 **Where it lives.** In the fork repo on CT 101 (the production checkout of the
 old stack is not touched), one branch per feature, merged `--no-ff`:
-`jump/base` is upstream; `jump/develop` @ `bcc8c1faf3` is base + 18 feature
-branches (62 files, +7,693/−1,974), checked out in a second worktree,
+`jump/base` is upstream; `jump/develop` @ `9031ecf54f` is base + 19 feature
+branches (64 files, +7,786/−1,974), checked out in a second worktree,
 `/root/src/vllm-jump/develop`. Its content on GitHub is one diff:
 **[`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff)**
 (verified 2026-11-29 against the CT 101 tree and the workstation mirror;
 regenerated 2026-11-30 twice — for the canonical token order and for upstream
 #58449 — and 2026-12-01 for the #70750 kernel and 2026-12-02 for the #52905
 conv fix and the #61217 parser rule and 2026-12-03 for the #66792 sampler
-kernel, each time re-checked on a pristine `70b67cf805`; the five patches that
+kernel and 2026-12-04 for the #71642 CoW copy fix, each time re-checked on a
+pristine `70b67cf805`; the six patches that
 came from upstream are also kept on their own:
 [`patches/upstream-58449-qsa-draft-meta.diff`](patches/upstream-58449-qsa-draft-meta.diff),
 [`patches/upstream-70750-hc-small-m-sm80.diff`](patches/upstream-70750-hc-small-m-sm80.diff)
@@ -189,13 +190,15 @@ came from upstream are also kept on their own:
 [`patches/upstream-66792-sampler-exact.diff`](patches/upstream-66792-sampler-exact.diff)
 — our port of that PR onto this base: 14 files as they are, the kernel file
 whole (its sha equals upstream's post-image), the cpu.py/xpu.py hunks dropped
-as no-ops at the base) — and our own changes on their own too: [`patches/ple-mmap-row-reader.diff`](patches/ple-mmap-row-reader.diff),
+as no-ops at the base) and
+[`patches/upstream-71642-cow-runs.diff`](patches/upstream-71642-cow-runs.diff)
+— the issue's stride-sorted merge of the copy runs plus our property tests — and our own changes on their own too: [`patches/ple-mmap-row-reader.diff`](patches/ple-mmap-row-reader.diff),
 the PLE disk-offload reader of branch `jump/feat/ple-mmap-reader` (tests
 first; reader v2, the branch head and what production runs since 16:27 MSK — v3 was tried 17:34–18:09 MSK, rolled back and taken off the branch; its diff is kept with the record, §9.18).
 
 **How it serves.** The launcher
-[`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) binds the 32
-changed `vllm/` files (26 fork files + the six of the #66792 port) over the image `vllm-jump-test:70b67cf8` (the nightly of
+[`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) binds the 33
+changed `vllm/` files (27 fork files + the six of the #66792 port) over the image `vllm-jump-test:70b67cf8` (the nightly of
 that commit plus the tests' own imports — no other version differs). Nothing is
 rebuilt. The launcher sets `VLLM_PARSER_SKIP_WITHOUT_TOOLS=1` and
 `VLLM_MARLIN_MOE_CANONICAL_ORDER=1` (see below).
@@ -222,6 +225,7 @@ rebuilt. The launcher sets `VLLM_PARSER_SKIP_WITHOUT_TOOLS=1` and
 | `parser-skipped-span` | a non-tool marker inside a skipped tool span (a `</think>` quoted in an argument) is forwarded to the tool pass instead of firing its reasoning transition | upstream #61217 as it is + our chain canaries (§9.17) |
 | `ple-mmap-reader` | the disk-offload PLE reader gathers its rows from mappings of the shard files instead of two syscalls per row: one take per contiguous run of shards for any batch size, numpy index maths, a sampled page-cache check; a cold shard keeps upstream's read-ahead hint. In production since 2026-12-03 16:27 MSK as reader v2 (the first version, 13:27–16:23 MSK, cost decode ~3 % and a 1 s check every 30 s): outputs bit-identical, decode 1–2 % above the old reader, prefill −27 % on text the process has read before. Reader v3 (the pages mapped in the background) served 17:34–18:09 MSK and was rolled back: never-read text prefilled at the warm speed (7.40 s against 7.86–8.63 s) and its prefill logprobs were bit-identical to v2's, but decode did not gain and that boot's greedy texts differed in three of four tasks; it was taken off the branch on the user's word (its diff stays with the record) | own (§9.18) |
 | `sampler-exact` | upstream's exact Triton top-k/top-p kernel (exactly k, the top-p mass exact to FP32 rounding, ties by the lowest token id) replaces the Qrita pivot/Gaussian approximation on the verification rows of every sampling request; the kernel is 3–9× cheaper (microbench), the step time unchanged within noise; in production since 2026-12-03 22:36 MSK | upstream #66792 ported onto this base (§9.19) |
+| `cow-runs` | `_block_copy_runs` merges the dimensions of a block copy in memory order: one run per LBNHC page instead of 3,456, so the partial-prefix-hit copy-on-write drops from ~11.6 ms to 0.19 ms of GPU time per request (61×, bench at the rig's own geometry); outputs bit-identical, step time unchanged; in production since 2026-12-04 01:41 MSK | upstream issue #71642's fix + our tests (§9.20) |
 
 **Not carried — upstream has it now:** sm80 fp8 KV, PLE under PP, prefill
 checkpoints, GDN fusion, PLE staging (`engram-config: {disk_offload: true}`
@@ -795,6 +799,26 @@ as ±15 %.
     the kernel, before promising speed.
     ([`runs/sampler-exact-20261203.txt`](runs/sampler-exact-20261203.txt)).
 
+20. **A copy-run splitter can cost more than the copies — merge dims in memory
+    order** (2026-12-04). A prefix hit that lands mid-block (prefix-match-unit
+    16 below the 1728-token block) makes every request redirect its shared tail
+    block through `copy_kv_cache_blocks_inplace`, and `_block_copy_runs` merged
+    the trailing dims in the order the view lists them: the attention view is
+    `[H, N, C]` over an LBNHC page stored `[N, H, C]`, so the merge broke at the
+    first out-of-order dim and each contiguous page became 3,456 runs of 512 B —
+    12 layers = 41,508 runs per copy, grid (41508, 53), 11.6 ms of GPU time
+    ahead of the forward pass (upstream issue #71642 reports 42 ms for its
+    nvfp4 profile on a 5060 Ti). Sorting the dims by decreasing stride merges a
+    whole page: 48 runs, 0.19 ms, 61× less, byte-identical (dst == src verified
+    at the rig's geometry on GPU 1; the geometry itself confirmed by the prod
+    log's "Padding mamba page size by 3.10 %" and the 12 sparse-attention
+    layers). In production since 2026-12-04 01:41 MSK (19 branches, 33 binds):
+    prompt logprobs 0/862, all four greedy texts identical, battery acceptance
+    69.8 % against 69.9 %, needle found, the step within noise (+0.3 % code and
+    prose excluding the first post-boot run) — the saving sits below what the
+    gates can resolve, the bench is the evidence.
+    ([`runs/cow-runs-20261204.txt`](runs/cow-runs-20261204.txt)).
+
 ## 10. Reproducing from scratch (short version)
 
 1. Proxmox: create the CT (§2), pass the cards through, `swap 0`, install docker.
@@ -844,6 +868,7 @@ as ±15 %.
 | 12-01 | Humming MoE measured against Marlin on sm80 at our AWQ-g32 shapes (side container on the serving rig, no downtime) and **not taken**: it runs, but +6 % per layer at M=5 on an idle card (+13 % at production clocks), ±3 % to M=512, +16 % at M=2048, the same 1.355 GiB per layer, 20 s of JIT, and less invariant to batch composition than Marlin with the canonical token order ([`runs/humming-moe-sm80-20261201.txt`](runs/humming-moe-sm80-20261201.txt), harness beside it); upstream sweeps No.3–4: still no v0.34.1 tag, nothing to pull, #70750 merged but its dispatch skips sm80 ([`runs/upstream-sweep-20261130c.txt`](runs/upstream-sweep-20261130c.txt), [`runs/upstream-sweep-20261201.txt`](runs/upstream-sweep-20261201.txt)); the MTP-vs-DFlash-2 consensus recorded ([`runs/spec-decode-web-20261130.txt`](runs/spec-decode-web-20261130.txt)); the #70750 kernel then measured on sm80 in a side container (≈ 1 % of the solo step, accuracy unchanged) and **taken on the user's word** — in production since 20:22 MSK, step time 19.63 → 19.59 ms (inside the noise), acceptance/needles/`differ 0` unchanged, the fork at 14 branches / 24 binds ([`runs/hc-small-m-sm80-20261201.txt`](runs/hc-small-m-sm80-20261201.txt), [`runs/hc-small-m-trial-20261201.txt`](runs/hc-small-m-trial-20261201.txt); tag `prod-mtp4-ngram-jump-marlin-order-qsa-draft-meta-hc-sm80-20261201`); the N=6 profile: the step at 30.2 ms is GPU-bound in the MoE (431 µs per layer at M = 30), the hosts 56–70 % blocked, so host-side leads are downgraded ([`runs/n6-profile-20261201.txt`](runs/n6-profile-20261201.txt)) |
 | 12-02 | sweep No.5: **`v0.35.0rc0` tagged 12-01 21:27 MSK, and 0.34.1 will not exist** — the rebase target is the v0.35.0 final (≈ 12-06; no rc image exists), main +31 with nothing for the rig ([`runs/upstream-sweep-20261202.txt`](runs/upstream-sweep-20261202.txt)); upstream #52905 (the GDN causal conv in fp32, two lines) **taken on the user's word** — in production since 10:36 MSK, prompt logprobs unchanged (pure prefill is another kernel), decode deterministic, acceptance 69.0 → 69.8 %, solo speed flat, the fork at 15 branches / 25 binds ([`runs/gdn-conv-fp32-trial-20261202.txt`](runs/gdn-conv-fp32-trial-20261202.txt)); sweep No.6 (17:25 MSK): main +50, no rc1, nothing for the rig — #71242 (QSA ring capacity) and #70838 (Mamba state on the common grid) are inert on the 1728/8 geometry, the fork over main keeps its three known conflicts; watch #71326 (adaptive verification, draft) ([`runs/upstream-sweep-20261202b.txt`](runs/upstream-sweep-20261202b.txt)); sweep No.7 (20:15 MSK): main +13, no rc1, nothing for the rig — #64621 (FlashInfer GDN prefill route; the rig logs `Triton/FLA GDN prefill kernel`, sm80 never takes FlashInfer) and #65510 (ReplaySSM page layout; ReplaySSM is off) are unreachable; found outside main: the serving chain drops a literal `</think>` inside a tool-call argument on every whole-output parse (non-streaming chat, Responses finalization) while per-token streaming keeps it (upstream #61206 / #61217) — reproduced on the prod build with a parser probe, the fix went in the same evening (next clause) ([`runs/upstream-sweep-20261202c.txt`](runs/upstream-sweep-20261202c.txt)); upstream #61217 (a non-tool marker inside a skipped tool span is forwarded to the tool pass: a `</think>` quoted in a tool-call argument survives the whole-output parse) **taken on the user's word** — in production since 21:34 MSK after a 216 s relaunch, tests red 9 → green 183, `tests/parser` + `tests/reasoning`: failing ids 652 = 652 on develop and on the branch, the deployed file replayed in the serving container (thinking on, whole output 10/10 lost → kept), speed unchanged, the fork at 16 branches / the same 25 binds; two refinements: the hole is the thinking-on lane only, and the model itself cannot emit the tag into an argument, so the live canaries are regression checks; pi's AGENTS.md think-tag rule narrowed, not removed ([`runs/parser-skipped-span-20261202.txt`](runs/parser-skipped-span-20261202.txt); tag `prod-mtp4-ngram-jump-marlin-order-qsa-draft-meta-hc-sm80-gdn-conv-fp32-parser-markers-20261202`) |
 | 12-03 | sweep No.8: main +43, nothing on our path ([`runs/upstream-sweep-20261203.txt`](runs/upstream-sweep-20261203.txt)); #71495 measured on the word and **closed** (≤1.7 ms per mixed step) — its probe found prefill host-bound: the PLE row reader 34 % of every solo prefill step, mixed steps fully eager ([`runs/mixed-step-profile-20261203.txt`](runs/mixed-step-profile-20261203.txt)); lever L1 **in production since 13:27 MSK** — the reader gathers rows from mappings: real-text cold prefill −27 % (139K: 10.6 → 7.7 s), the storm's step −23 %, outputs bit-identical; the first version cost decode ~3 % and a 1 s page-cache check every 30 s; 15:00–18:20 MSK: the decode autopsy on the user's word (a decode step is host-bound step preparation on every stage; next lever: attention metadata), **reader v2 in production since 16:27 MSK** (one take per contiguous run of shards for any batch, a sampled check): outputs bit-identical, decode +1…+2 % over the old reader, no hitches; reader v3 (pages mapped in the background: a row's first touch through a mapping is a minor fault as dear as the old read) served 17:34–18:09 MSK on the word and was **rolled back**: never-read text at the warm speed and prefill logprobs bit-identical, but no decode gain and three of four greedy texts plus the needle control differed from every other boot (v2 back since 18:12 MSK; v3 taken off the branch at 18:32 MSK on the user's word, its diff kept with the record) ([`runs/ple-mmap-reader-20261203.txt`](runs/ple-mmap-reader-20261203.txt)); 22:00–23:05 MSK: the **#66792 exact top-k/top-p kernel** ported onto this base and trialled on the user's word (14 files verbatim + the kernel file whole; lint clean, the exactness suite 168/168 on sm80, the 7 FlashInfer failures reproduced on the base) — **in production since 22:36 MSK**: outputs bit-identical (prompt logprobs, all four greedy texts), battery 69.8 vs 69.9 %, speed within noise (the kernel 3–9× cheaper in the microbench, the step 19.4 ± 0.4 ms flat, code N=1 −0.6 %), kept for the exactness on the user's word (18 branches, 32 binds); tag `prod-mtp4-ngram-jump-marlin-order-qsa-draft-meta-hc-sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-sampler-exact-20261203`) |
+| 12-04 | sweep No.10: main +23, zero of the fork's 47 files touched, nothing to take; `v0.35.0rc0` is still the only release (main 184 past the tag). The one new item on our path is upstream issue **#71642** — the copy-on-write run splitter: measured at the rig's own geometry on GPU 1 (side container, no downtime) 41,508 runs of 512 B per partial-hit copy, **11.6 ms → 48 runs, 0.19 ms** with the stride-sorted merge, bytes identical. **In production since 01:41 MSK** (19 branches, 33 binds): outputs bit-identical (prompt logprobs 0/862, 4/4 greedy texts, battery 69.8 vs 69.9 %, needle found), the step within noise; the first relaunch (22:33 UTC) was a no-op because the merge ran before the branch was committed — the real one 22:37 UTC, 218 s ([`runs/cow-runs-20261204.txt`](runs/cow-runs-20261204.txt), [`runs/upstream-sweep-20261204.txt`](runs/upstream-sweep-20261204.txt)) |
 
 Prod tags of this repo (`prod-<lane>-<date>`, annotated) mark what served
 when. The 2026-11-28 production (the rollback stack) has no tag of its own;
