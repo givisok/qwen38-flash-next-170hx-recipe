@@ -6,11 +6,14 @@
 # 20261205.txt). What runs:
 #   - image: vllm-jump-test:f8d35134, the upstream nightly of main f8d35134
 #     plus a few test packages (docker/jump-test.Dockerfile);
-#   - fork tree: the worktree /root/src/vllm-jump/next on jump/on-main, the
-#     fork re-ported onto that base (25 .py files, one bind each over the
-#     image's own package). Nine files of the old overlay are upstream's own
-#     by now (#66792's exact sampler, the small-M HC kernel and its support
-#     check, common/qsa_indexer.py); one is new (parser/qwen4.py).
+#   - fork tree: the worktree /root/src/vllm-jump/develop-next on
+#     jump/develop (the worktree /root/src/vllm-jump/next on jump/on-main
+#     until 17:03 MSK that day, kept for rollback), the fork re-ported onto
+#     that base
+#     (25 .py files, one bind each over the image's own package). Nine files
+#     of the old overlay are upstream's own by now (#66792's exact sampler,
+#     the small-M HC kernel and its support check, common/qsa_indexer.py);
+#     one is new (parser/qwen4.py).
 #   - vLLM lives under python3.14 in the image;
 #   - no PLE staging, no PLE prefill-checkpoint switch, no DFlash/SWA knobs:
 #     upstream has the first two natively (engram-config.disk_offload in the
@@ -44,13 +47,24 @@
 #     changes under vllm/ against the image's base commit is bound, so a base
 #     move cannot leave a new fork file unbound (the first base move onto
 #     main f8d35134 added vllm/parser/qwen4.py to the fork).
+#   - the tool parser takes a JSON body written as {"<tool>": {...}} - the
+#     tool's name as the only key, its arguments as the object under it - as
+#     a call to that tool (since 2026-12-05, jump/feat/parser-tool-key,
+#     runs/parser-tool-key-20261205.txt): after a turn written that way the
+#     model uses the spelling in a share of its answers that varies by boot,
+#     and the call used to be dropped. The same change keeps a closing
+#     </tool_call> the model spells out as text (not as its one token) out of
+#     the JSON body, where it used to cut the streamed arguments.
 #
 # All serve args live in configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml; this
 # script is only container plumbing and the env knobs that are not CLI args.
 #
-# Rollback (on the rig): runs/nd/run-qwen38fn-jump.sh.before-f8d35134, this
-# launcher as it was until 2026-12-05, with the image vllm-jump-test:70b67cf8
-# and the worktree on jump/develop 9031ecf54f, which both stay on the rig.
+# Rollback (on the rig): runs/nd/run-qwen38fn-jump.sh.before-tool-key is this
+# launcher with the tree of the base move (FORK=/root/src/vllm-jump/next, no
+# tool-key rule); runs/nd/run-qwen38fn-jump.sh.before-f8d35134 is the launcher
+# as it was until 2026-12-05, with the image vllm-jump-test:70b67cf8 and the
+# worktree /root/src/vllm-jump/develop on jump/develop-70b67cf8 9031ecf54f.
+# All three trees and both images stay on the rig.
 # scripts/switch-to.sh <launcher> <fallback> swaps the two and never leaves
 # the rig down.
 set -euo pipefail
@@ -63,7 +77,7 @@ CONFIG=${CONFIG:-$PWD/configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml}
 # upstream commit the image was built from.
 BASE=${BASE:-f8d35134050854e7f3fabae9d16a070d98132e05}
 IMAGE=${IMAGE:-vllm-jump-test:f8d35134}
-FORK=${FORK:-/root/src/vllm-jump/next}
+FORK=${FORK:-/root/src/vllm-jump/develop-next}
 [ -e "$FORK/vllm" ] || { echo "fork tree not found: $FORK/vllm" >&2; exit 1; }
 # Fail fast rather than silently bind-mounting the wrong tree: a missing -v
 # source becomes an empty dir inside the container and the boot crashes at

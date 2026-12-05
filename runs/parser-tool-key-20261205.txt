@@ -1,0 +1,193 @@
+# The tool-key rule in the qwen3 parser: {"<tool>": {...}} is a call to that tool, 2026-12-05
+#
+# Prod: vllm-jump-test:f8d35134 + jump/develop cc828144a7 (worktree
+# /root/src/vllm-jump/develop-next) since 17:47 MSK (14:47:25Z). The branch
+# jump/feat/parser-tool-key a91372f153 = 3c4c519b0e (the rule) + a91372f153
+# (a </tool_call> the model spells out as text stays out of the JSON body),
+# merged --no-ff twice (7dc54c1f9a at 17:03 MSK, cc828144a7 at 17:45 MSK).
+# Why it was done: runs/base-jump-switch-20261205.txt, "The deciding token is
+# a knife-edge of the model". Times UTC; MSK = UTC + 3.
+
+## Where it comes from
+  On the hermes-style prompt (an earlier assistant turn written as JSON,
+  "format tool calls exactly as in the earlier turn") the model writes the
+  call in two spellings, chosen at one token (after `<tool_call>\n{"`:
+  'name' or 'get'):
+      canonical     <tool_call>\n{"name": "get_weather", "arguments": {...}}
+      name as key   <tool_call>\n{"get_weather": {"city": "Paris", ...}}
+  The share of the second one, raw continuations (tool_choice=none, 200 each):
+      old stack, 12:13Z boot           10 / 200  ( 5 %)
+      new base,  12:55Z boot           49 / 200  (25 %)   40 % of 120 answers
+                                                               without a call
+      new base,  14:00Z boot (v1)      79 / 200  (40 %)    6 of 120
+      new base,  14:42Z boot (v2)      68 / 200  (34 %)    5 of 120
+  The parser dropped it on both bases: finish=stop, no call, content '' - an
+  empty turn for an agent. On the 14:00Z boot even the temperature-0
+  continuation of the prompt was the name-as-key body (p(name) 0.57 after
+  `<tool_call>\n{"` on that boot's prefill path), so a temperature-0 request
+  lost the call too there.
+
+## The rule (vllm/parser/qwen3.py, branch jump/feat/parser-tool-key)
+  _qwen3_tool_key_body(parsed, is_tool_name): a JSON object with exactly one
+  key; the key is a tool the request offers (find_tool_name, the check the
+  engine uses for a name), the value is an object -> the key is the call's
+  name, the object under it the arguments. Everything else goes on to the
+  other rules: more than one key ({"name": "calc", "arguments": {"x": 8},
+  "calc": {"x": 4}} stays the canonical call), a key that is not an offered
+  tool ({"get_weather>": ...} included), another kind of value; with no tools
+  offered nothing is a call. Three places take it:
+    - non-stream: Qwen3Parser._extract_name_and_args, the whole-output parse
+      of a body without a name field;
+    - stream: _try_extract_name (the name is known only when the body is
+      complete, so it goes out with the arguments, at the flush) and
+      _qwen3_arg_converter -> json.dumps(the object under the key);
+    - Qwen4Parser inherits all of it (it builds on Qwen3Parser).
+  The image's stock parser recovers no JSON body at all (below): the JSON
+  body handling is the fork's own (hermes-json).
+
+## Tests first (tests/parser/test_parser_canaries.py)
+  7 CASES rows (alone 1 call, after text 1, fenced 0, not-offered name 0,
+  string value 0, beside the canonical keys 1) and
+  test_tool_key_body_is_a_call_to_that_tool (2 bodies x non-stream/stream),
+  ..._beside_the_canonical_keys_keeps_the_canonical_call,
+  ..._is_no_call_without_offered_tools, ..._through_the_chain (the composed
+  ParserManager chain: non-stream, stream by token, stream in 7-char pieces).
+  Red first, on the tree without the rule: 12 failed / 10 passed of the 22
+  new (suites/toolkey-red-canaries.log); green after: 22/22.
+  Suites, tree-suites toolkey-20261205T135209Z (A = the production tree of
+  the base move, B = the branch):
+    parser   1996 -> 2018 passed, the same 2 errors on both, 0 ids only on B
+    fork      204 ->  226 passed, 105 skipped, 0 ids only on B
+
+## The first version in production: 14:03:26-14:45:54Z (17:03-17:45 MSK)
+  switch-20261205T140008Z: stopped 14:00:09Z, HTTP 200 at 14:03:26Z (196 s),
+  warm 14:04:56Z, SWITCHED in 288 s, KV pool 8,518,855, overlay 25 files of
+  develop-next (7dc54c1f9a).
+  sw-parser-20261205T140516Z.out (14:05:16-14:06:44Z): deep check 0 FAIL -
+  the four temperature-0 calls identical to the old stack's, the hermes-style
+  call 5/6 and 3/3 streamed parsed, notools, messages, api PASS; 120
+  answers: 114 parsed, 6 NO CALL. But parser-live (regex-forced bodies):
+      key = name            stream: {"city": "Paris", "unit": "celsius
+      nameless no closing   stream: {}
+    (non-stream: both complete). Reported as such at the time.
+
+## The defect: a closing tag the model spells out as text
+  In its own sampled output the model closes the body with the special token
+  248059 `</tool_call>`: 60/60 on the 14:00Z boot (endtag-tokens), 57/60 on
+  the 14:42Z boot (the other 3 ran into max_tokens inside an XML body). A
+  regex-forced body (structured_outputs.regex - how parser-live forces a
+  fixed body) comes out differently: the tag as three text tokens, in
+  separate deltas (ptrace2, the chunks the engine hands the serving layer):
+      ["<tool_call>", "\n{\"", "get_weather", "\": {\"city\": \"", "Paris",
+       "unit", "\": \"celsius\"}}", "\n</tool", "_call", ">"]
+  The streaming engine takes a closing tag for a terminal only when it
+  arrives as its own token (StreamingParserEngine._process_lex_tokens,
+  strict = _token_id_terminal_names once the request had token ids); spelled
+  out, it is content after the body. For a body whose name is not known until
+  it is complete the engine stays in the preamble and hands the whole text on
+  as raw arguments, the tag included -> json.loads fails -> the flush emits
+  nothing: the streamed prefix was there, the `"}` tail never came.
+  dbg-stream.py (the serving parser chain run on the captured chunks inside
+  the test image, the tree on PYTHONPATH=/work), TRACE=1 on the first version:
+      ARG_CHUNK value='</tool_call>' ...  _flush_arg_converter -> None
+  How much of the fork it is: the final canary file run against the earlier
+  trees (suites/toolkey-on-*.log):
+      v1, 3c4c519b0e            2 failed / 66 passed: the spelled-out tag
+                                cuts the streamed arguments of the canonical
+                                body too, not only of a tool-key body
+      no rule, 0a702de3e1      13 failed / 55 passed (the 11 rule tests + 2)
+      production, cc828144a7   68 passed
+  The image's stock package (dist-packages/vllm, printed by the harness):
+  no JSON-body call at all - canonical and tool-key, by token and in 7-char
+  pieces, 0/8 (dbg-stream matrix); the fork's tree 8/8.
+
+## The fix (a91372f153)
+  _qwen3_json_body_text(raw_args, tool_end): the body's text with a closing
+  tag at its end dropped - a complete JSON body ends with `}`, so a tag after
+  it is never part of it. The arg converter takes it for the streamed prefix
+  and for the flush, and _json_body (the whole-body parse of the name
+  extraction) too; Qwen3Parser.__init__ passes tool_end=self.TOOL_END. XML
+  bodies never start with `{` and are not touched.
+  New canary test_spelled_out_end_tag_does_not_cut_the_streamed_arguments
+  [canonical|tool-key]: token by token, the tag spelled out in three pieces,
+  token ids as the serving layer passes them; the calls must come out whole.
+  Red on v1 (above), green with the fix. Lint: ruff check + format clean.
+  Canaries: 68 passed in 38.48s. Suites, tree-suites toolkey2 (A =
+  develop-next at 7dc54c1f9a = v1, B = the branch):
+    parser   2018 -> 2020 passed, the same 2 errors on both, 0 ids only on B
+    fork      226 ->  228 passed, 105 skipped, 0 ids only on B
+    (the 2 errors are the parser suite's known pair, identical on both sides)
+
+## The switch (switch-20261205T144236Z.status)
+  14:41:55Z  branch commit a91372f153; 14:42:24Z jump/develop cc828144a7
+             (merge --no-ff; its tree equals the branch's; 25 .py files
+             under vllm/ against the base, 47 files in all)
+  14:42:36Z  PREFLIGHT ok: develop-next (cc828144a7), overlay 25 files;
+             fallback runs/nd/run-qwen38fn-jump.sh.before-tool-key
+  14:42:37Z  stopped the serving container (17:42:37 MSK)
+  14:45:54Z  go: HTTP 200, 196 s after the stop (17:45:54 MSK)
+  14:47:25Z  warm: PLE 47.68/47.68 GiB (100.0 %); SWITCHED in 289 s
+  boot       overlay 25 files of /root/src/vllm-jump/develop-next over
+             vllm-jump-test:f8d35134; GPU KV cache size 8,518,855 tokens;
+             restarts 0, policy unless-stopped, 30 binds; 0 Traceback/ERROR
+             lines in the log
+  launcher   run-qwen38fn-jump.sh of this repo (sha256 b051e653...), FORK =
+             /root/src/vllm-jump/develop-next. The first version's launcher
+             (1f7790d1..., comment lines aside the same) is kept as
+             runs/nd/run-qwen38fn-jump.sh.tool-key-v1.
+  The switch is a restart of the serving container only: a parser change
+  adds nothing to the engine step, so no speed arm was run; the deep check's
+  timings are in the sw-parser output.
+
+## The parser on the new production (14:48:03-14:50:56Z, boot of 14:42:38Z)
+  parser-live-toolkey-live.out, 8 fixed bodies x stream/non-stream: stream =
+  non-stream on all eight.
+    canonical json, parameters key, xml    get_weather, complete, as before
+    key = name                            get_weather, {"city": "Paris",
+                                          "unit": "celsius"} - both ways
+                                          (v1: the stream was cut)
+    nameless no closing                   get_weather, {"city": "Rome",
+                                          "unit": "fahrenheit"} (v1: {})
+    bare args, args only, unoffered name  no call, as on the tree without
+                                          the rule
+  endtag-tokens 60: 44 canonical + 12 name-as-key + 1 other closed by the
+  special token 248059, 3 cut by max_tokens before any end tag, 0 spelled
+  out. ptrace 2 (the SSE deltas of the regex-forced bodies): all 6 runs
+  assemble complete arguments - the prefix, then `"}` in the last delta.
+  Chain replay of the captured chunks: production tree 12/12 OK; jump/on-main
+  (no rule): the tool-key bodies 0/6 (no call), the canonical 6/6.
+  sw-parser-20261205T144929Z.out: deep check 0 FAIL - api, the four
+  temperature-0 calls (Berlin fahrenheit, Tokyo + Lima, Санкт-Петербург,
+  Madrid: identical to the old stack's), required, notools (markup kept),
+  /v1/messages non-stream and stream, cache (identical resend 100 % cached);
+  the hermes-style call 6/6 and 3/3 streamed.
+  120 answers through the parser:
+    113  a complete get_weather call (73 Paris/celsius, 39 Rome/fahrenheit,
+          1 Paris/fahrenheit)
+      2  a call whose arguments are the object under the key with the
+          arguments nested: {"get_weather": {"name": "get_weather",
+          "arguments": {...}}} -> get_weather(city=None, unit=None)
+      5  NO CALL (4.2 %): the model's own broken bodies
+  200 raw continuations of the same prompt on this boot:
+     91  canonical
+     68  name as the key (34 %) - all taken
+     25  {"get_weather>": {...}} (12.5 %) - a `>` glued to the name; not an
+         offered tool, dropped by the rule as it stands
+     16  xml
+  The deciding token on this boot (decode path, hermes-path): p(name) 0.670 /
+  p(get) 0.316; the cold prefill path 0.961 (30/30, one vector), the same
+  salt again 0.938 - the knife-edge of the earlier record, unchanged.
+
+## Verdict
+  The rule is in production with its fix; nothing of the parser's other
+  verdicts moved; the stock image's parser has none of the JSON bodies.
+  Rollback is one command, no editing:
+    pct exec 101 -- bash -c 'setsid nohup bash /root/qwen38fn/runs/jump-next/scripts/switch-to.sh runs/nd/run-qwen38fn-jump.sh.before-tool-key run-qwen38fn-jump.sh >/dev/null 2>&1 </dev/null &'
+  (the image f8d35134 + the tree /root/src/vllm-jump/next, jump/on-main
+  28206625dd, no rule; one more step back: run-qwen38fn-jump.sh.before-f8d35134,
+  the previous base.)
+  Open, on the user's word: the `>` glued to the name ({"get_weather>": ...},
+  12.5 % of this boot's sampled bodies) and the arguments nested one level
+  deeper ({"get_weather": {"name": ..., "arguments": {...}}}, 2 of 120): two
+  small extensions of the same rule; a boot without speculative decoding for
+  the decode/prefill gap at the deciding token.

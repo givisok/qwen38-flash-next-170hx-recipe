@@ -158,3 +158,12 @@
   base); a boot without speculative decoding for the decode/prefill gap at
   the deciding token; deleting the two absorbed feature branches; the prod
   tag and the commit of this repo.
+
+## Since then (2026-12-05, same evening)
+  Done: the parser rule for {"<tool>": {...}} bodies - in production since
+  17:47 MSK (runs/parser-tool-key-20261205.txt); the prod tag
+  prod-mtp4-ngram-jump-f8d35134-...-qwen4-parser-20261205 and the commit of
+  this repo; the two absorbed feature branches (qsa-draft-meta,
+  sampler-exact) deleted, their commits reachable from jump/develop-70b67cf8.
+  Still open on the user's word: a boot without speculative decoding for the
+  decode/prefill gap at the deciding token.
