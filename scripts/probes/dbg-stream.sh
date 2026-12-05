@@ -13,6 +13,8 @@
 #                 tail chunk of 2..k tokens
 #   tokens        the last tokens of the built-in bodies
 #   body          one model output, env BODY (the whole output), token by token
+#   bench         host cost of the chain per delta on four built-in bodies (run it
+#                 on the tree before a parser change and on the one after)
 #   corpus        the model's own raw continuations (a hermes-raw-<tag>.json
 #                 of hermes-lp.sh as the second argument) through the chain three
 #                 ways: every body that is not the same complete call each

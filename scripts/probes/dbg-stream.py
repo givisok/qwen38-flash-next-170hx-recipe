@@ -200,6 +200,48 @@ def load_texts():
     return [t for t in texts if isinstance(t, str)]
 
 
+if mode == "bench":
+    # host cost of the chain per delta: the same bodies token by token on two
+    # trees (the tree before a parser change and the one after) - what the
+    # change costs where it lives, without a server
+    import statistics
+    import time
+
+    long_args = {
+        f"field_{i:02d}": f"value number {i} of a fairly long argument list"
+        for i in range(40)
+    }
+    plain = " ".join(f"Word{i} of a plain answer without any tool call." for i in range(120))
+    texts = {
+        "plain answer, no call": plain,
+        "canonical call, 2 KB args": '<tool_call>\n{"name": "get_weather", "arguments": '
+        + json.dumps(long_args)
+        + "}\n</tool_call>",
+        "tool-key call, 2 KB args": '<tool_call>\n{"get_weather": '
+        + json.dumps(long_args)
+        + "}\n</tool_call>",
+        "xml call, 40 parameters": '<tool_call>\n<function=get_weather>\n'
+        + "".join(
+            f"<parameter=field_{i:02d}>\nvalue number {i}\n</parameter>\n"
+            for i in range(40)
+        )
+        + "</function>\n</tool_call>",
+    }
+    for name, text in texts.items():
+        pieces = by_token(text)
+        times = []
+        for _ in range(15):
+            parser = chain()
+            t0 = time.perf_counter()
+            feed(parser, pieces)
+            times.append(time.perf_counter() - t0)
+        med = statistics.median(times)
+        print(
+            f"== {name:<27} {len(pieces):4d} deltas: {med * 1e3:7.2f} ms per run,"
+            f" {med / len(pieces) * 1e6:6.1f} us per delta (median of 15)"
+        )
+    raise SystemExit
+
 if mode == "body":
     text = os.environ["BODY"]
     pieces = by_token(text)

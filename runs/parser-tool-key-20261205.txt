@@ -138,9 +138,10 @@
              /root/src/vllm-jump/develop-next. The first version's launcher
              (1f7790d1..., comment lines aside the same) is kept as
              runs/nd/run-qwen38fn-jump.sh.tool-key-v1.
-  The switch is a restart of the serving container only: a parser change
-  adds nothing to the engine step, so no speed arm was run; the deep check's
-  timings are in the sw-parser output.
+  No speed arm was run before this switch or the two that follow - "a
+  parser change adds nothing to the engine step" was the reasoning, and it
+  was a gap: the user asked («а тесты скорости ты делал ?»). Measured
+  afterwards on the production of 19:14 MSK: "Speed" at the end.
 
 ## The parser on the new production (14:48:03-14:50:56Z, boot of 14:42:38Z)
   parser-live-toolkey-live.out, 8 fixed bodies x stream/non-stream: stream =
@@ -293,6 +294,36 @@
   The deciding token on this boot: the cold prefill path p(name) 0.961 as
   before; the share of the spellings moved again (name as the key 17 % of
   the raw bodies against 34 % an hour before) - the knife-edge again.
+
+## Speed (16:49-16:58Z, on the user's question; runs/nd/speed-toolkey-20261205T164949Z.out)
+  Two ways. (1) Where the change lives - the host cost of the serving
+  parser chain per delta, token by token, in a CPU container on the trees
+  with and without the rule (probes/dbg-stream.sh bench, median of 15 runs
+  per body, two runs per tree interleaved; us per delta):
+                                no rule      v2 -> production
+    plain answer, no call        11.5/10.6    10.9-11.7
+    canonical call, 2 KB args    18.4/17.0    16.9-18.9
+    tool-key call, 2 KB args     29.2/26.8    25.6-29.9   (no call before the rule)
+    xml call, 40 parameters      60.3/57.7    57.6-58.8
+    Equal within the run-to-run spread: a whole 2 KB tool call is 14-21 ms
+    of parser CPU over ~760 steps, 0.02 ms of a ~20 ms step.
+  (2) The live battery on the production boot (16:10:59Z) with this
+  morning's commands, against the arm of the tree before the rule
+  (runs/mnbt-ab/trial-new-20261205T101856Z.log, boot 10:18Z):
+                                    before the rule   now
+    battery solo, py/rust/edit/sql  172.7/225.0/230.5/367.6 -> 170.4/222.1/227.8/362.6  (-1.2..-1.4 %)
+    battery N=6 aggregate           730 tok/s          719       (-1.5 %)
+    battery acceptance, emitted/step 64.6 %, 3.59      64.6 %, 3.59
+    cold prefill 32k, TTFT          3.14/3.17 s        3.17/3.14 s
+    sd_bench N=1 code/prose/struct. 252.2/184.2/288.0  245.7/182.5/287.8
+    sd_bench N=4                     513.2/464.9/717.0 513.2/469.7/725.8
+    sd_bench N=8 aggregate          987.3/900.5/1413.1 971.7/922.4/1405.4 (-1.6/+2.4/-0.5 %)
+    greedy x2 byte-identical        True               True (the same 1288 chars)
+    -2.6 % to +2.4 %, inside the boot-to-boot noise. The battery sends no
+    tools (sd_bench, std_battery, ab_batt: none), so the parser is not on
+    those lanes at all; the even -1.3 % of the four fixed temperature-0
+    lanes is the boot, not the change. An A/B against the rollback tree
+    would need two restarts and would measure that boot noise.
 
 ## Verdict
   The rule, its fix and the spellings around it are in production; nothing

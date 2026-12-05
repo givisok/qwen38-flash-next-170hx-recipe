@@ -59,7 +59,10 @@ takes the spellings the model writes around such a body too — a `>` glued to
 the name, the canonical body nested under the key, markup written into the
 call after the closed object — so that of three boots' 600 sampled answers
 589 come back as the complete call and the other 11 are bodies the model
-itself broke. A parser-only change: nothing in the engine step moved.
+itself broke. Speed measured after the fact, on the user's question: the
+parser chain's host cost per delta is the same on the trees with and without
+the rule, and the battery on the production boot is within −2.6…+2.4 % of
+the morning's arm (it sends no tools, so the parser is not on its lanes).
 
 > **The serving container runs the test image.** It is `vllm-jump-test:f8d35134`
 > since 2026-12-05 (`vllm-jump-test:70b67cf8` from 2026-11-29) — never
