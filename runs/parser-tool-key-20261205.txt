@@ -1,10 +1,13 @@
 # The tool-key rule in the qwen3 parser: {"<tool>": {...}} is a call to that tool, 2026-12-05
 #
-# Prod: vllm-jump-test:f8d35134 + jump/develop cc828144a7 (worktree
-# /root/src/vllm-jump/develop-next) since 17:47 MSK (14:47:25Z). The branch
-# jump/feat/parser-tool-key a91372f153 = 3c4c519b0e (the rule) + a91372f153
-# (a </tool_call> the model spells out as text stays out of the JSON body),
-# merged --no-ff twice (7dc54c1f9a at 17:03 MSK, cc828144a7 at 17:45 MSK).
+# Prod: vllm-jump-test:f8d35134 + jump/develop a5313cee17 (worktree
+# /root/src/vllm-jump/develop-next) since 19:14 MSK (16:14:16Z). The branch
+# jump/feat/parser-tool-key 1f133108b7 = 3c4c519b0e (the rule) + a91372f153
+# (a </tool_call> the model spells out as text stays out of the JSON body) +
+# 1f133108b7 (the spellings the model writes around such a body), merged
+# --no-ff three times (7dc54c1f9a at 17:03, cc828144a7 at 17:45, a5313cee17
+# at 19:11 MSK). The first two rounds are told up to "The parser on the new
+# production"; the third round follows under "Second round".
 # Why it was done: runs/base-jump-switch-20261205.txt, "The deciding token is
 # a knife-edge of the model". Times UTC; MSK = UTC + 3.
 
@@ -178,16 +181,133 @@
   p(get) 0.316; the cold prefill path 0.961 (30/30, one vector), the same
   salt again 0.938 - the knife-edge of the earlier record, unchanged.
 
+## Second round (16:04-16:32Z): the spellings around the body
+  The user's «Да» to two extensions - the `>` glued to the name and the
+  arguments nested one level deeper. Before touching the code the model's own
+  raw bodies of the two boots (hermes-raw-sw-20261205T140516Z/-144929Z.json,
+  200 each) went through the serving chain whole, token by token and in
+  7-char pieces (probes/dbg-stream.sh corpus), on the production tree of
+  17:47 MSK:
+               boot 14:00Z   boot 14:42Z
+    not a complete call      21 of 200    24 of 200
+      {"get_weather>": ...}  20 NO CALL   19 NO CALL + 4 calls with {} + 2 ok
+      canonical + closers     -           1: {} whole, the stream cut
+      a tool that is not offered (xml, call_pty6)   1   (dropped by design)
+  What the trace showed (probes/dbg-stream.sh body):
+  - after the closed JSON object the model writes markup into the call -
+    `\n</parameter>\n</function>`, `\n</get_weather>`, `\n</invoke>` - in
+    token-id mode that is content after the body, and the whole-body parse
+    failed at the tool-call close: a tool-key call was lost, a CANONICAL
+    one lost the `"}` tail of its streamed arguments;
+  - in the nested-with-> bodies the outer closing brace is missing
+    (`{"get_weather>": {"name": ..., "arguments": {...}}` + closers);
+  - the name of a nested body is found by the base engine's regex on the
+    nested "name" field while the body streams; the arguments come at the
+    close.
+  The change (1f133108b7, vllm/parser/qwen3.py):
+  - _qwen3_tool_key_body returns (tool, the object under the key); a key
+    that ends in `>` is the tool named before it;
+  - _qwen3_tool_key_args: the object under the key is the arguments, unless
+    it is the canonical body of the same call nested one level deeper - keys
+    only name/arguments/parameters, name the same tool or null - then its
+    arguments (a string as it is) are; anything else stays whole: an object
+    with a parameter that happens to be called "arguments" is a plain call
+    (a meta-tool's);
+  - _qwen3_body_json reads the FIRST JSON value of a body's text
+    (JSONDecoder.raw_decode), so markup after a closed object is not part of
+    it; at the end of a call, when markup follows the last `}`, the body's
+    own missing closing brace is supplied - only there: while the body
+    streams a growing object can still get more keys, and a body cut off at
+    a brace with nothing after it (finish=length) is left alone;
+  - a growing body is parsed only when it ends with `}` or an object closed
+    and markup followed (the old `endswith("}")` deferral kept its cost).
+  Tests first (tests/parser/test_parser_canaries.py): 2 CASES rows + 8 more
+  (a cut-off body is no call, the nested brace left out, a canonical body
+  with closers) and
+    test_the_models_spellings_of_a_tool_key_body_are_the_call  (8 spellings
+      x non-stream / stream 7-char / the chain by token),
+    test_only_the_canonical_body_nested_under_the_key_is_unwrapped (4 plain
+      bodies that must stay whole),
+    test_a_body_cut_off_at_a_brace_is_no_call, and the "beside the canonical
+      keys" body through the chain by token too.
+  Red on the tree of 17:47 MSK: 20 failed / 78 passed of the file as it
+  stood then; 111 passed after. The final file against the earlier trees
+  (suites/toolkey-ext-on-*.log):
+      no rule, 0a702de3e1    48 failed / 63 passed
+      v1,    3c4c519b0e       28 failed / 83 passed
+      v2,    a91372f153       26 failed / 85 passed
+      production, a5313cee17 111 passed
+  Suites, tree-suites toolkey4 (A = develop-next at cc828144a7 = v2, B =
+  the branch):
+    parser   2020 -> 2063 passed, the same 2 errors on both, 0 ids only on B
+    fork      228 ->  271 passed, 105 skipped, 0 ids only on B
+  The same corpora on the branch and then on the production tree:
+               boot 14:00Z   boot 14:42Z   boot 16:10Z (the new one)
+    before         21            24            13 (on a91372f153)
+    after           3             5             3
+    what is left: bodies the model itself broke - a key with markup in it
+    (`{"get_weather>\n<parameter=city": ...}`), a string where the object
+    should be, the tool key beside plain keys; the call to a tool that is
+    not offered; and one call the model left open before starting the next
+    `<tool_call>` inside it (boot 16:10Z, 1 of 200): whole output no call,
+    the streamed arguments invalid - on the tree of 17:47 MSK the same
+    (whole no call, the stream cut at another place).
+
+## The switch (switch-20261205T161057Z.status)
+  16:10:48Z  gates (canaries 111, suites, corpus) -> branch 1f133108b7 and
+             jump/develop a5313cee17 (merge --no-ff, tree equal to the
+             branch's; 25 .py files under vllm/, 47 files in all,
+             +5,559/-135)
+  16:10:57Z  PREFLIGHT ok: develop-next (a5313cee17), overlay 25 files;
+             fallback runs/nd/run-qwen38fn-jump.sh.before-tool-key
+  16:10:59Z  stopped the serving container (19:10:59 MSK)
+  16:14:16Z  go: HTTP 200, 197 s after the stop (19:14:16 MSK)
+  16:15:42Z  warm: PLE 47.68/47.68 GiB (100.0 %); SWITCHED in 285 s
+  boot       overlay 25 files; GPU KV cache size 8,518,855; restarts 0,
+             0 Traceback/ERROR lines
+  launcher   run-qwen38fn-jump.sh of this repo (sha256 75f643d2...), FORK =
+             /root/src/vllm-jump/develop-next.
+
+## The parser on the new production (16:16:22-16:32:09Z, boot of 16:10:59Z)
+  runs/jump-next/toolkey-live2.status, sw-parser-20261205T161635Z.out
+  parser-live (11 fixed bodies x stream/non-stream, three of them the new
+  spellings): stream = non-stream on all eleven, every expected call
+  complete - key with glued >, nested under key, glued > + closers
+  included; bare args, args only and an unoffered name still no call.
+  deep check 0 FAIL: api, the four temperature-0 calls as the old stack's,
+  required, notools, /v1/messages, cache (identical resend 100 % cached);
+  the hermes-style call 6/6 and 3/3 streamed.
+  120 answers through the parser:
+    116  a complete get_weather call (97 Paris/celsius, 19 Rome/fahrenheit)
+      4  NO CALL (3.3 %)
+  200 raw continuations of the same prompt on this boot, by the corpus'
+  classes:
+    150  canonical        149 ok; 1 = a call the model left open before
+                           starting the next <tool_call> inside it
+     34  name as the key  all taken
+     11  {"get_weather>": ...}   9 ok, 2 no call (markup inside the key)
+      5  xml               all ok
+  endtag-tokens 60: 52 canonical + 6 other closed by the special token, 2
+  cut by max_tokens, 0 spelled out. ptrace 2: 6 runs of the regex-forced
+  bodies assemble complete arguments.
+  The deciding token on this boot: the cold prefill path p(name) 0.961 as
+  before; the share of the spellings moved again (name as the key 17 % of
+  the raw bodies against 34 % an hour before) - the knife-edge again.
+
 ## Verdict
-  The rule is in production with its fix; nothing of the parser's other
-  verdicts moved; the stock image's parser has none of the JSON bodies.
+  The rule, its fix and the spellings around it are in production; nothing
+  of the parser's other verdicts moved; of three boots' 600 sampled bodies
+  11 are not a complete call, every one a body the model itself broke:
+  markup inside the key, a string where the object should be, the tool key
+  beside plain keys, a call to a tool the request does not offer, a call
+  left open before the next one. The stock image's parser has none of the
+  JSON bodies.
   Rollback is one command, no editing:
     pct exec 101 -- bash -c 'setsid nohup bash /root/qwen38fn/runs/jump-next/scripts/switch-to.sh runs/nd/run-qwen38fn-jump.sh.before-tool-key run-qwen38fn-jump.sh >/dev/null 2>&1 </dev/null &'
   (the image f8d35134 + the tree /root/src/vllm-jump/next, jump/on-main
   28206625dd, no rule; one more step back: run-qwen38fn-jump.sh.before-f8d35134,
   the previous base.)
-  Open, on the user's word: the `>` glued to the name ({"get_weather>": ...},
-  12.5 % of this boot's sampled bodies) and the arguments nested one level
-  deeper ({"get_weather": {"name": ..., "arguments": {...}}}, 2 of 120): two
-  small extensions of the same rule; a boot without speculative decoding for
-  the decode/prefill gap at the deciding token.
+  Not done: the bodies with markup inside the key or a string where the
+  object should be (a guess, not a rule); a call left open before the next
+  `<tool_call>` (the engine's, not the converter's); a boot without
+  speculative decoding for the decode/prefill gap at the deciding token.

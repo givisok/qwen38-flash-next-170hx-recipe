@@ -54,7 +54,10 @@
 #     model uses the spelling in a share of its answers that varies by boot,
 #     and the call used to be dropped. The same change keeps a closing
 #     </tool_call> the model spells out as text (not as its one token) out of
-#     the JSON body, where it used to cut the streamed arguments.
+#     the JSON body, where it used to cut the streamed arguments, and takes
+#     the spellings the model writes around such a body (the same evening):
+#     a > glued to the name, the canonical body nested under the key, and
+#     markup written into the call after the closed JSON object.
 #
 # All serve args live in configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml; this
 # script is only container plumbing and the env knobs that are not CLI args.

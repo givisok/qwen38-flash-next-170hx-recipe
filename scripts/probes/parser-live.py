@@ -28,6 +28,10 @@ RAW = {
     "xml": '<tool_call>\n<function=get_weather>\\n<parameter=city>\\nParis\\n</parameter>\\n<parameter=unit>\\ncelsius\\n</parameter>\\n</function>\\n</tool_call>',
     "unoffered name": '<tool_call>\n{"name": "get_time", "arguments": {"city": "Paris"}}\n</tool_call>',
     "nameless no closing": '<tool_call>\n{"get_weather": {"city": "Rome", "unit": "fahrenheit"}}\n</tool_call>',
+    # the spellings one boot's sampled answers took (runs/parser-tool-key-20261205.txt)
+    "key with glued >": '<tool_call>\n{"get_weather>": {"city": "Paris", "unit": "celsius"}}\n</tool_call>',
+    "nested under key": '<tool_call>\n{"get_weather": {"name": "get_weather", "arguments": {"city": "Paris", "unit": "celsius"}}}\n</tool_call>',
+    "glued > + closers": '<tool_call>\n{"get_weather>": {"name": "get_weather", "arguments": {"city": "Rome", "unit": "fahrenheit"}}\n</parameter>\n</function>\n</tool_call>',
 }
 
 

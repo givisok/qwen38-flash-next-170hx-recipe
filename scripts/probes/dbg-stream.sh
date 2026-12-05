@@ -12,6 +12,11 @@
 #   splits        every cut of the token sequence into single tokens and one
 #                 tail chunk of 2..k tokens
 #   tokens        the last tokens of the built-in bodies
+#   body          one model output, env BODY (the whole output), token by token
+#   corpus        the model's own raw continuations (a hermes-raw-<tag>.json
+#                 of hermes-lp.sh as the second argument) through the chain three
+#                 ways: every body that is not the same complete call each
+#                 way is printed, then the counts by shape
 # env STOCK=1 runs the image's stock vLLM instead of the tree.
 # env TRACE=1 prints the engine's converter calls in a replay.
 # The tree is copied to a writable layer and imported through
@@ -26,7 +31,7 @@ timeout 900 docker run --rm --network none --cpus 4 \
   -v "$CHUNKS:/chunks.json:ro" -v /home/models:/models:ro \
   -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 -e VLLM_NO_USAGE_STATS=1 \
   -e VLLM_TARGET_DEVICE=cpu -e CUDA_VISIBLE_DEVICES= -e PYTHONPATH=/work \
-  -e MODE="$MODE" -e TRACE=${TRACE:-0} -e STOCK=${STOCK:-0} \
+  -e MODE="$MODE" -e TRACE=${TRACE:-0} -e STOCK=${STOCK:-0} -e BODY="${BODY:-}" \
   -e TRITON_CACHE_DIR=/tmp/triton -e VLLM_CACHE_ROOT=/tmp/vllm-cache \
   --entrypoint bash "vllm-jump-test:${IMGTAG:-f8d35134}" -c '
     set -e

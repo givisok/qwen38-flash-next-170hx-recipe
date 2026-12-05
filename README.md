@@ -12,7 +12,7 @@ sm80/Ampere — see [cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx
 | | |
 |---|---|
 | Base | vLLM `main@f8d3513405` (`0.35.0rc1.dev290+gf8d351340`) |
-| Fork | `jump/develop` @ `cc828144a7` (worktree `/root/src/vllm-jump/develop-next`) = base + the fork re-ported + the tool-key parser rule, 25 `vllm/` files. 19 feature branches on `jump/base-next`: two of the old nineteen are upstream's own on this base (#58449, the #66792 exact sampler), two are new (`qwen4-parser`, `parser-tool-key`). Published as one diff: [`patches/jump-increment-20261205.diff`](patches/jump-increment-20261205.diff) (47 files, +5,355/−135) |
+| Fork | `jump/develop` @ `a5313cee17` (worktree `/root/src/vllm-jump/develop-next`) = base + the fork re-ported + the tool-key parser rule with the spellings the model writes around such a body, 25 `vllm/` files. 19 feature branches on `jump/base-next`: two of the old nineteen are upstream's own on this base (#58449, the #66792 exact sampler), two are new (`qwen4-parser`, `parser-tool-key`). Published as one diff: [`patches/jump-increment-20261205.diff`](patches/jump-increment-20261205.diff) (47 files, +5,559/−135) |
 | Image | `vllm-jump-test:f8d35134` — the nightly of that commit + test imports ([`docker/jump-test.Dockerfile`](docker/jump-test.Dockerfile)) |
 | Config / launcher | [`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml) / [`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) — the overlay list is read from git |
 | KV pool | **8,518,855 tokens / 8.12×** (45.2 GiB); 8,513,909 on the previous base |
@@ -54,8 +54,12 @@ object under it — as a call to that tool (§4,
 [`runs/parser-tool-key-20261205.txt`](runs/parser-tool-key-20261205.txt)).
 After a turn written that way the model uses this spelling in 5–40 % of its
 sampled answers (by boot; a third of them in the boot of the switch), and
-the call used to be dropped — an empty turn. A parser-only change: nothing
-in the engine step moved.
+the call used to be dropped — an empty turn. Since 19:14 MSK the same day it
+takes the spellings the model writes around such a body too — a `>` glued to
+the name, the canonical body nested under the key, markup written into the
+call after the closed object — so that of three boots' 600 sampled answers
+589 come back as the complete call and the other 11 are bodies the model
+itself broke. A parser-only change: nothing in the engine step moved.
 
 > **The serving container runs the test image.** It is `vllm-jump-test:f8d35134`
 > since 2026-12-05 (`vllm-jump-test:70b67cf8` from 2026-11-29) — never
@@ -210,7 +214,7 @@ On the new production the parser's verdicts on eight fixed tool-call bodies
 (stream and non-stream) are identical to the old base's, and so are its
 temperature-0 tool calls. The content is one diff:
 **[`patches/jump-increment-20261205.diff`](patches/jump-increment-20261205.diff)**
-(47 files, +5,355/−135 with the tool-key rule; applies cleanly on a pristine
+(47 files, +5,559/−135 with the tool-key rule; applies cleanly on a pristine
 `f8d3513405`, re-checked 2026-12-05). The previous line stays as the
 rollback: `jump/develop-70b67cf8` @ `9031ecf54f` in
 `/root/src/vllm-jump/develop`, the image `vllm-jump-test:70b67cf8`, and the
@@ -219,8 +223,8 @@ launcher as it was — on the rig as
 
 **Tool-key rule, 2026-12-05**
 ([`runs/parser-tool-key-20261205.txt`](runs/parser-tool-key-20261205.txt)).
-Production is `jump/develop` @ `cc828144a7` in
-`/root/src/vllm-jump/develop-next` since 17:47 MSK: the same base, one rule
+Production is `jump/develop` @ `a5313cee17` in
+`/root/src/vllm-jump/develop-next` since 19:14 MSK: the same base, one rule
 more in `vllm/parser/qwen3.py` (branch `parser-tool-key`). After a
 hermes-style turn — an earlier assistant turn written as JSON, "format tool
 calls exactly as in the earlier turn" — the model writes the call in two
@@ -244,10 +248,27 @@ converter within the hour (a tag at the end of the body's text is dropped;
 canary red → green, suites clean, redeployed 17:45 MSK). On the new
 production the eight fixed bodies stream and non-stream alike, the deep
 check is 0 FAIL, 113 of 120 answers to the hermes-style prompt are a
-complete call; the 5 without one are bodies the model itself broke
-(`{"get_weather>": …}`). Not done, on the user's word: that `>` spelling
-(12.5 % of the boot's sampled bodies) and the arguments nested one level
-deeper.
+complete call; the 5 without one are bodies the model itself broke.
+**The spellings around the body, the same evening** (on the user's word):
+the model writes `{"get_weather>": {…}}` — a `>` glued to the name, 12.5 %
+of that boot's sampled bodies —, nests the canonical body under the key
+(`{"<tool>": {"name": "<tool>", "arguments": {…}}}`), and goes on writing
+into the call after the closed object (`\n</parameter>\n</function>`,
+sometimes with the object's own closing brace left out). The parser now
+takes the key minus a trailing `>`, unwraps the nested body when it is
+exactly the canonical body of the same tool (an object with a parameter
+merely called `arguments` stays a plain call), and reads the body up to
+its first complete JSON value, supplying a missing closing brace only at
+the end of a call and only when markup follows it (a body cut off at a
+brace is no call). Before, that markup broke the parse at the tool-call
+close — a canonical body lost the tail of its streamed arguments too.
+Test-first (20 red → green, 111 canaries), suites on two trees with zero
+fork-only failing ids, and the model's own raw bodies of two boots (200
+each) replayed through the serving chain three ways: 21 and 24 not a
+complete call before, 3 and 5 after, the rest bodies the model itself
+broke. Deployed 19:14 MSK; on that boot 116 of 120 answers are the complete
+call, and 197 of its 200 raw bodies. Not done: markup inside the key, a
+string where the object should be, a call left open before the next one.
 
 Everything below is the first move (2026-11-29) unless it says otherwise.
 
@@ -323,7 +344,7 @@ differs. Nothing is rebuilt. The launcher sets `VLLM_PARSER_SKIP_WITHOUT_TOOLS=1
 | `sampler-exact` | upstream's exact Triton top-k/top-p kernel (exactly k, the top-p mass exact to FP32 rounding, ties by the lowest token id) replaces the Qrita pivot/Gaussian approximation on the verification rows of every sampling request; the kernel is 3–9× cheaper (microbench), the step time unchanged within noise; in production since 2026-12-03 22:36 MSK | upstream #66792 ported onto this base (§9.19) — in main since 2026-12-05: off the fork (the branch stays on the previous line) |
 | `cow-runs` | `_block_copy_runs` merges the dimensions of a block copy in memory order: one run per LBNHC page instead of 3,456, so the partial-prefix-hit copy-on-write drops from ~11.6 ms to 0.19 ms of GPU time per request (61×, bench at the rig's own geometry); outputs bit-identical, step time unchanged; in production since 2026-12-04 01:41 MSK | upstream issue #71642's fix + our tests (§9.20) |
 | `qwen4-parser` | `Qwen4Parser` — new on main `f8d35134` — builds on this fork's `qwen3_config`, which has no bare `<function=` fallback left to drop: the stock constructor raised KeyError, the transition is now dropped only when present (with its test) | own (2026-12-05) |
-| `parser-tool-key` | a JSON body written as `{"<tool>": {...}}` — the tool's name as the only key, the arguments as the object under it — is a call to that tool (an exact offered-tool match; `{"name": …, "arguments": …, "<tool>": …}` stays the canonical call; nothing without offered tools); and a `</tool_call>` the model spells out as text stays out of the JSON body, where it cut the streamed arguments. In production since 2026-12-05 17:47 MSK | own (2026-12-05) |
+| `parser-tool-key` | a JSON body written as `{"<tool>": {...}}` — the tool's name as the only key, the arguments as the object under it — is a call to that tool (an exact offered-tool match; `{"name": …, "arguments": …, "<tool>": …}` stays the canonical call; nothing without offered tools); ; a `</tool_call>` the model spells out as text stays out of the JSON body, where it cut the streamed arguments; and the spellings around the body are taken too — a `>` glued to the name, the canonical body nested under the key (exactly that shape), markup written into the call after the closed object, a missing closing brace supplied at the end of a call when markup follows it. In production since 2026-12-05 19:14 MSK | own (2026-12-05) |
 
 **Not carried — upstream has it now:** sm80 fp8 KV, PLE under PP, prefill
 checkpoints, GDN fusion, PLE staging (`engram-config: {disk_offload: true}`
@@ -979,7 +1000,7 @@ as ±15 %.
 | 12-02 | sweep No.5: **`v0.35.0rc0` tagged 12-01 21:27 MSK, and 0.34.1 will not exist** — the rebase target is the v0.35.0 final (≈ 12-06; no rc image exists), main +31 with nothing for the rig ([`runs/upstream-sweep-20261202.txt`](runs/upstream-sweep-20261202.txt)); upstream #52905 (the GDN causal conv in fp32, two lines) **taken on the user's word** — in production since 10:36 MSK, prompt logprobs unchanged (pure prefill is another kernel), decode deterministic, acceptance 69.0 → 69.8 %, solo speed flat, the fork at 15 branches / 25 binds ([`runs/gdn-conv-fp32-trial-20261202.txt`](runs/gdn-conv-fp32-trial-20261202.txt)); sweep No.6 (17:25 MSK): main +50, no rc1, nothing for the rig — #71242 (QSA ring capacity) and #70838 (Mamba state on the common grid) are inert on the 1728/8 geometry, the fork over main keeps its three known conflicts; watch #71326 (adaptive verification, draft) ([`runs/upstream-sweep-20261202b.txt`](runs/upstream-sweep-20261202b.txt)); sweep No.7 (20:15 MSK): main +13, no rc1, nothing for the rig — #64621 (FlashInfer GDN prefill route; the rig logs `Triton/FLA GDN prefill kernel`, sm80 never takes FlashInfer) and #65510 (ReplaySSM page layout; ReplaySSM is off) are unreachable; found outside main: the serving chain drops a literal `</think>` inside a tool-call argument on every whole-output parse (non-streaming chat, Responses finalization) while per-token streaming keeps it (upstream #61206 / #61217) — reproduced on the prod build with a parser probe, the fix went in the same evening (next clause) ([`runs/upstream-sweep-20261202c.txt`](runs/upstream-sweep-20261202c.txt)); upstream #61217 (a non-tool marker inside a skipped tool span is forwarded to the tool pass: a `</think>` quoted in a tool-call argument survives the whole-output parse) **taken on the user's word** — in production since 21:34 MSK after a 216 s relaunch, tests red 9 → green 183, `tests/parser` + `tests/reasoning`: failing ids 652 = 652 on develop and on the branch, the deployed file replayed in the serving container (thinking on, whole output 10/10 lost → kept), speed unchanged, the fork at 16 branches / the same 25 binds; two refinements: the hole is the thinking-on lane only, and the model itself cannot emit the tag into an argument, so the live canaries are regression checks; pi's AGENTS.md think-tag rule narrowed, not removed ([`runs/parser-skipped-span-20261202.txt`](runs/parser-skipped-span-20261202.txt); tag `prod-mtp4-ngram-jump-marlin-order-qsa-draft-meta-hc-sm80-gdn-conv-fp32-parser-markers-20261202`) |
 | 12-03 | sweep No.8: main +43, nothing on our path ([`runs/upstream-sweep-20261203.txt`](runs/upstream-sweep-20261203.txt)); #71495 measured on the word and **closed** (≤1.7 ms per mixed step) — its probe found prefill host-bound: the PLE row reader 34 % of every solo prefill step, mixed steps fully eager ([`runs/mixed-step-profile-20261203.txt`](runs/mixed-step-profile-20261203.txt)); lever L1 **in production since 13:27 MSK** — the reader gathers rows from mappings: real-text cold prefill −27 % (139K: 10.6 → 7.7 s), the storm's step −23 %, outputs bit-identical; the first version cost decode ~3 % and a 1 s page-cache check every 30 s; 15:00–18:20 MSK: the decode autopsy on the user's word (a decode step is host-bound step preparation on every stage; next lever: attention metadata), **reader v2 in production since 16:27 MSK** (one take per contiguous run of shards for any batch, a sampled check): outputs bit-identical, decode +1…+2 % over the old reader, no hitches; reader v3 (pages mapped in the background: a row's first touch through a mapping is a minor fault as dear as the old read) served 17:34–18:09 MSK on the word and was **rolled back**: never-read text at the warm speed and prefill logprobs bit-identical, but no decode gain and three of four greedy texts plus the needle control differed from every other boot (v2 back since 18:12 MSK; v3 taken off the branch at 18:32 MSK on the user's word, its diff kept with the record) ([`runs/ple-mmap-reader-20261203.txt`](runs/ple-mmap-reader-20261203.txt)); 22:00–23:05 MSK: the **#66792 exact top-k/top-p kernel** ported onto this base and trialled on the user's word (14 files verbatim + the kernel file whole; lint clean, the exactness suite 168/168 on sm80, the 7 FlashInfer failures reproduced on the base) — **in production since 22:36 MSK**: outputs bit-identical (prompt logprobs, all four greedy texts), battery 69.8 vs 69.9 %, speed within noise (the kernel 3–9× cheaper in the microbench, the step 19.4 ± 0.4 ms flat, code N=1 −0.6 %), kept for the exactness on the user's word (18 branches, 32 binds); tag `prod-mtp4-ngram-jump-marlin-order-qsa-draft-meta-hc-sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-sampler-exact-20261203`) |
 | 12-04 | sweep No.10: main +23, zero of the fork's 47 files touched, nothing to take; `v0.35.0rc0` is still the only release (main 184 past the tag). The one new item on our path is upstream issue **#71642** — the copy-on-write run splitter: measured at the rig's own geometry on GPU 1 (side container, no downtime) 41,508 runs of 512 B per partial-hit copy, **11.6 ms → 48 runs, 0.19 ms** with the stride-sorted merge, bytes identical. **In production since 01:41 MSK** (19 branches, 33 binds): outputs bit-identical (prompt logprobs 0/862, 4/4 greedy texts, battery 69.8 vs 69.9 %, needle found), the step within noise; the first relaunch (22:33 UTC) was a no-op because the merge ran before the branch was committed — the real one 22:37 UTC, 218 s ([`runs/cow-runs-20261204.txt`](runs/cow-runs-20261204.txt), [`runs/upstream-sweep-20261204.txt`](runs/upstream-sweep-20261204.txt)) |
-| 12-05 | sweep No.14: **#71659 Qwen4 MoE merged** → the fork re-ported onto `main@f8d35134` and tested (CPU suites: zero fork-only failing ids; GPU test sets identical to the stock tree's; a server-down trial and two diagnostic windows: faster everywhere, temperature-0 quality identical — [`runs/base-jump-next-20261205.txt`](runs/base-jump-next-20261205.txt)); **prod switched 15:59 MSK**, KV pool 8,518,855; the parser's verdicts on eight fixed tool-call bodies identical to the old base's; the history rebuilt on the new base (`jump/develop` `0a702de3e1`, tree-identical to production; `switch-to.sh` replaces `switch-stack.sh`) — [`runs/base-jump-switch-20261205.txt`](runs/base-jump-switch-20261205.txt). Found on the way: the token that decides between `{"name": …}` and `{"<tool>": …}` in a hermes-style turn is a knife-edge of the model (0.35 … 0.96 for the same position on one stack, by computation path and boot); in that boot 40 % of sampled answers to this prompt come back without a call, because the parser drops the name-as-key spelling on both bases. **The tool-key rule in production since 17:47 MSK** (`jump/develop` `cc828144a7` in `develop-next`): a body `{"<tool>": {...}}` is a call to that tool — before, 5–40 % of a boot's answers to a hermes-style turn came back without one; the first version (17:03 MSK) cut the streamed arguments when a regex-forced body spelled `</tool_call>` out as text (the model's own output never does), fixed the same hour; the image's stock parser recovers no JSON body at all; the `>` glued to the name and the arguments nested one level deeper found and left for the user's word — [`runs/parser-tool-key-20261205.txt`](runs/parser-tool-key-20261205.txt); tag `prod-mtp4-ngram-jump-f8d35134-marlin-order-hc-sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-qwen4-parser-tool-key-20261205` |
+| 12-05 | sweep No.14: **#71659 Qwen4 MoE merged** → the fork re-ported onto `main@f8d35134` and tested (CPU suites: zero fork-only failing ids; GPU test sets identical to the stock tree's; a server-down trial and two diagnostic windows: faster everywhere, temperature-0 quality identical — [`runs/base-jump-next-20261205.txt`](runs/base-jump-next-20261205.txt)); **prod switched 15:59 MSK**, KV pool 8,518,855; the parser's verdicts on eight fixed tool-call bodies identical to the old base's; the history rebuilt on the new base (`jump/develop` `0a702de3e1`, tree-identical to production; `switch-to.sh` replaces `switch-stack.sh`) — [`runs/base-jump-switch-20261205.txt`](runs/base-jump-switch-20261205.txt). Found on the way: the token that decides between `{"name": …}` and `{"<tool>": …}` in a hermes-style turn is a knife-edge of the model (0.35 … 0.96 for the same position on one stack, by computation path and boot); in that boot 40 % of sampled answers to this prompt come back without a call, because the parser drops the name-as-key spelling on both bases. **The tool-key rule in production since 17:47 MSK** (`jump/develop` `cc828144a7` in `develop-next`): a body `{"<tool>": {...}}` is a call to that tool — before, 5–40 % of a boot's answers to a hermes-style turn came back without one; the first version (17:03 MSK) cut the streamed arguments when a regex-forced body spelled `</tool_call>` out as text (the model's own output never does), fixed the same hour; the image's stock parser recovers no JSON body at all; the `>` glued to the name and the arguments nested one level deeper found and left for the user's word; **the spellings around the body taken on it, in production since 19:14 MSK** (`jump/develop` `a5313cee17`): markup after the closed object broke the parse at the tool-call close (a canonical body's streamed arguments included); the model's own raw bodies of three boots (200 each) replayed through the chain — 21, 24 and 13 not a complete call before, 3, 5 and 3 after, the rest bodies the model itself broke; 116 of 120 answers a complete call — [`runs/parser-tool-key-20261205.txt`](runs/parser-tool-key-20261205.txt); tags `prod-mtp4-ngram-jump-f8d35134-marlin-order-hc-sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-qwen4-parser-tool-key-20261205` and `…-tool-key-spellings-20261205` |
 
 Prod tags of this repo (`prod-<lane>-<date>`, annotated) mark what served
 when. The 2026-11-28 production (the rollback stack) has no tag of its own;

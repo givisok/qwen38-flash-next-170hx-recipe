@@ -1762,10 +1762,10 @@ index 902a9f61b4..8c3a564c9b 100644
              "Let me check the weather for you.\n\n"
 diff --git a/tests/parser/test_parser_canaries.py b/tests/parser/test_parser_canaries.py
 new file mode 100644
-index 0000000000..887a0fc7c1
+index 0000000000..6d6da362d8
 --- /dev/null
 +++ b/tests/parser/test_parser_canaries.py
-@@ -0,0 +1,415 @@
+@@ -0,0 +1,560 @@
 +# SPDX-License-Identifier: Apache-2.0
 +# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 +"""Canaries of the qwen3 tool parser: real calls, and markup that must stay
@@ -1853,6 +1853,37 @@ index 0000000000..887a0fc7c1
 +    '<tool_call>\n{"calc": {"x": 7}, '
 +    '"name": "calc", "arguments": {"x": 8}}\n</tool_call>'
 +)
++# The spellings the model writes around it (one boot's 200 sampled answers:
++# runs/parser-tool-key-20261205.txt): a ">" glued to the name, the canonical
++# body nested under the key, and XML closers written into the call after the
++# closed object.
++TOOL_KEY_GT = '<tool_call>\n{"calc>": {"x": 9}}\n</tool_call>'
++TOOL_KEY_GT_THEN_MARKUP = '<tool_call>\n{"calc>": {"x": 9}}\n</get_calc>\n</tool_call>'
++TOOL_KEY_NESTED = (
++    '<tool_call>\n{"calc": {"name": "calc", "arguments": {"x": 10}}}\n</tool_call>'
++)
++TOOL_KEY_NESTED_GT_THEN_MARKUP = (
++    '<tool_call>\n{"calc>": {"name": "calc", "arguments": {"x": 11}}}\n'
++    "</parameter>\n</function>\n</tool_call>"
++)
++TOOL_KEY_NESTED_STRING_ARGS = (
++    '<tool_call>\n{"calc>": {"name": null, "arguments": "{\\"x\\": 12}"}}\n</tool_call>'
++)
++HERMES_THEN_MARKUP = (
++    '<tool_call>\n{"name": "calc", "arguments": {"x": 13}}\n'
++    "</parameter>\n</function>\n</tool_call>"
++)
++# ... and with the object's own closing brace left out before that markup.
++TOOL_KEY_NESTED_GT_OPEN_THEN_MARKUP = (
++    '<tool_call>\n{"calc>": {"name": "calc", "arguments": {"x": 14}}\n'
++    "</parameter>\n</function>\n</tool_call>"
++)
++HERMES_OPEN_THEN_MARKUP = (
++    '<tool_call>\n{"name": "calc", "arguments": {"x": 15}\n</function>\n</tool_call>'
++)
++# Cut off at a brace with nothing after it: a body the model was still
++# writing (finish=length) - not a call.
++TOOL_KEY_CUT_OFF = '<tool_call>\n{"calc": {"x": 16}'
 +
 +# (name, model output, number of tool calls it must produce)
 +CASES = [
@@ -1877,6 +1908,14 @@ index 0000000000..887a0fc7c1
 +    ("tool-key-not-offered-name", TOOL_KEY_NOT_OFFERED, 0),
 +    ("tool-key-string-value", TOOL_KEY_STRING_VALUE, 0),
 +    ("tool-key-beside-canonical-keys", TOOL_KEY_BESIDE_CANONICAL, 1),
++    ("tool-key-glued-gt", TOOL_KEY_GT, 1),
++    ("tool-key-nested", TOOL_KEY_NESTED, 1),
++    (
++        "tool-key-nested-glued-gt-open-then-markup",
++        TOOL_KEY_NESTED_GT_OPEN_THEN_MARKUP,
++        1,
++    ),
++    ("tool-key-cut-off", TOOL_KEY_CUT_OFF, 0),
 +]
 +
 +
@@ -1955,11 +1994,25 @@ index 0000000000..887a0fc7c1
 +    ]
 +
 +
-+@pytest.mark.parametrize("streaming", [False, True], ids=["nonstream", "stream"])
-+def test_tool_key_beside_the_canonical_keys_keeps_the_canonical_call(streaming: bool):
-+    assert [
-+        (n, json.loads(a)) for n, a in _calls(TOOL_KEY_BESIDE_CANONICAL, streaming)
-+    ] == [("calc", {"x": 8})]
++@pytest.mark.parametrize(
++    "way",
++    ["nonstream", "stream", "chain-token"],
++    ids=["nonstream", "stream", "chain-token"],
++)
++def test_tool_key_beside_the_canonical_keys_keeps_the_canonical_call(way: str):
++    # by token too: the first key's object closes before the outer one, and
++    # the canonical keys are still to come
++    calls = (
++        _chain_calls(TOOL_KEY_BESIDE_CANONICAL, TOOLS)
++        if way == "chain-token"
++        else _calls(TOOL_KEY_BESIDE_CANONICAL, way == "stream")
++    )
++    assert [(n, json.loads(a)) for n, a in calls] == [("calc", {"x": 8})]
++
++
++@pytest.mark.parametrize("way", ["chain-token", "chain-7ch"])
++def test_a_body_cut_off_at_a_brace_is_no_call(way: str):
++    assert _chain_calls(TOOL_KEY_CUT_OFF, TOOLS, by_token=way == "chain-token") == []
 +
 +
 +def test_tool_key_body_is_no_call_without_offered_tools():
@@ -2014,6 +2067,98 @@ index 0000000000..887a0fc7c1
 +def test_spelled_out_end_tag_does_not_cut_the_streamed_arguments(name, text, want):
 +    calls = _stream_spelled_end(text)
 +    assert [(n, json.loads(a)) for n, a in calls] == [("calc", want)], (name, calls)
++
++
++# --- the spellings around the tool-key body ------------------------------------
++# Seen in one boot's sampled answers to a hermes-style turn (12.5 % of them):
++# a ">" glued to the name; the canonical body nested under the key (then the
++# call came out with the body for its arguments); and markup written into the
++# call after the closed JSON object, which broke the parse at the tool-call
++# close - the streamed arguments of a canonical body included.
++MODEL_SPELLINGS = [
++    ("glued-gt", TOOL_KEY_GT, {"x": 9}),
++    ("glued-gt-then-markup", TOOL_KEY_GT_THEN_MARKUP, {"x": 9}),
++    ("nested", TOOL_KEY_NESTED, {"x": 10}),
++    ("nested-glued-gt-then-markup", TOOL_KEY_NESTED_GT_THEN_MARKUP, {"x": 11}),
++    ("nested-string-args", TOOL_KEY_NESTED_STRING_ARGS, {"x": 12}),
++    ("canonical-then-markup", HERMES_THEN_MARKUP, {"x": 13}),
++    (
++        "nested-glued-gt-open-then-markup",
++        TOOL_KEY_NESTED_GT_OPEN_THEN_MARKUP,
++        {"x": 14},
++    ),
++    ("canonical-open-then-markup", HERMES_OPEN_THEN_MARKUP, {"x": 15}),
++]
++
++
++def _chain_calls(text: str, tools, by_token: bool = True):
++    """[(name, arguments)] of a parse through the composed chain, with the
++    given tools; by token with their ids, or in 7-char pieces."""
++    factory = ParserManager.get_parser(
++        tool_parser_name="qwen3_xml",
++        reasoning_parser_name="qwen3",
++        enable_auto_tools=True,
++        model_name="qwen3.8",
++    )
++    parser = factory(TOK, tools, chat_template_kwargs={"enable_thinking": False})
++    req = SimpleNamespace(tools=tools, tool_choice="auto", include_reasoning=True)
++    ids = TOK.encode(text, add_special_tokens=False)
++    pieces = (
++        [(TOK.decode([t]), [t]) for t in ids]
++        if by_token
++        else [(text[i : i + 7], []) for i in range(0, len(text), 7)]
++    )
++    calls: dict[int, list[str]] = {}
++    for i, (piece, piece_ids) in enumerate(pieces):
++        delta = parser.parse_delta(
++            piece, piece_ids, req, None, finished=i == len(pieces) - 1
++        )
++        for tc in (delta.tool_calls if delta is not None else None) or []:
++            if tc.function is None:
++                continue
++            seen = calls.setdefault(tc.index, ["", ""])
++            seen[0] += tc.function.name or ""
++            seen[1] += tc.function.arguments or ""
++    return [tuple(calls[i]) for i in sorted(calls)]
++
++
++@pytest.mark.parametrize("way", ["nonstream", "stream-7ch", "chain-token"])
++@pytest.mark.parametrize(
++    ("name", "text", "want"), MODEL_SPELLINGS, ids=[c[0] for c in MODEL_SPELLINGS]
++)
++def test_the_models_spellings_of_a_tool_key_body_are_the_call(name, text, want, way):
++    # the markup after the object is content in the token-id mode, so the
++    # chain by token is the way the serving layer sees these bodies
++    calls = (
++        _chain_calls(text, TOOLS)
++        if way == "chain-token"
++        else _calls(text, way == "stream-7ch")
++    )
++    assert [(n, json.loads(a)) for n, a in calls] == [("calc", want)], (name, calls)
++
++
++# Only the canonical body nested under the key is unwrapped, with its name the
++# same tool (or null): an object with a parameter that happens to be called
++# "arguments" is a plain call - a meta-tool's - and stays whole.
++PLAIN_UNDER_KEY = [
++    ("nested-other-name", {"name": "nukes", "arguments": {"x": 1}}),
++    ("no-name", {"arguments": {"x": 1}}),
++    ("extra-key", {"x": 1, "arguments": {"y": 2}}),
++    ("name-only", {"name": "calc", "x": 3}),
++]
++
++
++@pytest.mark.parametrize("streaming", [False, True], ids=["nonstream", "stream"])
++@pytest.mark.parametrize(
++    ("name", "inner"), PLAIN_UNDER_KEY, ids=[c[0] for c in PLAIN_UNDER_KEY]
++)
++def test_only_the_canonical_body_nested_under_the_key_is_unwrapped(
++    name, inner, streaming
++):
++    text = f"<tool_call>\n{json.dumps({'calc': inner})}\n</tool_call>"
++    assert [(n, json.loads(a)) for n, a in _calls(text, streaming)] == [
++        ("calc", inner)
++    ], (name, inner)
 +
 +
 +# --- vllm#61206 / #61217: a marker quoted inside a tool-call argument ---------
@@ -5543,7 +5688,7 @@ index c697028f84..2282446674 100644
          if not text:
              return []
 diff --git a/vllm/parser/qwen3.py b/vllm/parser/qwen3.py
-index e523d725be..44ed53a4cd 100644
+index e523d725be..d03a5f31d9 100644
 --- a/vllm/parser/qwen3.py
 +++ b/vllm/parser/qwen3.py
 @@ -18,6 +18,7 @@ from __future__ import annotations
@@ -5562,28 +5707,55 @@ index e523d725be..44ed53a4cd 100644
  
  if TYPE_CHECKING:
      from vllm.entrypoints.openai.chat_completion.protocol import (
-@@ -68,6 +70,81 @@ def _trim_wrapping_newlines(value: str) -> str:
+@@ -68,6 +70,141 @@ def _trim_wrapping_newlines(value: str) -> str:
      return value
  
  
 +def _qwen3_tool_key_body(
 +    parsed: object, is_tool_name: Callable[[str], bool]
-+) -> str | None:
-+    """The tool name of a JSON body written as ``{"<tool>": {...}}``.
++) -> tuple[str, dict] | None:
++    """The call of a JSON body written as ``{"<tool>": {...}}``: the tool's
++    name and the object under the key.
 +
 +    After a turn that was not in the trained format a model sometimes puts
 +    the tool's name as the only key and the arguments as the object under
-+    it. The key has to be a tool of the request and the value an object;
-+    anything else - more than one key (the ``name``/``arguments`` keys
-+    decide), a key that is not an offered tool, another kind of value -
++    it, now and then with a ``>`` glued to the name (``{"get_weather>":
++    {...}}``). The key has to be a tool of the request and the value an
++    object; anything else - more than one key (the ``name``/``arguments``
++    keys decide), a key that is not an offered tool, another kind of value -
 +    is None, so the body goes on to the other rules.
 +    """
 +    if not isinstance(parsed, dict) or len(parsed) != 1:
 +        return None
-+    ((name, value),) = parsed.items()
-+    if not isinstance(value, dict) or not name or not is_tool_name(name):
++    ((key, value),) = parsed.items()
++    tool = key[:-1] if key.endswith(">") else key
++    if not isinstance(value, dict) or not tool or not is_tool_name(tool):
 +        return None
-+    return name
++    return tool, value
++
++
++def _qwen3_tool_key_args(args: dict, tool: str) -> str:
++    """Arguments JSON of a tool-key body: the object under the key.
++
++    Unless that object is the canonical body of the same call nested one
++    level deeper (``{"<tool>": {"name": "<tool>", "arguments": {...}}}``):
++    then the nested ``arguments`` are the call's. Only that exact shape
++    counts, with ``name`` the same tool or null - an object with a parameter
++    that happens to be called ``arguments`` is a plain call (a meta-tool's)
++    and stays whole.
++    """
++    if (
++        "name" in args
++        and args["name"] in (None, tool)
++        and set(args) <= {"name", "arguments", "parameters"}
++    ):
++        nested = args.get("arguments", args.get("parameters"))
++        if isinstance(nested, str):
++            return nested
++        if nested is None:
++            return "{}"
++        return json.dumps(nested, ensure_ascii=False)
++    return json.dumps(args, ensure_ascii=False)
 +
 +
 +def _qwen3_json_body_text(raw_args: str, tool_end: str | None) -> str:
@@ -5599,6 +5771,42 @@ index e523d725be..44ed53a4cd 100644
 +    if tool_end and stripped.endswith(tool_end):
 +        stripped = stripped[: -len(tool_end)].rstrip()
 +    return stripped
++
++
++_JSON_VALUE = json.JSONDecoder()
++# An object closed, then markup: the model went on writing into the call.
++_CLOSED_THEN_MARKUP_RE = re.compile(r"\}\s*<")
++
++
++def _qwen3_may_be_complete(text: str) -> bool:
++    """Whether a JSON body can be a complete value by now: it ends with
++    ``}``, or an object closed and markup followed it into the call."""
++    return text.endswith("}") or _CLOSED_THEN_MARKUP_RE.search(text) is not None
++
++
++def _qwen3_body_json(text: str, partial: bool) -> object | None:
++    """The JSON value a tool body starts with; None while none is complete.
++
++    A body that goes on after the value - the model closed the object and
++    wrote markup into the call after it (``}}\n</function>``) - is read up
++    to the value's end. With markup after it the object's own closing brace
++    may be missing; it is supplied at the end of a call only: while the
++    body streams, a growing object can still get more keys, and a body cut
++    off at a brace (no markup after it) is left alone.
++    """
++    try:
++        return _JSON_VALUE.raw_decode(text)[0]
++    except json.JSONDecodeError:
++        pass
++    if partial:
++        return None
++    end = text.rfind("}") + 1
++    if end and text[end:].strip():
++        try:
++            return _JSON_VALUE.raw_decode(text[:end] + "}")[0]
++        except json.JSONDecodeError:
++            return None
++    return None
 +
 +
 +def _qwen3_json_body_args(
@@ -5619,20 +5827,17 @@ index e523d725be..44ed53a4cd 100644
 +    stripped = _qwen3_json_body_text(raw_args, tool_end)
 +    if not stripped.startswith("{"):
 +        return None
-+    if partial and not stripped.endswith("}"):
++    if partial and not _qwen3_may_be_complete(stripped):
 +        # Incomplete JSON: defer without reparsing the growing body.
 +        return ""
-+    try:
-+        parsed = json.loads(stripped)
-+    except json.JSONDecodeError:
-+        return "" if partial else None
++    parsed = _qwen3_body_json(stripped, partial)
 +    if not isinstance(parsed, dict):
 +        return "" if partial else None
-+    tool = (
-+        _qwen3_tool_key_body(parsed, is_tool_name) if is_tool_name is not None else None
-+    )
-+    if tool is not None:
-+        return json.dumps(parsed[tool], ensure_ascii=False)
++    if is_tool_name is not None:
++        tool_key = _qwen3_tool_key_body(parsed, is_tool_name)
++        if tool_key is not None:
++            tool, body = tool_key
++            return _qwen3_tool_key_args(body, tool)
 +    args = parsed.get("arguments", parsed.get("parameters"))
 +    if args is None:
 +        args = {k: v for k, v in parsed.items() if k != "name"}
@@ -5644,7 +5849,7 @@ index e523d725be..44ed53a4cd 100644
  class _ClosedParams:
      """Closed parameters of a raw argument text, reused by longer texts.
  
-@@ -117,8 +194,15 @@ def _qwen3_parse_params(
+@@ -117,8 +254,15 @@ def _qwen3_parse_params(
  
  
  def _qwen3_arg_converter(
@@ -5661,7 +5866,7 @@ index e523d725be..44ed53a4cd 100644
      params, open_param = _qwen3_parse_params(raw_args, partial, closed)
      if open_param is not None and open_param.group(1):
          params[open_param.group(1)] = _trim_wrapping_newlines(open_param.group(2))
-@@ -247,11 +331,11 @@ def qwen3_config(
+@@ -247,11 +391,11 @@ def qwen3_config(
                  ParserState.TOOL_PREAMBLE,
                  (EventType.REASONING_END, EventType.TOOL_CALL_START),
              ),
@@ -5678,7 +5883,7 @@ index e523d725be..44ed53a4cd 100644
              (ParserState.TOOL_PREAMBLE, "TOOL_END"): Transition(
                  ParserState.CONTENT,
                  (EventType.TOOL_CALL_END,),
-@@ -322,6 +406,24 @@ def qwen3_config(
+@@ -322,6 +466,24 @@ def qwen3_config(
                  (EventType.TOOL_CALL_START,),
              ),
          },
@@ -5703,7 +5908,7 @@ index e523d725be..44ed53a4cd 100644
          arg_converter=_qwen3_arg_converter,
          arg_value_extender=_qwen3_arg_value_extender,
          stream_arg_deltas=True,
-@@ -376,11 +478,64 @@ class Qwen3Parser(ParserEngine):
+@@ -376,11 +538,63 @@ class Qwen3Parser(ParserEngine):
          # Each streaming conversion resumes after the last closed parameter.
          if self._arg_converter is _qwen3_arg_converter:
              closed = _ClosedParams()
@@ -5723,21 +5928,19 @@ index e523d725be..44ed53a4cd 100644
 +        # request, whatever the engine does with other names.
 +        return bool(self._tools) and find_tool_name(self._tools, name)
 +
-+    def _json_body(self, raw: str) -> object | None:
++    def _json_body(self, raw: str, partial: bool) -> object | None:
 +        """The parsed JSON of a complete body; None for anything else."""
-+        try:
-+            return json.loads(_qwen3_json_body_text(raw, self.TOOL_END))
-+        except json.JSONDecodeError:
-+            return None
++        return _qwen3_body_json(_qwen3_json_body_text(raw, self.TOOL_END), partial)
 +
 +    def _extract_name_and_args(self, raw_body: str) -> tuple[str, str]:
 +        # The whole-output parse comes here for a body without a name field.
 +        is_json = raw_body.lstrip().startswith("{")
-+        parsed = self._json_body(raw_body) if is_json else None
-+        tool = _qwen3_tool_key_body(parsed, self._is_offered_tool)
-+        if tool is not None:
-+            assert isinstance(parsed, dict)
-+            return tool, json.dumps(parsed[tool], ensure_ascii=False)
++        parsed = self._json_body(raw_body, partial=False) if is_json else None
++        if isinstance(parsed, dict):
++            tool_key = _qwen3_tool_key_body(parsed, self._is_offered_tool)
++            if tool_key is not None:
++                tool, body = tool_key
++                return tool, _qwen3_tool_key_args(body, tool)
 +        return super()._extract_name_and_args(raw_body)
 +
 +    def _try_extract_name(self, idx: int) -> str | None:
@@ -5748,12 +5951,13 @@ index e523d725be..44ed53a4cd 100644
 +        # inside a leading "arguments"/"parameters" object (tools with a
 +        # literal name argument), so only trust it ahead of those keys;
 +        # the complete body parses exactly (upstream #67164).
-+        parsed = self._json_body(raw)
++        parsed = self._json_body(raw, partial=True)
 +        if isinstance(parsed, dict):
 +            name = parsed.get("name")
 +            if isinstance(name, str) and name:
 +                return name
-+            return _qwen3_tool_key_body(parsed, self._is_offered_tool)
++            tool_key = _qwen3_tool_key_body(parsed, self._is_offered_tool)
++            return tool_key[0] if tool_key is not None else None
 +        match = self._NAME_RE.search(raw)
 +        if not match:
 +            return None
