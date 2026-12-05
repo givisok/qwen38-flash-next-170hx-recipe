@@ -1,0 +1,319 @@
+# The HC up projection + gate mix as one Triton kernel on SM8x: upstream PR
+# #71906 taken into production on 2026-12-05 (stop 19:37:26Z, serving
+# 19:40:43Z = 22:37:26 and 22:40:43 MSK). The user's "Делай все" went to
+# offer 2 of sweep No.15 (runs/upstream-sweep-20261205b.txt): a microbench on
+# GPU 1 first, then into production the way #72084 went. Measured a second
+# time on fresh boots of both stacks that night (section 8): the serving
+# container of the switch above was replaced at 20:30:24Z and 20:42:32Z
+# (23:30:24 and 23:42:32 MSK); production has run the stack since 20:45:49Z
+# (23:45:49 MSK).
+#
+# SUMMARY
+# Production = vllm-jump-test:f8d35134 + jump/develop 2cabe59d6e in
+# /root/src/vllm-jump/develop-next: the tree of 21:03 MSK (acba59344a) plus
+# one merge (--no-ff) of jump/feat/hc-triton-sm8x 1e85825d13, which is
+# upstream's commit 943e6dd493 cherry-picked as it is (author kept): four
+# lines in vllm/models/qwen4_exp/nvidia/hyperconnection.py. From 32 tokens
+# up, a hyperconnection layer's up projection and gate mix run as one Triton
+# kernel (the one #66791 built for SM90); up to 16 tokens the fork's own
+# small-M kernel stays, 17 to 31 tokens run unfused as before. The overlay
+# stays at 29 .py files; 55 files in all against the base, +5,657/-166.
+# Quality: bitwise. In isolation the kernel equals the unfused path at 57
+# token counts from 32 to 8,192 and in three layouts of lowrank, the
+# production one included. After the switch the reference prompt's 14,843
+# logprobs have the same sha, the deep check is 0 FAIL, 6 of 6 forced
+# answers keep their text; the prose lane of sd_bench at N=8 decodes to the
+# same eight answers on both stacks.
+# Speed: the kernel is cheaper in every mode measured (launched 2x up to 512
+# tokens, 1.1-1.4x at 1,522-8,192; in a CUDA graph 12.0 -> 10.3 us a call at
+# 40 tokens), which on this host-bound rig is about 0.3 % of a decode step
+# at N=8 and 0.1-0.3 % of a prefill. The battery cannot see that, and it
+# does not: solo lanes within 0.6 %, N=8 lanes within their own spread.
+# A/B on two fresh boots 12 minutes apart: prose N=8 837-980 tok/s without
+# the change and 839-997 with it (ten waves each, means 892 and 886).
+# The lane is two- or three-modal on both stacks: the eight identical
+# prompts of a wave decode to up to eight different texts, and the wave's
+# steps per request (119-124) and ms per step (27-31) follow the texts.
+# A finding that is not this change's: on the stack the last prefill chunk
+# of a lone request is not reproducible from run to run when it is 2,040 to
+# 3,456 tokens long; it is older than today's changes and sometimes reaches
+# the generated tokens (section 10).
+
+## 1. What was taken
+Upstream #71906 (opened 12-05, merged later that day): on capability family
+80 _up_gate_mix takes hc_up_gate_mix_triton from 32 tokens. The commit is
+four lines: an `sm80` flag, and one branch before the unfused path. In the
+fork's file it lands after the fork's own branch (the small-M CuTe kernel
+for 16 tokens and fewer, runs/hc-small-m-sm80-20261201.txt), so three ways:
+   M <= 16          the fork's small-M kernel (capability exactly 8.0)
+   17 <= M <= 31    unfused: F.linear, then hc_gate_mix
+   M >= 32          the fused Triton kernel (was: unfused)
+The kernel itself is stock on this base (vllm/models/qwen4_exp/nvidia/
+ops/hc.py, #66791); its support check passes for our shapes (hc_count 4,
+bf16, rank 320, width 10,240). A decode step carries 5 tokens per request
+(MTP-4), so N >= 7 takes the new way; prefill always does.
+Branch jump/feat/hc-triton-sm8x 1e85825d13 = acba59344a + the commit
+(git cherry-pick -x). The file's blob, 2486c1fcc911d2b674005538842b49fdd
+f340c1b, is the one the pre-flight of the next base move resolved to.
+
+## 2. Microbench on a CMP 170HX (GPU 1, beside the serving container)
+scripts/hc-triton-bench.{sh,py}, tree feat-hc-triton, the test image,
+106 SMs. Shapes rank 320 x 10,240, bf16. Two runs.
+Run 2 (20:06Z), lowrank in the production layout - the first 320 columns of
+a 336-wide tensor, a view with a row stride wider than its width:
+       M   bitwise   launched us: unfused -> triton        CUDA graph us
+      32   True          100.5 -> 51.1   1.97x    11.7 -> 10.0   1.16x
+      40   True           99.1 -> 49.3   2.01x    12.0 -> 10.3   1.16x
+      64   True          100.5 -> 50.6   1.99x    13.3 -> 11.7   1.14x
+     128   True          102.6 -> 49.8   2.06x    17.8 -> 15.3   1.17x
+     512   True          100.5 -> 49.2   2.04x    36.4 -> 31.1   1.17x
+    1024   True          101.5 -> 70.3   1.44x    76.2 -> 66.8   1.14x
+    2048   True          147.5 -> 131.0  1.13x   147.7 -> 132.8  1.11x
+    4096   True          279.9 -> 257.0  1.09x   274.7 -> 244.5  1.12x
+    8192   True          547.5 -> 510.8  1.07x   532.5 -> 494.4  1.08x
+   (also bitwise at 48, 80, 256, 1,522, 2,557, 6,652, 8,115; the contiguous
+   and the 324-stride layouts are bitwise at all seventeen M)
+Run 1 (contiguous, sixteen M from 16 to 8,192): bitwise True
+at every M; CUDA graph 10.9 -> 9.9 us at 16 (the fork's kernel, both ways
+alike there), 16.8 -> 15.2 at 80, 24.9 -> 24.2 at 256, 38.5 -> 32.9 at 512,
+76.4 -> 67.2 at 1,024, 143.4 -> 124.4 at 2,048, 224.7 -> 202.3 at 3,456,
+513.3 -> 482.5 at 8,192; the JIT is 2.5 s, once, at the server start.
+Bitwise, second pass (19:49Z): 57 token counts, 32 to 8,192 in steps of 64
+and the odd ones (2,326 3,333 4,097 5,000 5,001 6,000 6,100 6,652 6,882
+7,000 7,500 8,115 8,191 and 2,560 to 8,192 in steps of 512): all True.
+What it is worth: 48 layers x 1.7 us = 82 us of a 28 ms decode step at N=8
+(0.3 %); 8192-token prefill steps 48 x 38 us = 1.8 ms of their 600 ms
+(0.3 %). The sweep's "up to 2 % of prefill" was an order of magnitude high.
+A side-container script run by path imports the image's package unless the
+tree is on PYTHONPATH; both scripts print the package they got.
+
+## 3. Tests first
+Dispatch (scripts/hc-triton-dispatch-check.py, the branch): 1, 5, 16 tokens
+the fork's kernel; 17, 24, 31 unfused; 32, 40, 80, 512, 2,048 the Triton
+kernel, its outputs bitwise equal to the unfused path. The production tree
+of that hour takes the unfused way from 17 up.
+GPU tests (hc-gputest.sh, GPU 1): tests/models/qwen4_exp/nvidia/
+test_hc_ops.py 74 passed, 35 skipped; the fork's test_hc_small_m_sm80.py
+27 passed. Lint (ruff 0.17.2, check and format): clean on the file.
+Suites (scripts/tree-suites.sh hctriton1, A = develop-next at acba59344a,
+B = the branch):
+    parser   2074 -> 2074 passed, the same 2 errors on both, 0 ids only on B
+    fork      271 ->  271 passed, 105 skipped, 0 ids only on B
+    TOTAL failing ids only on B: 0
+
+## 4. Before the switch: the battery
+runs/nd/speed-hc-triton-before-20261205T193305Z.out (acba59344a, boot
+17:59:57Z), 19:33:05-19:36Z, load 0 at both ends. The reference prompt's
+logprobs taken before it (runs/jump/deep/hctriton-before-ref.json).
+
+## 5. The switch (runs/jump-next/switch-20261205T193724Z.status)
+  19:37:24Z  PREFLIGHT ok: develop-next (2cabe59d6e), overlay 29 files;
+             fallback runs/nd/run-qwen38fn-jump.sh.before-hc-triton
+             (= the launcher with FORK at the tree acba59344a, worktree
+             /root/src/vllm-jump/prod-trailing, branch
+             jump/prod-nonstream-text-20261205; the two launchers differ in
+             that one line)
+  19:37:26Z  stopped the serving container (22:37:26 MSK)
+  19:40:43Z  go: HTTP 200 after 196 s (22:40:43 MSK)
+  19:42:08Z  warm: PLE 47.68/47.68 GiB (100.0 %); SWITCHED in 284 s
+  boot       overlay 29 files of develop-next over vllm-jump-test:f8d35134;
+             GPU KV cache size 8,522,153 tokens (8.13x); restarts 0; 34
+             binds; 0 Traceback/ERROR lines
+The KV pool is 3,298 tokens larger than before (8,518,855): the profiling
+step's activation peak is lower with the fused kernel. The same two numbers
+on every boot of the night: 8,518,855 on both boots of the old stack,
+8,522,153 on both boots of the new one.
+
+## 6. After the switch: quality (19:42-19:47Z, load 0)
+  Triton cache   8 entries of _hc_up_gate_mix_triton_kernel in
+                 runs/triton-cache, written by the serving process at this
+                 boot: the dispatch fired. None compiled after the boot
+                 (0 files younger than 19:41Z at 20:13Z): no JIT stall in
+                 serving.
+  reference      prompt_logprobs sha 882fad510bc0d6c3 before and after
+                 (14,843 values, 14,844 tokens): bit-identical prefill.
+  deep logprobs  (runs/jump/deep/hctriton-{before,after}-*):
+      code  673,266 positions: 13 bands identical; in the last band only
+            the final 2,801 positions differ: |d| mean 0.0038 over the
+            band, p99 0.105, 37 top-1 flips (1.3 % of that chunk)
+      prose  68,093 positions: identical
+      ru    16,307 positions: the final 2,482 positions differ, |d| mean
+            0.0097, p99 0.268, mean d -0.0002, 72 top-1 flips (2.9 % of
+            that chunk)
+    The differences are the non-reproducible last chunk of section 10, not
+    this change: a second run of each corpus on the same boot differs from
+    the first in the same place, and the base trial of the morning does too.
+  deep check     0 FAIL (runs/jump/deep/hctriton-after.json); the rows that
+                 differ from the 18:05Z file are sampled content (Rome and
+                 Paris, lengths) and timings
+  trailing-text  6/6, non-stream = stream
+  needle 64k     found; greedy x2 identical
+
+## 7. Speed: the arms around the switch
+  speed-hc-triton-after-20261205T194413Z.out (2cabe59d6e, boot 19:37:27Z),
+  19:44:13-19:46:56Z, load 0 at both ends:
+                                        before        after
+    solo py / rust / edit / sql    172.4 224.4 230.0 355.5 -> 173.2 224.6 230.0 366.8 tok/s
+    battery acceptance / emitted   64.4 % 3.58   -> 64.6 % 3.59
+    N=6 aggregate (one wave)              655   -> 647 tok/s
+    cold 32k TTFT                 3.17 / 3.16 s  -> 3.20 / 3.17 s
+    needle 64k / greedy x2        found / same   -> found / same
+    sd_bench N=1 code/prose/str   251.2 182.5 285.0 -> 247.5 183.0 286.5 tok/s
+    sd_bench N=4 aggregate        532.9 471.2 721.4 -> 558.5 620.8 703.0 tok/s
+    sd_bench N=8 aggregate       1025.6 925.9 1401.4 -> 993.2 826.4 1383.1 tok/s
+  Prose N=8 at 826 did not look like noise at first: the four arms of the
+  day on three boots had it at 922-930. Eight more sd_bench runs on that
+  boot gave 843.3 909.3 845.3 828.0 846.1 881.8 826.9 851.9 (code N=8
+  1110.9 1104.7 1093.4 1106.4 1124.5 981.2 1110.4 981.8; structured 1661.6
+  1382.8 1390.6 1392.2 1356.5 1360.9 1354.5 1394.5). A trace taken during
+  the runs (1 Hz): host CPU 2-15 % busy, cards at 1,470-1,485 MHz and
+  34-46 C, no throttle reason; the PLE autowarm had finished before the
+  battery. So the lane was measured on fresh boots of both stacks.
+
+## 8. The A/B on fresh boots (runs/nd/ab1.status, ab2.status)
+Same measurement set after each boot: the battery (runs/nd/battery.sh),
+ten prose waves at N=8 (scripts/lane_probe.py), the fingerprints of the
+prose answers (8 x the same prompt, temperature 0), three code waves, then
+sd_bench 8 twice. Load 0 at both ends of each. Part 1 = the launcher
+before-hc-triton (acba59344a): stopped 20:30:24Z, 200 at 20:33:41Z,
+SWITCHED in 281 s, measured 20:36:03-20:42:05Z. Part 2 = the production
+launcher (2cabe59d6e): stopped 20:42:32Z, 200 at 20:45:49Z, SWITCHED in
+288 s, measured 20:48:18-20:54:18Z.
+                                      without #71906    with #71906
+    boot                               20:30:25Z         20:42:33Z
+    solo py / rust / edit / sql        170.6 222.1 228.1 363.2 -> 170.7 222.4 228.1 363.0 tok/s
+    battery acceptance / emitted       64.6 % 3.59   -> 64.6 % 3.59
+    N=6 aggregate (one wave)                  667   -> 679 tok/s
+    cold 32k TTFT                     3.23 / 3.17 s  -> 3.22 / 3.15 s
+    sd_bench N=1 code/prose/str       250.1 183.6 287.2 -> 246.6 182.9 285.3 tok/s
+    sd_bench N=4 aggregate            512.8 579.4 726.8 -> 529.6 577.0 895.0 tok/s
+    sd_bench N=8, the battery         978.4 894.8 1657.5 -> 928.6 906.2 1652.1 tok/s
+    prose N=8, ten waves              837-980 (mean 892) -> 839-997 (mean 886) tok/s
+    prose N=8, sd_bench 8 twice       848.4 844.1 -> 908.5 988.2 tok/s
+    code N=8, three waves             955-984 -> 946-1,010 tok/s
+    code N=8, sd_bench 8 twice        1004.9 983.5 -> 950.5 1,008.3 tok/s
+    structured N=8, sd_bench 8 twice  1384.2 1385.6 -> 1416.0 1646.0 tok/s
+    needle 64k / greedy x2            found / same -> found / same
+  Equal within the lanes' own spread, either sign by lane. The N=8 lanes
+  swing by a tenth either way on one stack and one boot:
+    prose   without  836.9 837.9 840.8 843.1 | 895.8 | 920.2 921.0 921.6 922.5 | 979.5
+            with     839.2 839.6 839.7 840.1 840.3 | 899.7 907.5 908.3 | 949.8 | 996.7
+  What the modes are: the counters of ten waves on the last boot (section
+  9) and the fingerprints. The eight identical prompts of a wave come back
+  as eight different texts (8 distinct of 8 in four waves, 5 of 8 in one),
+  and the set differs from wave to wave; one set came out the same on the
+  old stack and on the last boot of the new one: 1febb9ea399c 386739323e04 4ae11314ef36 5ef1ee0ad224 6a16507319b5
+  761f8def63e4 9c90a292bbee d1c9deec6e29. Which texts come up decides the
+  wave: the slow ones take 124.4 steps per request (acceptance 55.4 %) and
+  30.7 ms a step, the middling 122.6 (56.7 %) and 28.7, the fast 119.0
+  (59.2 %) and 27.0. The 922-930 of the day were the high mode four times.
+  Read N=8 as agreed, and read it as a band: one sd_bench run is the median
+  of three passes and still lands in either mode.
+
+## 9. Counters of ten prose waves on the last boot (20:56Z)
+  aggregate  steps/request  acceptance  tokens/step  ms/step   waves
+     838          124.4        55.4 %       3.22        30.7     five (834-839)
+     906          122.6        56.7 %       3.26        28.7     four (906-907)
+     993          119.0        59.2 %       3.36        27.0     one
+  The earlier run of the same probe (20:01Z, first boot of the new stack):
+  907.0, 990.7, 965.6 tok/s; 981, 952, 967 draft rounds for 8 requests.
+
+## 10. The last prefill chunk of 2,040-3,456 tokens is not reproducible
+Found while reading section 6. Not this change's: it is on the old stack
+of the morning and on the base trial, before any of the day's three
+changes. Recorded here because the logprob gates read it.
+  What: a lone request's last prefill chunk, run twice back to back
+  (cached_tokens 0 both times), gives different logprobs at nearly every
+  position of that chunk - 2,023 of 2,047, 3,412 of 3,456 - while every
+  position before the chunk is bit-identical. In the stored corpora the two
+  runs disagree on the top-1 token at 1.3 % of that chunk's positions
+  (code: 37 of 2,801) and 2.9 % (Russian: 72 of 2,482), with logprob
+  differences up to 1.9 and 2.9 nats; the mean does not move (-0.0002).
+  scripts/lp_tail.py, the code corpus, first
+  13,824 tokens (= 2 chunks of 6,912; max-num-batched-tokens 8192 is
+  really 4 x 1728) + a tail of:
+      differ          1,500 (once) | 2,040 2,044 2,045 2,046 2,047 2,048
+                      2,049 | 2,483 2,802 3,000 3,072 3,200 3,456
+      identical       100 1,000 2,000 (once) | 3,584 3,800 4,000 4,095
+                      4,096 5,885 6,911 8,000
+    and on the Russian corpus the same (100 and 1,000 identical; 2,048 and
+    2,483 differ). The chunk ends where the prompt ends: with a 5,885-token
+    last chunk (the prose corpus) and a 1,020-token one (the reference
+    prompt) the gates are clean, which is why they looked reproducible.
+  Stored runs (scripts/lp_matrix.py, lp_pair.py): on this base the head is
+  stable across boots and stacks (the trial of 11:18Z, both arms of this
+  change and the second runs agree up to position 670,464 of the code
+  corpus and 13,824 of the Russian one) and the last chunk never repeats:
+    trial-new 11:12Z code1 vs code2      differ 2,768 from 670,465
+    hctriton-before vs after2            differ 2,764 from 670,465
+    nextbase 08:51Z code1 vs code2 (the old stack before the base move)
+                                         differ 2,757 from 670,465
+  The runs of 11-29 (the stack of that day) differ from position 2 between
+  two runs of one boot: a larger non-reproducibility of that stack, not
+  this one.
+  It reaches generation sometimes. scripts/lp_gen.py, 64 greedy tokens
+  after a prompt, twice:
+    last chunk 2,500 (prompt 16,324)   same answer twice
+    last chunk 2,048 (prompt 15,872)   same answer twice
+    last chunk 3,000 (prompt 16,824)   DIFFERENT answers
+    last chunk 4,096 and 6,912         same answer twice
+  So for about a fifth of the prompt lengths (1,417 of every 6,912) the
+  same prompt can be answered two ways, on one boot, a minute apart: a
+  determinism defect of the stack. It does not show in any mean, and it
+  is what a logprob gate sees when a corpus ends in such a chunk.
+  Not found: which kernel. Offered as a separate task (1): the probe is
+  one command on whichever stack serves (python3 -I tools/lp_tail.py
+  tools/corpora/corpus-code.txt 13824 2048 3456 4096, half a minute); the
+  bisect wants the stock tree and a layer-at-a-time run in the side
+  container. Until then: compare logprobs by head bands or on the prose
+  corpus and the reference prompt; say "greedy x2 identical" per prompt.
+
+## 11. Rollback (one command, never leaves the rig down)
+    cd /root/qwen38fn && setsid nohup bash runs/jump-next/scripts/switch-to.sh runs/nd/run-qwen38fn-jump.sh.before-hc-triton run-qwen38fn-jump.sh >/dev/null 2>&1 </dev/null &
+  = the same image with the tree acba59344a (worktree prod-trailing): from
+  17 tokens up unfused. Exercised tonight: part 1 of section 8 is exactly
+  this command (SWITCHED in 281 s), part 2 the way back (288 s). One step
+  further back: runs/nd/run-qwen38fn-jump.sh.before-trailing-content (the
+  tree without the non-stream text), then before-tool-key, then
+  before-f8d35134 (the previous base).
+
+## 12. Retention interval for the next base (prepared, not applied)
+#72081 lets a hybrid Mamba model take only 0 or None as
+prefix-cache-retention-interval; the production 17280 is refused on the
+next base. Two candidate configs beside the production one, each the
+production file with that one line changed:
+    configs/jump-1m-fp8-ssmbf16-mtp4-ngram-r0.yml      interval 0
+    configs/jump-1m-fp8-ssmbf16-mtp4-ngram-rnone.yml   the line left out
+Plan for the base trial: YML=<candidate> to scripts/base-trial.sh - the
+trial hands it to the candidate's launcher as CONFIG and leaves the
+production stacks on their own config (the candidate cannot boot with the
+production file) - then on the candidate
+    bash runs/jump-next/scripts/probes/retention-branch.sh <tag>
+: the first branch's cached_tokens says what the interval gives (17280 on
+the base of 12-05, runs/upstream-sweep-20261205b.txt); run the other
+candidate if the first gives 0. Whichever is kept goes into the production
+config in the commit of the base move. Both are on the rig with the key
+in /root/qwen38fn/configs/ since 12-06.
+
+## 13. Bookkeeping
+  launcher header (scripts/run-qwen38fn-jump.sh): the new bullet and the
+  rollback tree; comment lines only (the launcher differs from the commit
+  before in comments alone), installed on the rig before the switch as
+  5b8e73dad894a5dd and again at 21:14Z as ee33cacff0d6db5c = the repo copy,
+  one number range of the bullet corrected; the serving container was not
+  touched by either.
+  patches/jump-increment-20261205.diff regenerated: git diff f8d3513405
+  2cabe59d6e (sha d82a17a8ddbba066, 55 files, +5,657/-166); applies with
+  --index on a pristine f8d3513405; all 10,154 blobs equal to the rig's
+  tree.
+  scripts: hc-triton-bench.{sh,py}, hc-triton-dispatch-check.py,
+  hc-gputest.sh (IMG default = production's image), lane_probe.py (a wave
+  with the server's counters), prose_fp.py (the prose wave's answers as
+  fingerprints), lp_matrix.py, lp_pair.py, lp_tail.py, lp_gen.py
+  (section 10); the last six also in CT 101's tools/; the two candidate
+  configs of section 12.
+  README.md and README.ru.md: the production table, §2, §4, §6, the
+  history, the retention row. scripts/README.md: the new scripts.
+  Scratch: the step scripts, the pushed copies, the statuses and the
+  temporary files of runs/nd and /tmp removed; the four battery arms, the
+  deep runs, the two A/B status files and the rollback launcher stay.

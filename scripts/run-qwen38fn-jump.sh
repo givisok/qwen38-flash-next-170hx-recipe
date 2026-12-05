@@ -66,12 +66,23 @@
 #     used to be dropped - streamed answers always had it. The fix is in the
 #     engine's single-pass parse; three parser files ride along (inkling,
 #     llama_json, plamo3: the same fix's per-parser hooks).
+#   - on SM8x the HC up projection + gate mix takes the fused Triton kernel
+#     from 32 tokens (since 2026-12-05, upstream #71906 taken before the base
+#     move, jump/feat/hc-triton-sm8x, runs/hc-triton-sm8x-20261205.txt): all
+#     prefill and the decode steps of 7+ requests; bitwise equal to the
+#     unfused path on these cards (scripts/hc-triton-bench.sh), 19-31 us less
+#     per call at 2048-8192 tokens in a CUDA graph, about 2 us in a captured
+#     decode step. Up to 16 tokens the fork's own small-M kernel stays
+#     (hc-small-m-sm80), 17-31 tokens run unfused.
 #
 # All serve args live in configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml; this
 # script is only container plumbing and the env knobs that are not CLI args.
 #
-# Rollback (on the rig): runs/nd/run-qwen38fn-jump.sh.before-trailing-content
-# is this launcher without that last change (FORK=/root/src/vllm-jump/
+# Rollback (on the rig): runs/nd/run-qwen38fn-jump.sh.before-hc-triton is this
+# launcher without the Triton dispatch (FORK=/root/src/vllm-jump/prod-trailing
+# on jump/prod-nonstream-text-20261205 acba59344a);
+# runs/nd/run-qwen38fn-jump.sh.before-trailing-content
+# is this launcher without the non-stream text and the dispatch (FORK=/root/src/vllm-jump/
 # prod-toolkey2 on jump/prod-tool-key-spellings-20261205 a5313cee17);
 # runs/nd/run-qwen38fn-jump.sh.before-tool-key is this launcher with the tree
 # of the base move (FORK=/root/src/vllm-jump/next, no tool-key rule);

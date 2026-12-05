@@ -1,7 +1,8 @@
 #!/bin/bash
 # hc-gputest.sh <tree> <tag> <test file> [pytest args] - run ONE test file from
 # a fork tree on a GPU next to the serving container, inside the test image
-# (GPU 1 by default, HB_GPU to change; the serving container is never touched).
+# (GPU 1 by default, HB_GPU to change; the serving container is never touched;
+# the image from IMG, default the production one).
 # Same mechanics as qdm-gputest.sh: the image's compiled modules are copied
 # next to the tree's Python files, the third_party submodules where the tree
 # has none. Log: /root/qwen38fn/runs/nd/logs/<tag>.log
@@ -9,12 +10,13 @@ set -u
 TREE=$1; TAG=$2; TEST=${3:?test file}; shift 3
 L=/root/qwen38fn/runs/nd/logs; mkdir -p "$L"
 GPU=${HB_GPU:-1}
+IMG=${IMG:-vllm-jump-test:f8d35134}
 timeout 900 docker run --rm --gpus "device=$GPU" --cpus 4 --network none --memory 8g \
   -v "$TREE:/src:ro" \
   -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 -e VLLM_NO_USAGE_STATS=1 \
   -e PYTORCH_NVML_BASED_CUDA_CHECK=1 \
   -e TRITON_CACHE_DIR=/tmp/triton -e VLLM_CACHE_ROOT=/tmp/vllm-cache \
-  --entrypoint bash vllm-jump-test:70b67cf8 -c '
+  --entrypoint bash "$IMG" -c '
     set -e
     TEST="$1"; shift
     cp -a /src /work
