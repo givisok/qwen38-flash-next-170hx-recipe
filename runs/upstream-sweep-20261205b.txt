@@ -1,0 +1,247 @@
+# Sweep 2026-12-05, fifteenth pass (sweep time 17:04-17:25 UTC = 20:04-20:25 MSK 12-05;
+# user: "давай еще глянем может что то долетело еще в main тепепь же проще затягивать").
+# Nothing pulled, prod untouched (main f8d35134 + fork jump/develop a5313cee17 since
+# 19:14 MSK, worktree clean, 25 fork-file binds). Read-only: one `git fetch --filter=
+# blob:none` of main, releases/v0.35.0 and the v0.35.0* tags in the workstation blobless
+# clone, one Docker Hub tag list, one GitHub API pass (about 47 calls), the merge-tree
+# dry run, a local pre-flight (scratch worktree, removed after), six CT101 reads
+# (state, whitelisted non-secret config facts, the probes of sections 4 and 5: about
+# seventy small requests, the largest prompts 40k tokens). No restart, no launch.
+#
+# ANSWER: Main moved 1bd0ced156 -> 281bfa5e31 = +24 commits since sweep 14 (28 past
+# the prod base f8d3513405; the base is 4 behind sweep 14's main), 200 files,
+# +16,598/-6,512, 318 past rc1. Two of the fork's 47 files are in the window. The
+# dry-run merge of the fork onto that main has ONE conflict, hyperconnection.py
+# (#71906's new SM8x Triton dispatch right next to the fork's SM80 small-M branch):
+# keep both. The pre-flight is done (47 files, +5,563/-135, ruff and py_compile clean;
+# rebase-rc0/on-main-281bfa5e31-20261205.diff).
+#
+# The newest official nightly is still f8d3513405 (12-05 07:08Z) = the prod base, so a
+# base move is not possible before the next nightly (12-06 ~07:00Z = 10:00 MSK) or the
+# v0.35.0 final. Today "pull" means Python-only upstream commits onto fork branches,
+# bound through the overlay without a new image.
+#
+# Three merged items in the rig's lane, one open bug confirmed on prod:
+#   - #71906 (11:02Z) SM8x takes the Triton HC up+gate-mix kernel from 32 tokens.
+#     Takeable today: hyperconnection.py is a bound file and the kernel is the
+#     image's own Triton; the support check passes for our shapes (hc_count 4,
+#     rank 320, width 10240). Covers all prefill (on sm80 today the unfused path
+#     runs at every M > 16) and decode at N >= 7; nothing at N <= 6 (M = 30).
+#     Estimated at <= 2 % of a prefill step and < 1 % at N=8 - under the battery's
+#     boot noise; only a GPU-1 microbench can measure it. Bitwise-equal on the
+#     author's RTX 3080; SM80 not tested by the author.
+#   - #72079 (13:40Z) hc_combine_norm, one tile per stream. Not a fork file; changes
+#     the RMS reduction order (ulp level); GB200 numbers, Qwen3.8-Flash-Next TP4
+#     serving +-0.4 %. Arrives with the base, not worth its own restart.
+#   - #72081 (14:37Z) prefix_cache_retention_interval restricted to 0 or None for
+#     Mamba and hybrid Mamba models. BREAKING at the next base move: our yml sets
+#     17280 and the server will refuse to start (ValueError in
+#     MambaModelConfig.verify_and_update_config and in the KV cache coordinator).
+#     Measured on prod today what 17280 gives: a request that branches inside a
+#     cached 40k prompt resumes at the last 17280 boundary (section 4). Retention 0
+#     keeps only the semantic checkpoints (replay boundary, shared-prefix junction,
+#     latest decode boundary).
+#   - #72084 (OPEN, opened 13:04Z) text after a tool call is dropped by the
+#     non-stream endpoint. CONFIRMED ON PROD: 5 of 6 forced answers lose the text
+#     after the first call in `stream: false` (the stream keeps it); the tool calls
+#     are intact. Stock main has the bug too. The fix is 7 lines in a file the fork
+#     does not touch and applies to the fork tree clean (section 5).
+
+## 1. Heads and counts
+- main at the sweep = 281bfa5e31 (12-05 16:51:40Z, "[KV Connector] Spec-driven TP
+  slicing for NIXL" #67559), 28 past the prod base f8d3513405, 318 past rc1.
+- releases/v0.35.0 = 76491c6930 = tag v0.35.0rc1, unchanged since sweep 14. No final.
+- Fourteenth pass saw main 1bd0ced156 (12-05 06:56Z); this window is +24 commits,
+  200 files, +16,598/-6,512. The prod base sits 4 commits behind 1bd0ced156
+  (#68866, #67353, #68125, #71852 are past it).
+- Docker Hub: newest nightly = f8d3513405 (x86_64, cu135 and efa variants, 12-05
+  07:08Z). No image for anything newer.
+- Fork files touched upstream since the base: 2 of 47 (vllm/v1/core/sched/scheduler.py
+  by #68866, vllm/models/qwen4_exp/nvidia/hyperconnection.py by #71906).
+- Prod: a5313cee17, health 200, restarts 0, pool 8,518,855 (8.12x @ 1M), PLE 100 %.
+
+## 2. The 28 commits (f8d3513405..281bfa5e31), by lane
+- Qwen4Exp / HC x3: #71906 Triton HC up+gate-mix on SM8x from 32 tokens (section 3),
+  #72079 hc_combine_norm one tile per stream, #71884 dead code in models (no fork
+  file).
+- Core / cache x4: #72081 retention interval for Mamba (section 4), #68866 admit
+  external encoder cache hits after local compute (fork file scheduler.py, auto-
+  merges), #67353 count encoder profiling items from the processed dummy (boot-time
+  memory profiling: read the KV pool line at the move), #72037 SleepMode CPU backups.
+- Model loader / RL x3: #71565 direct weight reload by default in
+  VLLM_RELOAD_MODE=auto, #71809 inproc weight transfer, #71851 extensible KV
+  allocator cap.
+- Other models x4 + recipes x2: #71866 Qwen4 MoE on XPU, #68387 HY4 Flash on DGX
+  Spark, #67510 HiSparse sparse-MLA prefill under TP, #70028 Qwen3.5 block-FP8
+  input quant into RMSNorm (block-wise fp8 weights; ours are AWQ), #72007 and
+  #71822 recipes.
+- Frontend x3: #71852 --max-model-len auto (we set it), #68125 caller prompts during
+  truncation (Python API path), #72025 direct image inputs (multimodal).
+- Kernels / parallel x4: #71810 DeepGEMM commit (SM90 fp8), #71959 MiniMax fused MoE
+  finalize, #70954 AuxOutput with decode context parallelism, #70894 a compile
+  warning.
+- CPU / executor x2: #70714 Gated DeltaNet checkpoints during BF16 prefill (CPU
+  backend), #70454 MultiprocExecutor RPC call_id.
+- KV connector x1 (#67559 NIXL), CI x1 (#71993 XPU), ROCm x1 (#63402 int8 lm_head).
+
+## 3. #71906: what it does on the rig
+The change (author's text): on SM8x `_up_gate_mix` ran as a cuBLAS GEMM followed by
+`hc_gate_mix` at every batch size; the fused Triton kernel from #66791 is bitwise
+equal and faster from 24 tokens on RTX 3080 (M=32: 9.7 -> 7.9 us, M=64: 13.3 -> 9.0,
+M=512: 79.0 -> 51.2, M=8192: 1062.8 -> 662.5), so SM8x takes it from 32 tokens
+(+4 lines in `_up_gate_mix`). "Not tested: SM80 (A100) and SM89 (Ada); the 32-token
+threshold was tuned on SM86 only."
+- Support check on our shapes: `hc_up_gate_mix_triton_supported` wants hc_count 4,
+  bf16/fp16, rank % 32 == 0, width % 128 == 0 -> 4, bf16, 320, 10240: passes.
+- Where it fires for us: every prefill step (M in the hundreds to thousands) and a
+  decode step at N >= 7 (M = 5 per request with MTP-4; N=6 is M=30, below 32).
+  Today sm80 takes the unfused path at every M > 16.
+- Conflict with the fork: main inserts `sm80 = ...is_device_capability_family(80)`
+  where the fork inserts the same line with `is_device_capability(80)`, and its
+  Triton branch where the fork's M <= 16 CuTe branch goes. Resolution (pre-flight):
+  main's line as is; the fork's branch first, its capability test written out
+  (exact 8.0, as measured 12-01), then main's branch. On the new base tokens 17-31
+  on SM8x stay on the unfused path (upstream's choice).
+- What it is worth here: by the PR's RTX 3080 numbers and our shapes, about 34
+  calls per prefill step (17 layers x 2 mixes on a PP rank) at ~0.05 us per token
+  saved on their shape (ours has 25 % more columns) -> <= 2 % of a prefill step,
+  < 1 % of an N=8 decode step, 0 at N <= 6. Not
+  measured on the 170HX. cuBLAS may pick another algorithm on SM80 than on SM86, so
+  "bitwise" is a claim to verify on our cards, not to assume.
+- How to take it: cherry-pick 943e6dd493 onto a feature branch (the conflict as
+  resolved above), tests/models/qwen4_exp/test_hc_ops.py in a side container, a
+  GPU-1 microbench unfused vs Triton at our shapes (M 16..8192: bitwise? crossover?),
+  then the serving arm. The kernel's first use JIT-compiles into runs/triton-cache.
+
+## 4. #72081: what retention 17280 gives today, and what the move takes away
+Upstream's reason: "Mamba prefill does not split chunks at periodic retention
+intervals and detached prefill checkpoints export at most one checkpoint per chunk.
+Supporting positive intervals for Mamba therefore gives misleading semantics" ->
+positive values are rejected for Mamba and hybrid models (startup ValueError in
+model_executor/models/config.py, again in KVCacheCoordinator and the offloading
+connector); 0 keeps the semantic checkpoints only, None is dense. The fork does not
+touch these files.
+Measured on prod (retention 17280, match unit 16; probes/retention-branch.sh, two
+runs with different nonces, same picture):
+    fill 40000 tokens (unique nonce)              cached 0
+    branch, diverges at 19008 (11 blocks, first)  cached 17280   <- one interval
+    branch, diverges at 17280 (on the boundary)   cached 0       <- the state is
+        there, but the block's hash covers the tokens after it, so a request that
+        turns away exactly there cannot use it
+    branch, diverges at 34560 (two intervals)     cached 17280   (same reason)
+    branch, diverges at 25920 / 20000             cached 17280
+    fill again (control)                          cached 39984
+The branch comes first after the fill, so the hit can only come from a checkpoint
+inside the fill: the periodic checkpoints of the interval exist and are reachable on
+this base. A request that branches inside a cached long prompt resumes at the last
+17280 boundary. (The first two probe designs let earlier branches feed later ones
+through their replay boundaries - order matters; the third is the clean one.)
+What 0 would change: a branch before the cached request's end would start from 0
+unless a semantic checkpoint sits there (a finished request's replay boundary, a
+shared-prefix junction, the latest decode boundary). It matters only for prompts
+longer than 17280 tokens that diverge from a cached sequence before its end (an
+edited document, a truncated history). The append-only turns (prefix hit 97-98 %)
+live on the replay boundary, which 0 keeps.
+At the move: (a) 0 = upstream default - rerun this probe on the candidate: the fill
+again must stay a full hit, the branches go to 0; (b) None = a state per 1728 block,
+finer than today for branches, price = state slots (read the kv cache group sizes
+of the boot); (c) carry the removed periodic retention in the fork - core cache
+code, not recommended. A and B can run in the base trial's diagnostic windows.
+
+## 5. #72084: text after a tool call is dropped in non-stream (confirmed on prod)
+Cause (stock code): `_events_to_delta` defers text that follows a tool event in the
+same batch (`self._deferred_content`), to be flushed into the next delta; a
+non-stream answer has no next delta, so `_single_pass_parse` returns without it.
+The PR adds `_take_trailing_content()` and appends it to the content (7 lines in
+vllm/parser/engine/parser_engine.py, which the fork does not touch), removes the
+per-parser workarounds in inkling/llama_json/plamo3 and adds tests.
+Prod (probes/trailing-text.sh, bodies forced with structured_outputs.regex):
+    json: text before only          non-stream 'Checking.'            stream 'Checking.'            ok
+    json: text after only           non-stream ''                     stream 'Done.'               DIFFERS
+    json: before + after            non-stream 'Checking.'            stream 'Checking. Done.'     DIFFERS
+    json: before + between + after  non-stream 'Checking.'            stream 'Checking. And also. Done.'
+    xml:  before + after            non-stream 'Checking.'            stream 'Checking. Done.'     DIFFERS
+    xml:  before + between + after  non-stream 'Checking.'            stream 'Checking. And also. Done.'
+    1 of 6 answers keep the text; the tool calls are intact in every answer (1 or 2).
+Share on the real traffic: unknown - it hits clients that send `stream: false` with
+tools; streaming clients are not affected.
+State of the PR: open, 1 commit 29fd7bafc7 (+90/-31, 9 files), opened 13:04Z, not a
+draft. `git apply --3way --check` of the whole commit onto the re-ported fork tree:
+all 9 files clean, tests/parser/engine/test_qwen3.py included.
+How to take it: cherry-pick onto a feature branch, red -> green with its own test and
+probes/trailing-text.sh (1/6 -> 6/6 live).
+
+## 6. Open PRs in the rig's lane (none merged, nothing to change today)
+- #72080 Split-K Triton HC down+SiLU for decode batches on SM8x (open, opened
+  11:08Z). The sibling of #71906 on the other half of the HC block: 1-64 tokens
+  (since 16:06Z capped at 32 on SM80 for K > 8192 - our K = 2560 x 4 = 10240).
+  RTX 3080: 1.3-1.6x per call on the 2560/320 shape (ours: hidden 2560,
+  hc_lowrank 320), +1.1 % end to end at 1 user, +3.8 % at 16. A CMP 170HX owner
+  posted kernel numbers in the thread (2560/320 at 150 W: cuBLAS 12.4/13.4 us vs
+  Triton 13.8/14.8 us at M=48/64, inside the old gate - what brought the cap).
+  Not bitwise (fp32 split-K sums, ~39 % of outputs 1 bf16 ulp off). The design is
+  in discussion (a single kernel with a grid-wide sync vs the two-kernel form).
+  Touches hyperconnection.py (fork file) and ops/hc.py. Wait for the merge.
+- #72073 [MRV2] overlay prompt_embeds for MTP and EAGLE drafters (17 files,
+  +610/-100; overlaps the fork's ngram/speculator.py and
+  target_dependent_ar/speculator.py). About API-level prompt_embeds and multimodal
+  inputs; our traffic is text tokens. The suites decide at the merge.
+- #72096 speculative kv_cache_dtype in hybrid block alignment (+47 in
+  platforms/interface.py): the hybrid alignment is our 1728-block path. Watch.
+- #72098 opt-in reserving KV blocks for running prefills at admission
+  (scheduler.py): off unless set.
+- #72092 dead code in models (130 files, -800): no fork-file overlap.
+- #72090 shared-expert add fused into HC under DP without EP (model.py): DP > 1
+  only. #72058 skip_drafts vote without DP coordination: DP only.
+- Parser wave, all open: #71989 literal `</parameter>` in values (updated 16:59Z,
+  2 commits +155/-14, CI unstable), #71944 CRLF in Qwen4 tool args (now a draft),
+  #71946 TokenIDScanner._recover_holdback_text trailing text. The fork's JSON fast
+  path needs a look against #71989 when it merges. #72075 is Gemma4 only.
+- #72049 ngram_gpu scan early exit + dynamic grid: open, unstable (rewrites what
+  the fork edits). #71947 PP intermediate tensor specs: has merge conflicts, the
+  author reworks - not imminent.
+- #71864 (skip full-block boundaries in _cache_partial_tail_block) CLOSED unmerged
+  13:37Z. #70958 (Mamba prefix-caching prefill stall with a draft model) and
+  #69899 (same-step CoW hazards) active, open.
+- Unchanged: #70254 (prefix-match-unit 16 -> ValueError for GDN), #72022 (sampler
+  keeps both tied leaders at top-p 0.5 - our kernel has the bug), #71326, #71835,
+  #63670, #67590, #71747.
+- Issues, not ours: #72074 (Qwen4-35B-A3B NVFP4 TP2 on sm_120, illegal memory
+  access in decode warmup), #72100 (DFlash ignores the draft's block_size - the
+  parked lane).
+
+## 7. Pre-flight onto main 281bfa5e31 (local, no go needed)
+Scratch worktree at 281bfa5e31, `git apply --3way` of patches/jump-increment-
+20261205.diff: 46 files clean, hyperconnection.py in conflict (section 3), resolved
+by hand; `uvx ruff@0.17.2 check` and `format --check` over the 47 files clean,
+py_compile clean. Result: the same 47 files as production, +5,563/-135 (production
++5,559: the fork's branch is four lines longer written as one condition). Patch:
+rebase-rc0/on-main-281bfa5e31-20261205.diff (sha 9bf945941364f68a). The next base
+is whatever commit tomorrow's nightly or the final is cut from; this resolves the
+one conflict known today.
+
+## 8. What can be done (the user's word)
+1. #72084 now: a feature branch with the PR's commit, red -> green, merged, one
+   restart. A correctness fix for a loss prod has today.
+2. #71906 in the same restart, after a GPU-1 microbench on our shapes (bitwise
+   against the unfused path, the crossover on the 170HX) - or skip it and let it
+   come with the base.
+3. At the base move (next nightly or the final): the yml loses
+   `prefix-cache-retention-interval: 17280` (#72081) - 0, or None if the probe and
+   the state slots favour it. The pre-flight is ready.
+4. #72080 after it merges: a decode item for the fork's own M <= 16 branch to
+   meet.
+
+## 9. Production at 17:12Z (20:12 MSK)
+vllm-jump-test:f8d35134 started 2026-12-05T16:10:59Z (19:10:59 MSK), restarts 0,
+health 200; jump/develop a5313cee17 in /root/src/vllm-jump/develop-next, clean;
+jump/on-main 28206625dd in next; jump/feat/parser-tool-key 1f133108b7; pool
+8,518,855 tokens (8.12x @ 1M); 0 Traceback/ERROR lines; tripwire OK (cow=0
+promote=0 tb=0 err=0, PLE 100 %), alerts 0. Requests since the boot not read
+(the log line pattern did not match).
+
+## 10. Added
+- scripts/probes/retention-branch.{py,sh}: where a branch off a cached long prompt
+  resumes (section 4); rerun at the base move with 0 and with None.
+- scripts/probes/trailing-text.{py,sh}: text around tool calls, non-stream against
+  stream (section 5); the red -> green check for #72084.

@@ -1,0 +1,193 @@
+# Text after a tool call in a non-stream answer: upstream PR #72084 taken into
+# production on 2026-12-05 (stop 17:59:57Z, serving 18:03:14Z = 20:59:57 and
+# 21:03:14 MSK). The user's "Го" went to offer 1 of sweep No.15
+# (runs/upstream-sweep-20261205b.txt).
+#
+# SUMMARY
+# Production = vllm-jump-test:f8d35134 + jump/develop acba59344a in
+# /root/src/vllm-jump/develop-next: the tree of 19:14 MSK (a5313cee17) plus
+# one merge (--no-ff) of jump/feat/parser-trailing-content a6a941ba10, which
+# is upstream PR #72084's commit 29fd7bafc7 cherry-picked as it is (9 files,
+# +90/-31, author kept). The overlay grew from 25 to 29 .py files
+# (parser/engine/parser_engine.py, inkling.py, llama_json.py, plamo3.py);
+# 55 files in all against the base, +5,649/-166.
+# Live after the switch: 6 of 6 forced answers keep the text around their
+# calls in non-stream (1 of 6 before); deep check 0 FAIL; 11 fixed bodies
+# alike in stream and non-stream; 119 of 120 answers to the hermes-style
+# prompt a complete call; KV pool, needle and greedy identity unchanged;
+# battery within -2.6..+4.2 % of the arm measured before the switch.
+# What it is worth on this model: nothing found so far. In 1,400 raw answers
+# to the hermes-style prompt (seven boots) and 160 raw answers to four tool
+# prompts (English and Russian, one and two steps; probes/trailing-share.sh)
+# the model never wrote text between or after its calls: it writes text
+# before a call (kept in both modes) and ends the turn with the call. The
+# loss was shown with forced outputs (regex). The change is upstream's fix,
+# taken early, so that a non-stream client reads the same text a streaming
+# one does; it costs nothing measurable.
+
+## 1. The defect
+ParserEngine._events_to_delta defers a text chunk that follows a tool event
+in the same batch (self._deferred_content) for the next delta; a non-stream
+answer is one _single_pass_parse with no next delta, so the text stayed in
+the buffer and was dropped. Text before the first call was never touched.
+Stock main has it too (the PR's own tests fail there); the fork does not
+touch parser_engine.py and inherits it.
+Found in sweep No.15 (the PR, opened 13:04Z) and confirmed on production
+with probes/trailing-text.sh (structured_outputs.regex forces the exact
+output; three runs, same picture):
+    json: text before only          non-stream 'Checking.'        stream 'Checking.'            ok
+    json: text after only           non-stream ''                 stream 'Done.'               DIFFERS
+    json: before + after            non-stream 'Checking.'        stream 'Checking. Done.'     DIFFERS
+    json: before + between + after  non-stream 'Checking.'        stream 'Checking. And also. Done.'
+    xml:  before + after            non-stream 'Checking.'        stream 'Checking. Done.'     DIFFERS
+    xml:  before + between + after  non-stream 'Checking.'        stream 'Checking. And also. Done.'
+    1 of 6 keep the text; the tool calls themselves intact in every answer.
+
+## 2. The fix (what was taken)
+The PR's commit whole, so that the merge upstream absorbs it line for line:
+  - vllm/parser/engine/parser_engine.py (+7): _take_trailing_content()
+    returns and clears the deferred text; _single_pass_parse appends it to
+    the content.
+  - vllm/parser/inkling.py (-27): its own copy of that flush, now in the
+    base class. llama_json.py (+6) and plamo3.py (+6): per-parser hooks on
+    _take_trailing_content (the output-end token; the unfinished marker).
+  - tests: test_qwen3.py +32 (the four placements, stream against
+    non-stream), test_llama_json.py +10, test_plamo3.py +26; the expectations
+    of test_response_template.py and test_step3p5_tool_parser.py changed
+    from "non-stream stops at the first call" to "as in streaming".
+The nine files are identical between our base f8d3513405 and the PR's
+merge-base 0905896b66, so the cherry-pick is exact; tests/parser/engine/
+test_qwen3.py is a fork file and merged by git (the PR's test goes at the
+end). Branch jump/feat/parser-trailing-content a6a941ba10 = a5313cee17 +
+the commit (git cherry-pick -x). Lint: ruff check and format clean on the
+nine files.
+
+## 3. Tests first, suites
+The PR's five test files on the production tree (a scratch worktree at
+a5313cee17 with those files taken from the branch) and on the branch, CPU
+containers beside the serving server (jump-test.sh):
+                                production tree    branch
+    passed                            340              347
+    failed                              7                0
+    errors (step3p5)                   26               26
+  the 7 red: test_non_streaming_keeps_text_around_tool_calls x4 (qwen3,
+  our engine), test_non_streaming_text_after_tool_call x2 (plamo3),
+  test_gemma4_response_template_preserves_content_after_tool_call.
+  The 26 errors are the step3p5 file's fixture: it wants the tokenizer of
+  stepfun-ai/Step-3.5-Flash, which is not in the offline HF cache - the
+  same on both trees, not a parser result.
+The fork's canaries on the branch: 111 passed.
+Suites (scripts/tree-suites.sh trailing1, A = develop-next at a5313cee17,
+B = the branch):
+    parser   2063 -> 2074 passed, the same 2 errors on both, 0 ids only on B
+    fork      271 ->  271 passed, 105 skipped, 0 ids only on B
+    TOTAL failing ids only on B: 0
+
+## 4. Before the switch: the battery, twice
+runs/nd/battery.sh = std_battery, sd_bench 1 4, sd_bench 8, with the
+request counters at both ends (their difference = the requests that
+finished while it ran).
+  First arm, 17:52:31Z: DISCARDED - the user sent a request by accident
+  while it ran (N=6 654 tok/s, code N=1 194.4, prose N=1 159.8 against
+  245.7 and 182.5 an hour earlier on the same boot).
+  Second arm, 17:55:48-17:58:27Z, load 0 at both ends, 163 requests = the
+  battery's own (see section 7).
+
+## 5. The switch (runs/jump-next/switch-20261205T175955Z.status)
+  17:41:46Z  branch a6a941ba10 (20:41 MSK)
+  17:59:53Z  gates read: suites 0, a before-arm exists
+  17:59:53Z  rollback made: branch jump/prod-tool-key-spellings-20261205
+             a5313cee17, worktree /root/src/vllm-jump/prod-toolkey2;
+             runs/nd/run-qwen38fn-jump.sh.before-trailing-content = the
+             launcher as it was with FORK pointing at that tree (sha
+             cc055fc806b52f80)
+  17:59:54Z  launcher installed with the new header (comment lines only;
+             sha 75f643d24cae79a5 -> 06763ba982315c82 = the repo copy)
+  17:59:55Z  jump/develop acba59344a (merge --no-ff; its tree equals the
+             branch's; 29 .py files under vllm/, 55 files in all,
+             +5,649/-166)
+  17:59:55Z  PREFLIGHT ok: develop-next (acba59344a), overlay 29 files;
+             fallback runs/nd/run-qwen38fn-jump.sh.before-trailing-content
+  17:59:57Z  stopped the serving container (20:59:57 MSK)
+  18:03:14Z  go: HTTP 200 after 197 s (21:03:14 MSK)
+  18:04:42Z  warm: PLE 47.68/47.68 GiB (100.0 %); SWITCHED in 287 s
+  boot       overlay 29 files of /root/src/vllm-jump/develop-next over
+             vllm-jump-test:f8d35134; GPU KV cache size 8,518,855 tokens;
+             restarts 0; 34 binds; 0 Traceback/ERROR lines
+
+## 6. After the switch (18:05-18:07Z)
+  probes/trailing-text.sh after   6/6, non-stream = stream, rc 0
+  sw-parser-20261205T180516Z.out:
+    deep check (api tools tools_more notools messages cache): 0 FAIL;
+      tools auto, non-stream: finish tool_calls, 1 call, content 42 chars
+    --compare against the old stack's file: the rows that differ are the
+      known boot noise (sampled lengths, Rome against Paris, timings);
+      tools_auto.content_chars 0 -> 42 (content now travels with the call)
+    parser-live: 11 of 11 fixed bodies, stream = non-stream
+    hermes-style, 120 answers: 119 parsed calls (66 Paris, 49 Rome in
+      fahrenheit, 3 Rome in celsius, 1 with no unit), 1 NO CALL
+    raw 200: 144 json+name, 42 xml, 14 json without a name (9 name-as-key,
+      1 {"tool": …})
+    decision point, cold: p(name) 0.961 (30 salts), as on the other boots
+
+## 7. Speed (the arms of section 4 and the same battery after the switch)
+  runs/nd/speed-trailing-before2-20261205T175548Z.out (a5313cee17, boot
+  16:10:59Z) and speed-trailing-after-20261205T180647Z.out (acba59344a,
+  boot 17:59:57Z), 18:06:47-18:09:29Z, load 0, 163 requests in both:
+                                        before        after
+    solo py / rust / edit / sql    173.0 215.6 230.3 356.2 -> 171.2 223.2 229.1 365.1 tok/s
+    battery acceptance / emitted   63.4 % 3.54   -> 64.6 % 3.59
+    N=6 aggregate (one wave)              657   -> 682 tok/s
+    cold 32k TTFT                 3.13 / 3.16 s  -> 3.16 / 3.18 s
+    needle 64k / greedy x2        found / same   -> found / same
+    sd_bench N=1 code/prose/str   247.5 183.8 285.0 -> 251.6 183.1 287.4 tok/s
+    sd_bench N=4 aggregate        513.2 468.3 964.2 -> 534.6 471.3 893.3 tok/s
+    sd_bench N=8 aggregate       1020.5 930.4 1428.9 -> 1013.9 924.6 1391.2 tok/s
+  -2.6..+4.2 %, either sign by lane; the battery sends no tools, so the
+  change is not on its lanes. The same boot's earlier arm (16:52Z, before
+  the sweep's probes): solo 170.4 222.1 227.8 362.6, N=6 719, N=8 971.7
+  922.4 1405.4.
+  The N=6 line is one six-request wave and not a level: four more waves on
+  the new stack at 18:16-18:18Z gave 649, 718, 747, 642 tok/s (wall
+  3.7/3.3/3.2/3.7 s) while the solo lanes stayed at 171.7-173.1 / 223.4-
+  224.2 / 229.1-229.8 / 353.9-354.7. Read N=8 for concurrency, as agreed.
+
+## 8. The share on natural output
+probes/trailing-share.sh after 40 (raw: the chat request rendered by the
+server's template, sampled through /v1/completions, no parser, 40 per
+prompt, temperature 0.7):
+    en, two steps   39 one call, 1 two or more; text before a call 2; between 0; after 0
+    ru, two steps   39 two or more calls;  text before a call 40; between 0; after 0
+    en, one step    40 one call;            before 0; between 0; after 0
+    ru, one step    40 one call;            before 0; between 0; after 0
+  and 0 of 1,400 raw answers to the hermes-style prompt of seven boots
+  (runs/jump-next/hermes-raw-*.json) have text after the last </tool_call>.
+  So on this model the lost case did not show in 1,560 natural answers: it
+  narrates before a call and stops at it. The fix matters for outputs that
+  do carry text between or after calls - forced ones do, and a model or a
+  prompt that narrates between calls would.
+  (A first version of the probe asked with tool_choice none through the
+  chat endpoint: 160 empty-of-markup answers in under a second - that
+  request drops the tools from the prompt; raw output needs /tokenize +
+  /v1/completions, as hermes-raw does.)
+
+## 9. Rollback (one command, never leaves the rig down)
+    cd /root/qwen38fn && setsid nohup bash runs/jump-next/scripts/switch-to.sh runs/nd/run-qwen38fn-jump.sh.before-trailing-content run-qwen38fn-jump.sh >/dev/null 2>&1 </dev/null &
+  = the same image with the tree a5313cee17 (worktree prod-toolkey2): the
+  tool-key rule with its spellings, without the non-stream text. One step
+  further back: runs/nd/run-qwen38fn-jump.sh.before-tool-key (no tool-key
+  rule), then before-f8d35134 (the previous base).
+
+## 10. Bookkeeping
+  launcher header (scripts/run-qwen38fn-jump.sh): the new bullet and the
+  rollback tree; installed on the rig before the switch, comment lines only.
+  patches/jump-increment-20261205.diff regenerated from git diff f8d3513405
+  acba59344a (sha d26776785b322c68, 55 files, +5,649/-166): applies with
+  --index on a pristine f8d3513405, the same 55 paths, all 55 blobs equal
+  to the rig's tree.
+  probes: trailing-text (the red -> green check of this change),
+  trailing-share (section 8), retention-branch (sweep No.15) - all three
+  in scripts/probes/ and installed in runs/jump-next/scripts/probes/.
+  README.md and README.ru.md: the production table, §2, §4, §6, the history.
+  Scratch: the red worktree and this change's files in runs/nd removed; the
+  two battery arms and the rollback launcher stay.

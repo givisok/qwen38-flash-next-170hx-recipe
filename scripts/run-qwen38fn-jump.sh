@@ -10,7 +10,7 @@
 #     jump/develop (the worktree /root/src/vllm-jump/next on jump/on-main
 #     until 17:03 MSK that day, kept for rollback), the fork re-ported onto
 #     that base
-#     (25 .py files, one bind each over the image's own package). Nine files
+#     (29 .py files, one bind each over the image's own package). Nine files
 #     of the old overlay are upstream's own by now (#66792's exact sampler,
 #     the small-M HC kernel and its support check, common/qsa_indexer.py);
 #     one is new (parser/qwen4.py).
@@ -58,16 +58,27 @@
 #     the spellings the model writes around such a body (the same evening):
 #     a > glued to the name, the canonical body nested under the key, and
 #     markup written into the call after the closed JSON object.
+#   - the parser keeps, in a non-stream answer, the text a model writes after
+#     a tool call and between two calls (since 2026-12-05, upstream PR #72084
+#     taken before its merge as jump/feat/parser-trailing-content,
+#     runs/parser-trailing-content-20261205.txt): the engine defers such text
+#     for the next delta, and a non-stream answer has no next delta, so it
+#     used to be dropped - streamed answers always had it. The fix is in the
+#     engine's single-pass parse; three parser files ride along (inkling,
+#     llama_json, plamo3: the same fix's per-parser hooks).
 #
 # All serve args live in configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml; this
 # script is only container plumbing and the env knobs that are not CLI args.
 #
-# Rollback (on the rig): runs/nd/run-qwen38fn-jump.sh.before-tool-key is this
-# launcher with the tree of the base move (FORK=/root/src/vllm-jump/next, no
-# tool-key rule); runs/nd/run-qwen38fn-jump.sh.before-f8d35134 is the launcher
-# as it was until 2026-12-05, with the image vllm-jump-test:70b67cf8 and the
-# worktree /root/src/vllm-jump/develop on jump/develop-70b67cf8 9031ecf54f.
-# All three trees and both images stay on the rig.
+# Rollback (on the rig): runs/nd/run-qwen38fn-jump.sh.before-trailing-content
+# is this launcher without that last change (FORK=/root/src/vllm-jump/
+# prod-toolkey2 on jump/prod-tool-key-spellings-20261205 a5313cee17);
+# runs/nd/run-qwen38fn-jump.sh.before-tool-key is this launcher with the tree
+# of the base move (FORK=/root/src/vllm-jump/next, no tool-key rule);
+# runs/nd/run-qwen38fn-jump.sh.before-f8d35134 is the launcher as it was
+# until 2026-12-05, with the image vllm-jump-test:70b67cf8 and the worktree
+# /root/src/vllm-jump/develop on jump/develop-70b67cf8 9031ecf54f.
+# All these trees and both images stay on the rig.
 # scripts/switch-to.sh <launcher> <fallback> swaps the two and never leaves
 # the rig down.
 set -euo pipefail
