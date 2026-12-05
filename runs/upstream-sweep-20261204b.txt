@@ -1,0 +1,153 @@
+# Sweep 2026-12-04, eleventh pass (sweep time 05:35-05:55 UTC = 08:35-08:55 MSK 12-04;
+# user: "Посмори че новое есть").
+# Nothing pulled, prod untouched (main 70b67cf805 + jump/develop 9031ecf54f = reader v2 +
+# #66792 exact sampler + #71642 CoW fix, 19 branches, 33 binds). Read-only: one
+# `git fetch --filter=blob:none` in the workstation blobless clone
+# (/home/givis/Projects/vllm/rebase-rc0/wt-base), one GitHub API pass, two CT101 reads
+# (state + post-boot check). No restart, no launch.
+#
+# ANSWER: Nothing to take. 22 commits since the tenth pass (main 1bb0da2fcf -> a3c49484e7);
+# exactly ONE of the fork's 64 files appears in the window (vllm/envs.py) and the change is
+# a comment-only hunk of #70919 - no conflict, nothing to carry. Release is still frozen:
+# v0.35.0rc0 = 6b013f5773, no rc1, no final; main is now 206 past the tag, so ~12-06 stays
+# the expectation and none of these commits enter that rebase unless cherry-picked.
+#
+# Also in the window: the nightly host-update moved the box onto 7.0.14-32-z2p-pve
+# (05:11:45 MSK reboot, GRUB default switched, old 31 kept, postboot marker present, guard
+# timer disarmed after confirmation, rc=0). Prod came back by itself; the known first-start
+# transient tripped the tripwire (tb=2, err=18) and self-healed in ~2.5 min (section 6).
+#
+# The three new items in our lane, all on the issue/PR side (nothing merged and usable):
+#   - TRAP, documented, not ours today: PR #71748 - Qwen4Exp (our model) cannot start with
+#     --attention-config '{"indexer_kv_dtype":"fp8"}' below SM89: the QSA indexer keeps its
+#     Q and compressed K as e4m3 and Triton has no fp8e4nv lowering on SM80/86, so the
+#     first compile dies (profile run or qwen4_exp_qsa_triton_warmup) with an error that
+#     never names the setting. Default "auto" resolves to bf16, and our serve config sets
+#     no indexer_kv_dtype -> we are correct today; do NOT set fp8 there on the rig. The PR
+#     only turns the crash into a clear ValueError; an fp8 indexer on Ampere is a larger
+#     follow-up (uint8 storage + in-kernel decode in all three QSA kernels).
+#   - CONFLICT WAVE on the horizon: PR #71659 [Model] Add Qwen4 MoE (open, 95 files). It
+#     builds qwen4_moe on top of Qwen4Exp and touches 7 of our fork's 64 files:
+#     nvidia/model.py, nvidia/mtp.py, nvidia/hyperconnection.py, nvidia/ops/hc.py,
+#     nvidia/ops/qsa_indexer.py, mamba/ops/causal_conv1d.py, tests/models/qwen4_exp/
+#     test_qsa_reference.py (plus qwen_gdn_linear_attn.py, gdn_attn.py, the FLA ops and
+#     rejection_sampler.py). Any rebase after it merges gets a real conflict - plan for it.
+#   - WATCH, exactly our config: RFC #71747 - deferred GDN state stores WITH prefix
+#     caching. The write-once/replay pathways (#61434 Triton, #69160 fused CUDA MTP) both
+#     still require prefix caching OFF, which is the one thing we cannot give up (~98 %
+#     hits); the RFC is the route that would make the GDN per-token state writes (and the
+#     1.7 MB/layer they write) go away for us. It is an RFC with no code yet.
+#
+# Two more new issues are inert at our geometry (section 4): #71726 (hybrid coordinator
+# per-request-per-step manager calls - our model has 2 KV groups, not tens) and #71763
+# (scheduler_reserve_full_isl over-admission - needs >=9 concurrent ~1M prompts at our
+# 8.5M-token pool; watch only).
+#
+## 1. Heads and counts
+- main at the sweep = a3c49484e7 (12-03 22:58:12 -06:00 = 12-04 04:58:12Z, "[ROCm][Perf]
+  Enable AITER fuse_qk_norm_rope_kvcache for Gemma4" #53918), 361 past the prod base
+  70b67cf805, 206 past the tag.
+- releases/v0.35.0 = 6b013f5773 unchanged (v0.35.0rc0, 12-01). No rc1, no final.
+- Tenth pass saw main 1bb0da2fcf (12-03 21:36:21Z); the window is +22 commits, 159 files,
+  +12,323/-993.
+- Prod: 9031ecf54f (19 branches, 33 binds), health 200, restarts 0, pool 8,513,909
+  (8.12x @ 1M), PLE 100 %.
+
+## 2. The 22 commits (1bb0da2fcf..a3c49484e7), by lane - none on a path the rig runs
+- ROCm x11: #71149 indexer gather despecialization (per-chunk sizes), #71677 DSv4.1 mono
+  K2(l)+K1(l+1) TP4, #67685 Inkling 2 on ROCm, #69090 gfx942 sparse MLA decode one
+  workgroup per 32 heads, #69142 wvSplitK packed bf16 dot on gfx950, #71525 DSv4.1
+  MHCPostOp for the DSpark draft, #71560 DSv4.1 SWA decode metadata gfx950, #62530 ROCm
+  10.1 CI image torch 2.14, #69378 AITER FA extend metadata without a host sync, #60358
+  HiSparse on ROCm, #53918 Gemma4 AITER fuse_qk_norm_rope_kvcache.
+- Spec decode x1: #67300 hierarchical LM head for drafters (section 3).
+- PP x1: #70919 sampled-token broadcast on copy engines (section 3.1).
+- KV connector x2: #68262 Mooncake save length vs spec-decode drafts, #70788 FlexKV to the
+  current connector API - no connector on the rig.
+- Model x2: #71335 InternVL mm_device_do_normalize, #71316 Nemotron Shortcut ragged MTP
+  verify without GPU syncs (watch item, merged - section 3.4).
+- XPU x1: #61310 FP8/W4A16 MoE LoRA hooks.
+- Rust frontend x1: #69539 stream KV cache events over gRPC.
+- Recipes x2: #71737 Qwen4-35B-A3B, #71741 Qwen4-35B-A3B FP8 on M890 - docs; family news
+  (a smaller sibling of our 180B-A6B), nothing to run.
+- Governance x1: #71683 committer for AMD.
+
+## 3. What the three interesting commits mean here
+### 3.1 #70919 PP broadcast on copy engines - INERT on this rig
+It moves the last PP stage's per-step broadcasts (sampled and draft tokens) from NCCL
+kernels to the copy-engine transport, so the non-last stages' SMs stop being poked by a
+tiny collective every step. But the transport it rides on is the one that says, in our own
+prod boot log:
+  "PP transport: NCCL (PP copy engines are not usable: RuntimeError('PP GPUs are not all
+   directly connected'))"
+so the rig's broadcasts stay NCCL and the new path never executes (NCCL_P2P_DISABLE=1,
+and the A100 is not directly connected to both CMPs). If the offered P2P work ever drops
+NCCL_P2P_DISABLE and the transport flips, re-read #70919 and #71295 (open: post the
+sampled-token receive when it is consumed) before measuring.
+### 3.2 #67300 hierarchical LM head - not our MTP
+New vllm/model_executor/layers/hierarchical_lm_head.py (138 lines) plus a rework of
+gemma4_mtp.py and nemotron_h_mtp.py: a two-level draft head (cluster map -> in-cluster
+logits). It needs a model checkpoint that ships the cluster structure; our MTP draft head
+already runs a packed W4A16 head (VLLM_MTP_DRAFT_HEAD_PATH, fork), which is the lever we
+have. No action.
+### 3.3 HiSparse on ROCm - not on our path
+Our base has no qwen4_exp qsa_hisparse.py (checked at 70b67cf805); HiSparse for the family
+arrives only with the open #71659. Inert.
+### 3.4 #71316 merged - remove from the watch list
+Nemotron Shortcut only; the GPU-sync removal technique is model-local. Watch item closed.
+
+## 4. New GitHub items in our lanes (all open; none merged)
+- #71748 PR [Bugfix][Qwen4Exp] Reject the FP8 QSA indexer cache below SM89 -> the trap in
+  the ANSWER; we do not set indexer_kv_dtype, default auto = bf16. Do not set fp8.
+- #71659 PR [Model] Add Qwen4 MoE -> conflict wave; 7 of our 64 files.
+- #71747 RFC deferred GDN state stores with prefix caching -> the only route to the
+  write-once/replay GDN saving while we keep prefix caching; watch.
+- #71726 [Performance] HybridKVCacheCoordinator calls every group's manager per request
+  per step -> the pain case is "tens of Mamba align groups" (TPU model). Ours: the boot
+  log says "kv cache group sizes (1728, 1728, 1728, 1728, 8, 1728)" = 6 groups (five
+  1728-token pages + the QSA indexer ring at 8), so the cost is ~6 manager calls per
+  request per step, not tens - not a lever at this count, but re-check if the group count
+  grows. Also notes MambaManager._get_num_evictable_blocks sums a list that is always
+  [null]*k+[state]; tiny either way.
+- #71763 [Bug] scheduler_reserve_full_isl (default ON) admits long prompts past the KV
+  cache with chunked prefill -> one is preempted mid-prefill and recomputed. Our exposure
+  needs >=9 concurrent ~1M-token prompts at the 8.5M pool; consequence is a TTFT hit, not
+  wrong output. Watch for the fix when it appears.
+- Inert here: #71725 (partial hash hits with DCP - DCP=1), #71740 (synchronous hybrid KV
+  load failures - KV connector path, none here), #71487 (batch-invariant matmul on A100 -
+  we do not run batch-invariant), #71066 (packed KV cache drops SW layers - we run fp8,
+  not packed), #71327 (CPU split-KV greedy on a prefix hit - CPU backend), #71760/#71737
+  (Qwen4-35B-A3B recipes), #71193 (per-group attention backends RFC - not merged).
+- Watch status in the window: #71685 NIXL PP mamba still OPEN (updated 05:16Z), #71295 PP
+  sampled-token receive still OPEN (04:04Z), #71144 NCCL hand-off behind PPTransport still
+  OPEN (03:14Z), #69042 logprob-drift eval still OPEN (03:44Z). #71553/#71544, #71605,
+  #71617, #69160, #71326, #70254, #71511/#71482, #66464/#66941, #65630, #70730, #71075,
+  SoloSpec #71379/#71382/#71391: no updates in the window.
+
+## 5. Overlap with the fork
+64 fork files (patches/jump-increment-20261129.diff, base 70b67cf805..9031ecf54f) vs the
+159 files changed upstream: ONE, vllm/envs.py, and the window's only hunk there is
+#70919's comment text (the VLLM_PP_TRANSPORT docstring) - different location from the
+fork's VLLM_MTP_DRAFT_HEAD_PATH / VLLM_QWEN4EXP_PP_INT8_HOP / VLLM_PARSER_SKIP_WITHOUT_
+TOOLS entries. No conflict, nothing to take.
+
+## 6. Environment in the window: the first real host-update kernel change
+- host-update.timer ran 04:35:11 MSK: rc=0, 5 packages (pve-cluster etc.), staged the
+  self-built 7.0.14-32-z2p-pve (patches 9901/9902), reboot 05:10-05:11:45, GRUB default
+  now 32-z2p, old 31-z2p kept in the menu, stock 31/32 in the menu.
+- kernel-trial-guard is a dead-man's switch (20 min after boot: no confirmation marker ->
+  hide the trial kernel and reboot back). Status now: marker PRESENT, timer disabled/
+  inactive = the postboot step confirmed the boot and disarmed the guard, as designed.
+- Prod: CT101 up 05:13:08 MSK, container started 05:13:12 (unless-stopped), the first
+  worker init hit the known transient ("AssertionError: DP adjusted local rank ... out of
+  bounds", WorkerProc failed to start) - tripwire flagged tb=2 err=18 at 05:28 MSK, the
+  engine came up on retry (02:15:45Z), HTTP 200 at 02:17:40Z, PLE re-warmed by autowarm
+  to 47.68/47.68 GiB (100 %) in 52.1 s. Pool 8,513,909 unchanged, restarts 0; tripwire OK
+  at every check since (03:28, 04:29, 05:29Z); A100 power limit still 250 W (it held
+  across this reboot - no re-apply needed).
+
+## 7. Verdict
+Nothing to take. One lever documented as forbidden (#71748's fp8 indexer on SM80), one
+future conflict wave recorded (#71659), three watches added (#71747 our config; #71726 and
+#71763 inert at our geometry but worth the fix). Rebase target unchanged: the v0.35.0
+final, ~12-06.

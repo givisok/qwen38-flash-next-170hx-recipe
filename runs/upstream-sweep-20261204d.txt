@@ -1,0 +1,136 @@
+# Sweep 2026-12-04, thirteenth pass (sweep time 17:00-17:10 UTC = 20:00-20:10 MSK 12-04;
+# user: "Посмотри че там новое что то вышло ?").
+# Nothing pulled, prod untouched (main 70b67cf805 + jump/develop 9031ecf54f = reader v2 +
+# #66792 exact sampler + #71642 CoW fix, 19 branches, 33 binds). Read-only: one
+# `git fetch --filter=blob:none` in the workstation blobless clone
+# (/home/givis/Projects/vllm/rebase-rc0/wt-base), one tag fetch (v0.35.0rc1), one GitHub API
+# pass, one CT101 read. No restart, no launch.
+#
+# ANSWER: The release MOVED - v0.35.0rc1 is out (951ff5a891, 12-04 15:29:24Z), the first
+# release commit since rc0 on 12-01: +11 cherry-picks over rc0, 97 files, ZERO overlap with
+# the fork's 64 -> the rebase target is now the rc1-based final, still expected ~12-06.
+# Main moved a3c49484e7 -> 3a3294feba -> 2ade0107f1: +22 commits in this window (199 files,
+# +8,959/-3,058); main is 418 past the prod base and 263 past rc0/rc1. Three of the fork's
+# 64 files appear (block_pool.py, scheduler.py, model_runner.py) - all from ONE merge,
+# #70994, and all in different regions -> clean; #70994 is main-only and is NOT in rc1, so
+# the final rebase does not carry it unless rc2 picks it up.
+#
+# The one headline merge for us: #70994 [Core][Mamba] Normalize Mamba block-slot semantics
+# with detached prefill checkpoints (merged 15:10Z, 35 files, +2,010/-868). It moves interior
+# prefill checkpoints into detached KVCacheBlocks planned by the scheduler
+# (SchedulerOutput.mamba_prefill_checkpoints), enforces the strict
+# req_to_blocks[i] = (iB,(i+1)B] invariant, deletes
+# BlockPool.cache_partial_block(replace_existing_hashes=True), MambaManager._checkpoints,
+# _req_chunk_ranges and _refine_block_mask, and drops the tail chunk split. It closes
+# #70425 (a Mamba prefill checkpoint exported into a relocated speculative block at
+# retention 0 with MTP/EAGLE when a chunk spans 2..k+1 Mamba blocks) - a path our solo
+# prefill shape exercises (a 6,912-token chunk = 4 blocks with MTP k=4), but the issue
+# reports no wrong output: the block is private and rewritten before it is read. Our base
+# predates the fix, so the latent bookkeeping bug stays in prod and in the final unless a
+# targeted fix is cherry-picked; no observed symptom, no action.
+#
+# Also merged in the window: #71748 (our documented fp8-QSA-indexer trap) as a 7-line guard
+# in qsa_indexer.py - indexer_kv_dtype='fp8' below SM89 now raises ValueError at startup;
+# our serve config sets no indexer_kv_dtype (default auto=bf16), so nothing changes. #68801
+# widens the fused MoE top-k CUDA kernel to any expert count up to 512 (GPU-side; our step
+# is host-bound). #70427 INT4 per-token-head KV keeps zero (we run fp8 KV, inert); #70073
+# CPU-offload refactor, #64371 NIXL hooks (no connector here); #69645 byog 1/9; #69478
+# Gemma4 slot models; #71439 LoRA MoE cleanup; #62886 CPU Zen; #70015 Python 3.11; #71734
+# Cohere; #71234 Anthropic; #71868 flashinfer 0.7.6.post1; #71799 Rust; ROCm #71892/#71581/
+# #65716/#71854; CI #54478/#71764; recipe #71760 (Qwen4-35B-A3B DGX Spark, family news).
+#
+# New open items in our lane (none merged):
+#   - #71906 [Perf][Qwen4Exp] Triton HC up+gate-mix on SM8x from 32 tokens - the only new
+#     candidate: the fused kernel is bitwise equal to cuBLAS+hc_gate_mix, 1.22x at M=32 to
+#     1.6x at M=8192 in the microbench, +2.0 % c64 and -2.1 % TTFT 8K end to end on 2x3080.
+#     It is a 9-line branch in nvidia/hyperconnection.py (a fork file), open, and our step
+#     is host-bound with decode batches usually below 32 - take only as a measured trial if
+#     it merges, not now.
+#   - #70958 [Bugfix][Core] Mamba prefix-caching prefill stall with a draft_model - trigger
+#     needs max_num_batched_tokens - draft_slots < block_size <= max_num_scheduled_tokens;
+#     ours is 8,192 - slots vs block 1,728, so the condition is false; inert. (Its related
+#     draft #63670 removes the align-mode split entirely - watch that one.)
+#   - #69899 [Bugfix][Core] same-step CoW hazards (chained copies, silent copying of
+#     uncomputed KV) - DCP8 Kimi K3 report; our config shares prefixes across concurrent
+#     requests, but DCP=1 and no chained-copy assert or traceback has ever appeared in prod;
+#     watch the fix.
+#   - #70743 Mamba allocation predictor with an external connector hit - connector-only,
+#     inert. #67590 RecoverSSM for Qwen GDN alongside KDA - watch. #69820 created_cache_tokens
+#     is 0 on a cold request for hybrid + --prefix-match-unit (a metric only). #69176
+#     top_k_per_row_decode strided logits - not our exact sampler kernel. #71326 adaptive
+#     verification for Qwen3.8-Flash-Next still open. #71659/#71747/#71763/#71864/#71835
+#     unchanged (all still open).
+#
+## 1. Heads and counts
+- main at the sweep = 2ade0107f1 (12-04 17:00:33Z, "[Bugfix][Anthropic] Isolate multimodal
+  cache for token counting" #71234), 418 past the prod base 70b67cf805, 263 past rc0/rc1.
+- releases/v0.35.0: rc0 6b013f5773 (12-01) -> **rc1 951ff5a891 (12-04 15:29:24Z)**, 11
+  commits, 97 files, no overlap with the fork's 64. Final expected ~12-06.
+- Twelfth pass saw main 3a3294feba (12:58:54Z); this window is +22 commits, 199 files,
+  +8,959/-3,058.
+- Prod: 9031ecf54f (19 branches, 33 binds), health 200, restarts 0, 0 tracebacks since the
+  12:27:30Z restore, pool 8,513,909 (8.12x @ 1M), PLE 100 %, tripwire OK at 16:44:39Z
+  (period tb=0 err=0; total tb=3 is the 12:27 SIGTERM shutdown traceback).
+
+## 2. v0.35.0rc1 (951ff5a891, +11 over rc0)
+#62886 CPU Zen int8 MoE slack, #70015 Python 3.11 Responses imports, #71368 NIXL Mamba
+checkpoint backoff opt-in (connector only), #71358 Transformers-backend tracing, #71357
+ROCm hipccl include, #71130 CI from the repo root, #71120 Transformers 5.25.1, #70930 KV
+offload metrics, #70345 Transformers quantized converter splits, #69317 KVCR metric, #61276
+Transformers-backend output head. All small; none on our paths; #70994 and #71748 are NOT
+in it (both merged after the cut).
+
+## 3. The 22 main commits (3a3294feba..2ade0107f1), by lane
+- Mamba/core: #70994 (section 4), #70073 KV-offload CPU refactor, #64371 NIXL checkpoint
+  hooks, #69645 byog 1/9 execution contracts.
+- Kernels: #68801 fused MoE top-k up to 512 experts, #71868 flashinfer 0.7.6.post1.
+- Models/LoRA: #69478 Gemma4 slot decision models, #71439 LoRA MoE cleanup, #62886 CPU Zen.
+- Quantization: #70427 INT4 per-token-head KV zero, #71748 Qwen4Exp fp8 QSA guard.
+- Frontend/Rust: #71234 Anthropic token counting, #71734 Cohere base64 embeddings, #70015
+  Python 3.11, #71799 Rust delimiters.
+- ROCm: #71892 CI, #71581 DSv4.1 DSpark KV, #65716 gfx1250, #71854 CI.
+- CI/CPU/XPU: #54478 CPU wheel per-ISA _C, #71764 XPU CI; recipe #71760.
+
+## 4. #70994: what it changes and why it is clean for us
+- Semantics: req_to_blocks[i] strictly covers (iB,(i+1)B]; interior prefill checkpoints go
+  to detached blocks allocated by MambaManager.prepare_prefill_checkpoint, drained through
+  KVCacheManager.take_mamba_prefill_checkpoints() into SchedulerOutput.mamba_prefill_
+  checkpoints; the worker gets sparse row_idx -> (offset, block_id) dicts; no tail chunk
+  split; _checkpoints/_req_chunk_ranges/_refine_block_mask and replace_existing_hashes are
+  gone.
+- It fixes #70425 by construction: with MTP/EAGLE (k speculative blocks), retention 0 and a
+  chunk spanning 2..k+1 Mamba blocks, the checkpoint column used to be a previous step's
+  speculative scratch column; allocate_new_blocks relocated it and the worker's append-only
+  table wrote the checkpoint into a block the manager held at a later column. Our solo
+  prefill shape (max-num-batched-tokens 8,192 / block 1,728 = a 6,912-token chunk = 4
+  blocks, k=4) exercises that range today; the issue reports no wrong output (private
+  block, rewritten before read) and our gates agree.
+- Overlap with the fork: block_pool.py fork hunk at base 261 vs #70994 at cache_partial_block
+  (463+); scheduler.py fork hunks at 445/646/807/846/1019/1331/1402/1649 vs #70994 at
+  616-635 (checkpoint_position), 651+ (tail_boundary), 1771+ (take_mamba_prefill_
+  checkpoints), 3404 (docstring), 3765 (call site) - the FN12 hunk at 646-651 shares only
+  the context line `end = aligned_end`, which #70994 does not change; model_runner.py fork
+  hunks at 90/510/1070 vs #70994 at 54 (import) and ~1690 (align_mamba_prefill_checkpoints).
+  Expected clean apply; #70994 also removes replace_existing_hashes, which the fork's
+  block_pool hash-promote tolerance never calls directly, so nothing to port.
+
+## 5. Other merges
+- #71748: the fp8-QSA-indexer trap we documented on 12-04 now cannot be armed - the guard
+  raises ValueError below SM89; default auto=bf16, our config unchanged.
+- #68801: fused topk_softmax kernel for any expert count up to 512 (csrc/moe); GPU-side.
+- #70427: INT4 per-token-head KV keeps zero (we run fp8 KV). #70073/#64371: connectors
+  (none here). #69645: byog contracts. #69478/#71439/#62886/#70015/#71734/#71234: models,
+  LoRA, CPU, frontend. #71868: flashinfer bump. #71892/#71581/#65716/#71854: ROCm/CI.
+  #71760: Qwen4-35B-A3B DGX Spark recipe (merged; family news only).
+
+## 6. Prod since the 12:27Z restore
+- health 200, container started 12:27:30Z, restarts 0, prod code 9031ecf54f, 33 binds,
+  0 Traceback/WorkerProc failed since start, pool 8,513,909, PLE 100 %.
+- Tripwire OK at 16:44:39Z: period tb=0 err=0; the total tb=3 / err=18 is the 12:27 SIGTERM
+  shutdown traceback of the old instance, not a start failure.
+
+## 7. Verdict
+Nothing to take. The news is the release: v0.35.0rc1 out, zero fork-file overlap -> the
+rebase onto the final stays clean; #70994/#71748/#68801 merged on main but not in the
+release; the only new candidate is #71906 (bitwise-equal SM8x HC kernel, open). No rig
+action.

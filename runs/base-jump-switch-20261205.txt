@@ -1,0 +1,160 @@
+# Base move onto main f8d35134: the production switch, 2026-12-05
+#
+# Prod: vllm-jump-test:f8d35134 + jump/on-main 28206625dd (worktree
+# /root/src/vllm-jump/next) since 15:59 MSK (12:59:00Z). Switched by
+# scripts/switch-to.sh in one window of 289 s. What was tested before the
+# switch: runs/base-jump-next-20261205.txt (the port, the CPU suites, the GPU
+# tests, the trial, two diagnostic windows). This file: the switch, the
+# parser on the new production, the branch rebuild. Times UTC; MSK = UTC + 3.
+
+## State
+  before    vllm-jump-test:70b67cf8 + jump/develop 9031ecf54f, up since
+            12:13:31Z, HTTP 200
+  stop      12:55:43Z (15:55:43 MSK)
+  serving   12:59:00Z (15:59:00 MSK): HTTP 200 196 s after the stop
+  warm      13:00:31Z: PLE 47.68/47.68 GiB (100.0 %)
+  verdict   runs/jump-next/switch-20261205T125542Z.status:
+            "SWITCHED to run-qwen38fn-jump.sh in 289 s"
+  boot      overlay 25 files of /root/src/vllm-jump/next over
+            vllm-jump-test:f8d35134; GPU KV cache size 8,518,855 tokens
+            (8.12x at 1M; the old stack: 8,513,909); restarts 0, policy
+            unless-stopped, 30 binds; 0 Traceback/ERROR lines in the boot log,
+            24 WARNING lines (the trial boot's classes); ple-autowarm.service
+            active and warm
+  KV pool   the trial's first boot of this image gave 8,279,793; the two
+            boots since (12:08Z, 12:55Z) give 8,518,855. The Triton cache of
+            the new base was cold on the first boot - the likely reason
+            (the pool is sized after the profiling run), not verified.
+
+## The launcher
+  /root/qwen38fn/run-qwen38fn-jump.sh is the git-derived overlay (every .py
+  the fork changes under vllm/ against BASE; since 2026-12-05) with the
+  defaults BASE=f8d35134050854e7f3fabae9d16a070d98132e05,
+  IMAGE=vllm-jump-test:f8d35134, FORK=/root/src/vllm-jump/next. Installed
+  from scripts/run-qwen38fn-jump.sh of this repo (sha256 0fc4b545...).
+  Rollback: /root/qwen38fn/runs/nd/run-qwen38fn-jump.sh.before-f8d35134 is
+  the launcher as it was until the switch (sha256 15ad0bcb...): the image
+  vllm-jump-test:70b67cf8 and the worktree /root/src/vllm-jump/develop, both
+  kept on the rig.
+  scripts/switch-to.sh <launcher> <fallback launcher> (paths under
+  /root/qwen38fn) replaced switch-stack.sh, which knew two fixed launcher
+  names of 2026-11-29. Before the stop it reads the first launcher's defaults
+  and checks what the launcher checks after it (image on the rig, tree clean,
+  tree descends from its base, overlay not empty). Then docker stop, launch,
+  /v1/models polled until 200 (a container that stopped running ends the wait
+  a minute later), PLE warm, and the boot marks (overlay line, KV cache size,
+  container state) into the status file. A stack that does not serve is
+  replaced by the fallback the same way; a kill after the stop puts the
+  fallback back too. Verdict: runs/jump-next/switch-<stamp>.status.
+  25 overlay files against 33 binds before: 9 are upstream's own on this base
+  (the six sampler files of #66792, the #70750 kernel file and its support
+  check, common/qsa_indexer.py of #58449), 1 is new (parser/qwen4.py).
+
+## The parser on the new production (13:00:58-13:04:51Z, boot of 12:55:44Z)
+  scripts/sw-parser.sh; runs/jump-next/sw-parser-20261205T130058Z.out
+  - Fixed raw bodies, regex-forced through the live parser, 8 bodies x
+    stream/non-stream: IDENTICAL to the old stack's verdicts
+    (parser-live-prod.out of 12:04Z). canonical json, the "parameters" key
+    and xml -> one get_weather call; the name as the key, bare args, args
+    only, an unoffered name, nameless -> dropped (finish stop, no call, empty
+    content).
+  - Temperature 0 (the deep check's tools_more): 4/4 calls byte-identical to
+    the old stack's (Berlin fahrenheit, Tokyo + Lima, Санкт-Петербург,
+    Madrid). notools: the markup kept verbatim, identical. /v1/messages
+    non-stream and stream PASS. api PASS.
+  - The plain ask, sampled 60x (probes/plainask-probe.sh): 60/60
+    get_weather(Paris), parsed. The deep check's single auto answer chose
+    search_docs instead (its tools_auto FAIL, one sample): at the tool-name
+    token of that prompt the target has p(get)=0.906 and p(search)=0.026
+    (top-20 before sampling) - the model's own tail, not the parser's.
+  - The hermes-style turn (an earlier assistant turn written as JSON, "format
+    tool calls exactly as in the earlier turn"), server default sampling:
+      through the parser, 120 answers: 72 parsed, 48 NO CALL (40 %), content ''
+      raw, 200 continuations: 149 {"name": ...}, 49 {"get_weather": {...}}
+        (the name as the key: 24.5 %), 1 xml, 1 other
+    the old stack: 0/240 without a call, 10/200 raw (5 %, two boots); the
+    new base's earlier boots: 40 % (11:45Z) and 9 % (12:08Z) raw.
+
+## The deciding token is a knife-edge of the model, not of the stack
+  probes/pname-series.sh: the hermes-style prompt (462 tokens) + `<tool_call>
+  {"` - the next token 'name' opens the canonical body, 'get' the name-as-key
+  one - p('name') against p('get'):
+                        decode path          prefill path, cold          the same salt again
+                        (greedy path, pos 3) (30 salts, one vector each)  (464 of 465 cached *)
+    old stack, 12:13Z     0.956 / 0.037       0.348 / 0.649               0.245 / 0.753
+      (0.956 in three boots of 2026-12-05)
+    new stack, 12:08Z     0.845 / 0.147       -                           -
+    new stack, 12:55Z     0.589 / 0.405       0.961 / 0.029               0.938 / 0.053
+  - Cold recomputations of one prompt are bit-identical within a boot (30/30
+    on both stacks; 10/10 fresh salts in the repeats). What the token gets
+    depends on HOW the context is computed: 465 rows in one prefill, one row
+    after 464 cached tokens (a repeated cache_salt; the fork's
+    prefix-match-unit 16 keeps the partial block; the 464 is the server's
+    own cached_tokens, measured on the new stack), or the decode steps with
+    MTP drafts. On the
+    old stack alone the paths give 0.35 and 0.96 for the same position.
+  - So "production is stable at 0.956" was one path's value, and the new
+    base's 0.845 and 0.589 are where its decode path landed in two boots.
+    The share of the name-as-key spelling a boot produces is not a quality
+    signal of the stack (temperature-0 outputs and teacher-forced logprobs
+    are: identical, and code better); it is what a user sees on this kind of
+    prompt, and the parser drops that spelling on both stacks. At
+    temperature 0 the call is parsed (greedy takes 'name').
+  Not done: a boot without speculative decoding (single-row decode against
+    the MTP verify rows; the config exists:
+    configs/jump-1m-fp8-ssmbf16-nospec-diag.yml).
+
+## The prefix cache on this boot (the deep check's cache section)
+  identical resend: 45,616 of 45,629 cached (TTFT 3.21 s cold, 0.21 s);
+  +3k head: 49,904 of 49,910; +3k tail at the OLDER prompt end: 45,616 of
+  49,919 cached - the whole earlier prompt, no fallback to the retention
+  checkpoint in this run (the trial's boot fell back in 3 of 6).
+
+## The branch rebuild (git flow), 13:06-13:11Z
+  In a scratch worktree; the prod-bound worktrees were not touched.
+    git rebase --rebase-merges --empty=drop --onto jump/base-next jump/base
+  on the old jump/develop: 100 todo steps, 7 conflict stops -
+    pp-int8-hop, pick        model.py: the import line (both imports)
+    ngram-mtp, pick          tests/.../test_mtp.py: main's header + asyncio
+    merge pp-int8-hop        envs.py x2, model.py (features add at one spot)
+    merge no-tools           envs.py x2
+    marlin-moe-order, 2 picks  marlin_moe.py: the TYPE_CHECKING import beside
+                             the fork's block; the try/except of the Triton kernel
+    hc-small-m-sm80, pick    hyperconnection.py x3 (the tested dispatch),
+                             ops/hc.py (upstream's: the fork's copy was
+                             byte-identical)
+  Each file was taken from the tested increment commit (0ccfc92f14) where no
+  later commit touches it, resolved by hand otherwise
+  (scripts/rebase-state.sh shows the hunks and those later commits,
+  scripts/rebase-step.sh <file>=ref|base|done resolves and goes on).
+  Result: 46 commits
+  (19 merges) above f8d35134, and a tree ONE line from the tested increment
+  (torch.accelerator in the tiefix warm-up, TID251) - the one-shot port and
+  the replay agree. Two features are main's own now and dropped out of the
+  replay: sampler-exact (#66792) and qsa-draft-meta (#58449).
+  The adaptations went onto their feature branches and were merged:
+    jump/feat/qsa-tiefix       + TID251, + the tests on the device
+    jump/feat/hc-small-m-sm80  + the dispatch test
+    jump/feat/qwen4-parser     new: Qwen4Parser on this fork's qwen3_config
+  jump/develop 0a702de3e1: 54 commits / 22 merges above jump/base-next, tree
+  IDENTICAL to production's (jump/on-main 28206625dd). Nothing here needed a
+  new test run: it is the tree the suites, the trial and the parser check
+  ran on.
+  The fork repo on CT 101 now:
+    jump/base-next = f8d35134        jump/base = 70b67cf805 (kept)
+    jump/on-main   28206625dd   /root/src/vllm-jump/next         PRODUCTION
+    jump/develop   0a702de3e1   /root/src/vllm-jump/develop-next  same tree
+    jump/develop-70b67cf8 9031ecf54f  /root/src/vllm-jump/develop  rollback
+    jump/feat/*: 17 on the new base + qwen4-parser; qsa-draft-meta and
+    sampler-exact stay on the old line (absorbed by main), their worktrees
+    as they were. The 8 feature worktrees were removed and re-created at the
+    same paths (all clean before).
+
+## Verdict
+  The switch is done and clean. Rollback is one command, no editing:
+    pct exec 101 -- bash -c 'setsid nohup bash /root/qwen38fn/runs/jump-next/scripts/switch-to.sh runs/nd/run-qwen38fn-jump.sh.before-f8d35134 run-qwen38fn-jump.sh >/dev/null 2>&1 </dev/null &'
+  Open, on the user's word: a parser rule that recovers {"<tool>": {...}}
+  bodies (the hermes-style no-call share of a boot would then be 0 on any
+  base); a boot without speculative decoding for the decode/prefill gap at
+  the deciding token; deleting the two absorbed feature branches; the prod
+  tag and the commit of this repo.

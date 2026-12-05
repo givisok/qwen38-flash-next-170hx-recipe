@@ -1,0 +1,349 @@
+# Base move onto main f8d3513405 (nightly of 2026-12-05): the fork re-ported
+# and tested against the production stack BEFORE the switch. Production moved
+# onto this base on 2026-12-05 at 12:59:00Z - the switch, the parser on the
+# new production and the branch rebuild are in
+# runs/base-jump-switch-20261205.txt. This file is the testing.
+# One run of scripts/base-trial.sh (CPU suites beside the server, then the
+# server-down trial) and two diagnostic windows with scripts/diag-window.sh
+# and scripts/diag2-window.sh, 2026-12-05 09:35:50Z - 12:18:32Z. The serving
+# stack was down three times: 58 min, 10 min, 8.5 min; back each time
+# (RESTORED 200, PLE 100 %). Pre-flight and the conflict work:
+# runs/upstream-sweep-20261205a.txt (Addendum).
+#
+# Why this base: the user wants the fork to stay close to main («не так
+# отстанем от main», 12-05) and solve the conflicts early, tests only; f8d35134
+# is the newest main commit that has an official nightly image. What came with
+# it: #71659 (Qwen4 MoE: shared Qwen4Exp code rewritten, shared expert on an
+# aux stream with an fp32 combine, top-k buffers 2052 -> 512 wide), #71999,
+# #70919 (PP sampled-token broadcast on copy engines), #70994, #65510, #66927.
+#
+# Arms: base = nextbase-20261205T085133Z (prod: vllm-jump-test:70b67cf8 +
+# jump/develop 9031ecf54f, up since 12-04 12:27Z, taken 08:51-09:26Z);
+# new = trial-new-20261205T101856Z (vllm-jump-test:f8d35134 + jump/on-main
+# ab688bc150, first boot).
+
+## The port (workstation, /home/givis/Projects/vllm/rebase-rc0)
+- Dry run of the real merge (git merge-tree, fork increment on 70b67cf805 vs
+  main): 5 conflicted files / 7 hunks at main 1bd0ced156; 18 fork files are on
+  main verbatim by now. rc1 76491c6930 has 2 files / 4 hunks of its own: the
+  release path was never conflict-free.
+- Resolved by hand (on-main-f8d35134-20261205.diff, 47 files, +5130/-133):
+  hyperconnection.py (upstream dispatch kept, the fork's sm80 branch and its
+    warmup re-added: M <= 16, one row group),
+  ops/hc.py (the fork's copy of hc_up_gate_mix_small_m_supported dropped:
+    upstream's is byte-identical; the file leaves the increment),
+  model.py (both imports), marlin_moe.py (TYPE_CHECKING import beside the
+    fork's canonical-order block), tests/.../test_mtp.py (main's header +
+    asyncio), qsa_topk_tiefix.py (torch.cuda.current_device ->
+    torch.accelerator.current_device_index, TID251 is new on main).
+- ruff 0.17.2 check/format clean, py_compile ok, per-file numstat preserved.
+- On CT 101 (/root/src/vllm-jump): branch jump/base-next = f8d3513405, worktree
+  next on jump/on-main (0ccfc92f14 = the increment as one commit), worktree
+  stock-next at the plain base. The prod worktree was not touched.
+
+## What the tests caught (a clean 3-way merge is not a clean port)
+1. vllm/parser/qwen4.py is new on main (#71659) and deletes the (CONTENT,
+   "FUNC_PREFIX") transition from qwen3_config's table; this fork removed that
+   transition long ago (a bare <function= stays text), so the stock del raised
+   KeyError on constructing the Qwen4 parser: 10 upstream tests failing only
+   on the fork. Production names qwen3 / qwen3_xml parsers explicitly and never
+   built it, so the server was never at risk. Fix 20b506c4c4: pop instead of
+   del. Then the one test that offers a bare MagicMock as the only tool failed
+   under the fork's validate_tool_names rule (the call is dropped); the test
+   now offers a tool named f (ab688bc150). qwen4 tests 10/10.
+2. The launcher's written-out bind list had no line for vllm/parser/qwen4.py:
+   the image's stock copy would have run. The launcher now reads the overlay
+   from git (every .py the fork changes under vllm/ against BASE): 25 files for
+   the candidate, 36 for the prod tree (its 33 + 3 files this model never
+   imports). Installed as the candidate launcher only
+   (runs/jump-next/scripts/run-qwen38fn-jump.sh); the prod launcher is as it
+   was. To adopt at the switch.
+3. tests/models/qwen4_exp/test_qsa_topk_tiefix.py: two cases built CPU tensors
+   and so never ran on a GPU (same 2 failures on every tree x image of a 2x2);
+   on DEVICE they pass (3569de896d): the window/relative path and the split
+   path are now hardware-verified.
+4. tests/models/qwen4_exp/test_hc_small_m_sm80.py [90-5-False]: upstream now
+   takes the small-M HC kernel on SM90 for M <= 16 and registers its warmup;
+   the fork's test expected the old dispatch. Test updated for the new one
+   (28206625dd): 27 passed on a GPU beside the serving stack after the trial.
+
+## The image
+Docker Hub would not deliver it to either machine (docker pull: read timeouts
+on the multi-GiB layers). scripts/oci-fetch.py fetched the amd64 image blob by
+blob with resume and digest checks in 248 s (9.33 GiB compressed), docker load
+of the OCI layout, then the test layer (docker/jump-test.Dockerfile, BASE is a
+build arg now). vllm-jump-test:f8d35134: Python 3.14.10, torch 2.14.0+cu130,
+triton 3.8.0 (as before), transformers 5.24.1 -> 5.25.1, flashinfer 0.7.4 ->
+0.7.6.post1, 54 packages with another version. The config of production builds
+on it: every key accepted, engine config rc=0.
+
+## CPU suites, stock tree vs candidate tree, beside the serving server (34 min)
+                       stock (plain f8d35134)      candidate (jump/on-main)
+parser                 1938 passed, 2 errors        1986 passed, 10 failed -> 0 (1), 2 errors
+core-cache             757 passed, 39 errors        769 passed, the same 39
+sched                  378 passed                   378 passed
+spec                   29 failed, 191 passed        the same 29, 204 passed
+qwen4exp               95 passed, 344 skipped       157 passed, 356 skipped
+config                 6 failed, 12 passed, 1 err   the same ids
+fork                   (no such files)              291 passed, 127 skipped, 38 env-bound
+fork-interp            (no such files)              57 passed, 2 skipped
+Shared failures are the environment: no weights of the small HF models in the
+offline cache (facebook/opt-350m, Qwen3.5-0.8B), no GPU server in the CPU
+container; parser's 2 errors are upstream's own at this commit ("Engine
+adapters ... have no test builder: ErgoParser, Qwen4Parser"). The fork-only 38:
+tests/v1/sample/test_logprobs.py (34, engine-level, needs a model the cache
+does not have) and tests/v1/worker/test_utils.py (4, need a CUDA driver; they
+pass on a GPU: 78 passed). Both files are out of the CPU list from now on.
+
+## GPU tests on the free GPUs (17 min; cards 0, 1, 2, server stopped)
+test_qsa_reference.py, failing ids: stock 26 = fork tie-fix off 26 = fork
+  tie-fix on 26 (the same 26: 23 x "type fp8e4nv not supported in this
+  architecture" in the stock fp8 kernels, 3 x environment). The tie fix changes
+  no outcome on the new top-k layout.
+fork tree: test_ple 156 passed; test_causal_conv1d 328 passed (stock 326: the
+  fork's two fp32 cases); test_utils 78 passed; test_hc_ops 74 passed / 35
+  skipped (= stock); test_pp_hop 11; test_draft_head 9; test_marlin_moe_
+  token_order 22; test_qsa_topk_tiefix 7; test_hc_small_m_sm80 24 passed,
+  1 failed = item 4 above.
+stock tree: test_qsa_prepare 12 failed / 4 passed (upstream's, not run on the
+  fork tree), test_topk_topp_sampler 7 failed (FlashInfer distribution) / 199
+  passed (the fork's sampler files are on main verbatim by now).
+
+## Boot of the candidate (first boot of the image)
+HTTP 200 in 261 s. Weights 92-102 s per rank as before (27.69 / 25.59 /
+26.48 GiB loaded). 0 Traceback, 0 ERROR. Every switch of the port in the log:
+PP int8 handoff ACTIVE, router logits FP32, canonical top-k on 3 ranks, FN12
+cap 864, the W4A16 draft head (qweight (320, 248320), scales (20, 248320)),
+ngram_lookup True, Engram disk_offload. KV cache groups (1728, 1728, 1728,
+1728, 8, 1728), lcm 1728, as prod.
+KV pool 8,279,793 tokens (prod 8,513,909, -2.75 %): 43.82 GiB of KV memory
+against 45.16, -1.34 GiB per card; model weights the same, so the new base
+keeps more for its profiling peak / graphs. Concurrency at 1M 7.90x (8.12x).
+Prod's pool peaked at 17.8 % over 13 days (lmcache-170hx-assessment), so
+this is not a working constraint.
+Warning classes vs the last boot of prod (scripts/bootlog-diff.py, message
+keyed, source line ignored): none only in the candidate.
+
+# ---------------------------------------------------------------- RESULTS
+## Timeline (UTC; MSK = UTC + 3)
+08:51-09:26 baseline arm on the serving stack (35 min)
+09:23-09:30 selfcheck of the driver; 09:35-10:10 CPU suites beside the server (34 min)
+10:11-10:17 the parser fixes committed, parser suite rerun
+10:18:57 prod stopped; GPU tests 10:19-10:36; candidate HTTP 200 at 10:40:51 (261 s)
+10:40:51-11:13:42 the measurement set on the candidate (33 min)
+11:17:18 prod back (RESTORED 200), 11:18:45 PLE 100 %: 58 min down
+11:22-11:40 controls on the restored stack (hermes probe x240, the cache
+         section, deep logprobs = bit-identical to the baseline boot, raw
+         hermes x200, the interleave probe)
+11:41:58-11:52:18 diagnostic window 1 on the candidate (RESTORED 200, PLE 100 %
+         at 11:53:46): 10 min down
+12:08:28-12:18:32 diagnostic window 2 on the candidate (RESTORED 200 at 12:17:02,
+         PLE 100 % at 12:18:32): 8.5 min down. Its first launch (12:07:39Z)
+         aborted in the preflight on a missing probe file, before the serving
+         stack was touched. The boot without speculative decoding that it
+         could take was skipped: the decision rule compared against a
+         hard-coded 0.90 instead of its 0.80.
+
+## Speed (base = prod, new = candidate; one arm each, seeded byte-identical prompts)
+                                         base          new
+Cold prefill, new tokens / TTFT
+  13,659 tokens                          10.83k tok/s  11.15k   +3.0 %
+  55,328                                 16.59k        17.00k   +2.6 %
+  208,682                                18.36k        19.05k   +3.7 %
+  445,388                                18.01k        18.61k   +3.3 %
+Deep check, cold prompts (TTFT)          15.3k / 16.8k / 15.3k   -> 17.4k / 19.1k / 17.2k tok/s
+  at 64k / 262k / 1.04M                  +13.7 / +13.3 / +11.8 %  (TTFT 4.19 -> 3.68 s,
+                                          15.6 -> 13.8 s, 67.8 -> 60.7 s)
+Needle wall, 1.01M tokens, cold          59.9 s        58.6 s
+Ladder: grown tail on one cached prefix, TTFT medians (4-5 reps per rung)
+  resend (1 new token)                   0.292 s       0.202 s  -31 %
+  2.4k / 4.4k / 6.5k new                 0.530 / 0.837 / 1.128  -> 0.430 / 0.749 / 1.038  -19 / -15 / -8 %
+  8.7k ... 25.6k new                     1.33 ... 2.21 s  ->  1.23 ... 2.07 s  -5 .. -7 %
+  fit                                    0.600 s + 0.067 ms/tok -> 0.507 s + 0.066 ms/tok
+Parallel agent turns (~4k new each)
+  N=4, all served / aggregate            2.33 s / 9.79k tok/s   2.30 s / 9.90k
+  N=8, all served / aggregate            3.97 s / 11.58k        3.79 s / 12.23k  -4.5 % / +5.6 %
+Contention: 500-token decode beside a 200k cold prefill
+  decode total / max gap                 22.84 s / 0.353 s  ->  22.63 s / 0.327 s  (no stall > 1 s)
+  prefill's TTFT                         21.43 s        20.33 s
+Agent turns (60k prompt, then 5 turns of 1.3-2.4k new tokens)
+  turn 1 TTFT (59,248 new)               3.55 s        3.46 s
+  turns 2-6 TTFT                         0.52-0.60 s   0.41-0.92 s (one 0.92; median 0.565 -> 0.516)
+Recall turns, TTFT resume / cold        0.33-0.38 / 0.64-0.92   0.28-0.30 / 0.57-0.74
+Decode, sd_bench (single-stream, tok/s)
+  N=1          code / prose / struct.    246.8 / 186.8 / 283.6  ->  252.2 / 184.2 / 288.0
+  N=4          code / prose / struct.    567.5 / 583.8 / 702.6  ->  513.2 / 464.9 / 717.0
+  N=8 aggregate code / prose / struct.   868.8 / 863.5 / 1379.4 ->  987.3 / 900.5 / 1413.1  (+13.7 / +4.3 / +2.4 %)
+  battery N=6 aggregate                  694 tok/s, acceptance 68.0 %, 3.72 tok/step
+                                          -> 730 tok/s, 66.3 %, 3.65 (+5.2 %)
+  battery lanes (decode only)            py 194.2, rust 223.7, edit 212.1, sql 324.1
+                                          -> 172.7, 225.0, 230.5, 367.6
+Reading: prefill is faster everywhere (+2.6 % to +13.7 %, more so on long
+prompts), the fixed part of a cached-prefix TTFT dropped by 93 ms, N=8
+aggregate decode (the number that counts) is up 2.4-13.7 %, N=6 +5.2 %. Not
+resolved: sd_bench N=4 code -9.6 % and prose -20 % in one run each, which N=8
+and N=6 do not confirm (the battery's acceptance also moved 68.0 -> 66.3 % and
+69.6 -> 64.6 %: sampled content, one run each). A second N=4 pair would settle
+it; it is not a blocker by what N=8 says.
+
+## Quality
+- Needle 1M: 18/18 on both, the same six codes; the cached asks reuse 1,009,152
+  tokens on both.
+- Recall-your-own-reply (6 conversations, turn 2 twice on identical tokens):
+  base codes resume 30/30, cold 30/30 (one conversation answered without any
+  code); new 36/36 and 36/36; 0 hallucinated on either. FIRST/LAST both
+  correct: resume 5/6 -> 6/6, cold 6/6 both. Exact quotation 8/7/7 of 10 ->
+  8/9/8 of 11. Summary overlap resume-cold 0.604 -> 0.673.
+- Tools at temperature 0 (5 asks, 2 with thinking): byte-identical calls on
+  both, all pass. auto / stream / tool_choice=required: pass on both.
+- Logprobs, teacher-forced. The same stack in two boots is bit-identical on
+  673,266 positions of code and 68,093 of prose (Russian, 16,307: |d| mean
+  0.010, 0.5 % top-1 flips), so the distance below is the new base's numbers,
+  not boot noise.
+  code, 673k, per 50k band: |d| mean 0.039-0.101 (p50 0.0002-0.005, p99
+    0.7-1.5), top-1 flips 1.4-3.8 %, signed mean d +0.002..+0.050 in 13 of 14
+    bands (the candidate gives the actual token a higher logprob); top-1
+    accuracy base -> new: 91.5->91.5, 84.8->85.9, 87.8->89.6, 86.6->87.2,
+    91.5->91.6, 91.9->91.8, 86.2->86.2, 82.6->82.6, 85.4->85.4, 87.3->87.4,
+    91.0->91.0, 86.9->86.8, 86.1->86.1, 88.8->88.6.
+  prose, 68k: |d| mean 0.21 / 0.16, flips 9.7 % / 7.9 %, mean d -0.011 /
+    +0.002, top-1 56.4->56.1 / 62.3->62.4.
+  Russian, 16k: |d| mean 0.139, flips 7.0 %, mean d +0.003, top-1 64.2->64.4.
+  The battery's two short texts: 29,040 positions mean -2.5644 -> -2.5668
+  (|d| 0.092, flips 13.0 %); 7,469 positions -2.8156 -> -2.9225 (|d| 0.252,
+  flips 18.4 %): one text is predicted worse by 0.107 in the mean.
+  Reading: not bit-identical, as #71659's fp32 shared-expert combine and the
+  new kernels imply. Code: slightly better on the new base. Prose and Russian:
+  neutral by mean and top-1. One short text worse; the gate texts are one
+  sample each.
+
+## The sampled hermes-style probe (the deep check's tools_hermes)
+The probe: an assistant turn written as <tool_call>{"name": ..., "arguments":
+...}</tool_call>, "Format tool calls exactly as in the earlier turn", then a
+new ask; the server samples at its default temperature (1.0, top_p 0.95,
+top_k 20); the gate wants >= 5 of 6 answers back as a parsed call.
+  trial:       base 6/6 + 3/3 streamed; new 4/6 + 3/3, the two "no tool call,
+               content ''" -> the gate failed on the new base.
+  prod, later: 0 such answers in 240 more; 11 came back as get_weather with
+               empty arguments (4.6 %).
+The prompt is the same on both stacks: 462 tokens, the same tail (rendered by
+each server's /tokenize).
+Raw, through /v1/completions (no parser), 200 samples, same prompt tokens:
+  prod        189 {"name": "get_weather", "arguments": {...}} | 10
+              {"get_weather": {...}} (the name as the key, 5 %) | 1 xml
+  candidate   75 canonical | 21 canonical (Rome/fahrenheit, the copied example)
+              | 80 with no "name" (40 %) | 3 xml | ~20 malformed
+              (window 1, 11:45Z)
+The decision is one token: after <tool_call>\n{" the target gives 'name'
+p=0.956, 'get' p=0.037 on prod (logprobs along the greedy path).
+The parser (regex-forced raw bodies, live, on both stacks in window 2):
+the canonical body, the "parameters" variant and the XML form are parsed; the
+name-as-key body, bare arguments and an unoffered name give no call and empty
+content. Identical on the two stacks. (An offline harness in a CPU container
+did not reproduce the endpoint's path for JSON bodies, even the canonical
+one; it is the forced-output probe that is the reference.)
+Window 2 (12:12Z, the candidate's third boot):
+  decision point: 'name' p=0.845, 'get' p=0.147 (prod 0.956 / 0.037, the
+    same in three boots of the old stack).
+  raw x200: 180 canonical, 18 name-as-key (9 %: 11 Rome/fahrenheit, 6
+    Paris/celsius, 1 malformed), 2 xml.
+  chat endpoint x120: 20 "no tool call, content ''" (17 %), 2 calls with
+    empty arguments, 98 good calls.
+So the name-as-key bodies are the target's own choice ('get' after <tool_call>
+\n{"), the parser drops that spelling on both stacks, and what the new base
+changes is how often the model makes that choice: p 0.147 against 0.037 in
+one pair of boots, and 40 % name-less in window 1's boot against 9 % in
+window 2's, with the same seeds and prompt: the candidate is not stable
+across boots at this token, where the old stack is (0.956 three times; 10 of
+200 name-less in two boots). Through the chat endpoint that is 17 % (120
+answers) and 2 of 6 (the trial) of answers without a tool call on the
+candidate, against 0 of 240 on prod (prod turns 4.6 % of them into a call
+with empty arguments).
+What it does not say: whether anything of it shows in real sampled work.
+At temperature 0 the two stacks emit byte-identical tool calls; the sampled
+gates of the battery (secret recall, 80-line n-gram copy, sd_bench pass 3/3)
+pass on both. It is one prompt, and a deliberately awkward one (an example
+written in a spelling the model was not trained on).
+
+## Prefix cache
+- Identical resend: 100 % of the prompt on both (16-token units).
+- A conversation continued at its latest turn after 2, 4, 8 other ~50k
+  requests, one 200k and one 800k request: 46,656 of the previous turn's
+  tokens reused every time on both (the interleave probe).
+- Resuming at an older prompt end (the deep check's +3k tail after two ~50k
+  prefills of other content): prod reused the whole base prompt 2 times of 2
+  (44,928 / 45,648); the candidate 34,560 three times of 6 (the trial and
+  windows 1 and 2) and 44,928 three times: truncated to the last retention
+  checkpoint (prefix-cache-retention-interval = 17,280) half the time, i.e.
+  up to 17,280 tokens prefilled again, +0.6 s in the probe. Not tied to the
+  boot: windows 1 and 2 each had both outcomes. The new base keeps interior
+  prefill checkpoints in detached blocks (#70994), a bounded pool; the old
+  base kept them in the blocks themselves. Not shown: what decides the
+  outcome.
+- An older prompt end after the conversation had moved on by further turns:
+  truncated to the retention checkpoint on prod as well (34,560 of 45,290 in
+  the interleave probe's third run on the restored stack), so the limitation
+  is not new; what is new is that it now also hits ends followed by decode
+  only.
+
+## Verdict
+The port is sound and faster; one sampled behaviour differs and is not
+understood to the bottom.
+- Speed: faster on everything measured (prefill +2.6 % to +13.7 %, the
+  cached-prefix TTFT intercept -93 ms, N=8 decode aggregate +2.4 % to
+  +13.7 %); the two N=4 single runs against it are not confirmed by N=8.
+- At temperature 0: byte-identical tool calls, needle 18/18 with the same
+  codes, recall 36/36 and 30/30 without a hallucination, teacher-forced
+  logprobs better on code (mean d +0.002..+0.050 in 13 of 14 bands, top-1
+  +0.6..+1.8 points in 8), neutral on prose and Russian.
+- With sampling, in a prompt that makes the model choose between two
+  spellings of a tool call, the new base is less sure at the deciding token
+  and not stable across boots (above): 17-33 % of such answers come back
+  without a tool call, prod 0 %. One prompt; not shown to generalise.
+- Prefix cache: resuming at an older prompt end after other prefills falls
+  back to the retention checkpoint in 3 of 6 (prod 0 of 2): <= 17,280
+  tokens re-prefilled. Continuing the latest turn is unaffected.
+- KV pool 8,279,793 tokens (-2.75 %), 7.90x the 1M context.
+- Fork-side fixes made for the port: qwen4.py's pop, the qwen4 test's named
+  tool, the tiefix tests on DEVICE, the HC dispatch test; the launcher's
+  git-derived overlay.
+Nothing is switched. What the user decides: (1) traffic at temperature 0 is
+unaffected by the sampled difference, so the switch stands on the data; (2)
+if sampled tool calls matter, the parser could accept the name-as-key body
+({"get_weather": {...}}) as a call, which would also fix prod's 4.6 % calls
+with empty arguments; (3) the window not taken: the same measurements on the
+candidate booted without speculative decoding, and a second boot's decision
+point, to see the boot instability directly.
+
+## What the trial does not show
+1. Why the candidate is not stable across boots at the deciding token of
+   the hermes-style prompt (p 0.845 in one boot; 40 % name-less in another),
+   and whether speculative decoding adds to it: the boot without it was
+   not taken.
+2. Real work was not judged by anyone: the gates are proxies.
+3. Stability: 33 minutes and ~2,000 requests on the candidate, no soak.
+4. sd_bench N=4: one run each.
+
+## Artifacts (CT 101, /root/qwen38fn/runs/jump-next/)
+jump/on-main = 28206625dd, clean; its patch against f8d3513405 (47 files,
++5138/-133): jump-next/jump-on-main-28206625dd.diff on CT 101 and
+/home/givis/Projects/vllm/rebase-rc0/on-main-f8d35134-20261205.diff on the
+workstation (exported from the CT, secret and private-IP scan clean).
+trial.{log,status}, trial-compare-20261205T101856Z.txt, trial-new-*.bootlog /
+.dockerlog, suites/, gpu-*.log, diag*.out, diag-*/, hermes-*.out/json,
+parser-live-*.out, interleave-*.out, tiefix-2x2.out. Arms:
+/root/qwen38fn/runs/mnbt-ab/{nextbase-20261205T085133Z,trial-new-20261205T101856Z}.*,
+deep: /root/qwen38fn/runs/jump/deep/*20261205*.
+
+## Cutover list (when the user says so; nothing of this is done)
+1. Per-feature branch rebase onto jump/base-next with git flow
+   (git rebase --rebase-merges --update-refs), checked by tree-equality with
+   jump/on-main (now 28206625dd: the increment + 4 commits of today: the
+   tiefix tests on DEVICE, qwen4.py pop, the qwen4 test's named tool, the
+   HC dispatch test).
+2. Launcher: the git-derived overlay (scripts/run-qwen38fn-jump.sh) replaces
+   the written-out bind list; defaults BASE / IMAGE / FORK to the new ones.
+3. README.md + README.ru.md in the same commit; the patch of the increment in
+   patches/; the prod tag.
+4. Re-take the baseline on the then-serving stack; the same trial once more if
+   main has moved.

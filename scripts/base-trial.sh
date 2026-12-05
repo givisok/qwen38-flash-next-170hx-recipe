@@ -1,0 +1,456 @@
+#!/bin/bash
+# base-trial.sh - the server-down half of a base move, unattended, on CT 101.
+# The baseline half is base-arm.sh on the stack that serves (take it first).
+#
+#   1. preflight
+#   2. stop the serving stack (its log is kept)
+#   3. CPU suites in the candidate's test image: the stock tree at the new
+#      base and the candidate tree, in parallel; failing test ids compared
+#   4. GPU tests on the free GPUs: the candidate's kernel tests, the QSA
+#      reference tests with the fork's tie fix on and off, the sampler tests
+#   5. boot the candidate (NEW_IMAGE + NEW_FORK through run-qwen38fn-jump.sh),
+#      wait until it serves, take its boot log
+#   6. the whole measurement set on it (base-arm.sh)
+#   7. compare against the baseline arm
+#   8. back to the serving stack (PROD_LAUNCH with its default env) until it
+#      serves, PLE warm
+#
+# The candidate serves only between the marks: the trial measures, it does
+# not switch production. KEEP_NEW=1 leaves it running when it came through
+# its arm healthy (the user's call). Every way out after step 2 restores the
+# serving stack, a kill included.
+#
+# usage (inside CT 101, detached: it must outlive the ssh it started from)
+#   pct exec 101 -- bash -c 'NEW_BASE=... NEW_IMAGE=... NEW_FORK=... BASE_TAG=... setsid nohup bash /root/qwen38fn/runs/jump-next/scripts/base-trial.sh >/dev/null 2>&1 < /dev/null &'
+# env
+#   NEW_BASE (required)  upstream commit the candidate image was built from
+#   NEW_IMAGE (required) test image tag of the candidate
+#   NEW_FORK (required)  clean worktree of the candidate tree
+#   BASE_TAG             the baseline arm's tag (runs/mnbt-ab/<tag>.json);
+#                        unset = take the baseline first, on the serving stack
+#   STOCK                worktree of the plain new base (default stock-next)
+#   YML                  serving config of both arms (default: production's)
+#   PROD_LAUNCH          launcher that brings the serving stack back with its
+#                        default env (default run-qwen38fn-jump.sh)
+#   NEW_LAUNCH           launcher of the candidate (default: PROD_LAUNCH); an
+#                        absolute path, or a name under /root/qwen38fn
+#   DRY=1                preflight and a tiny baseline arm only; the serving
+#                        stack keeps serving
+#   DEADLINE_MIN         hard budget from the start (default 300)
+#   BOOT_TIMEOUT         seconds to wait for a serving stack (default 1500)
+#   KEEP_NEW=1, SKIP_CPU=1, SKIP_GPU=1, CPUS (per suite container, default 10)
+# Logs (in runs/jump-next/): trial.log (the narrative), trial.status (one line
+# per mark; the last is the verdict: RESTORED 200 … | KEPT … | DOWN …),
+# trial-<stamp>.* (launch outputs, boot logs, compare, per-run copies),
+# suites/<tag>-summary.txt, gpu-<tag>.log
+set -u
+RUN=/root/qwen38fn
+J=$RUN/runs/jump-next
+T=$RUN/tools
+S=$RUN/runs/jump/scripts
+DEEP=$RUN/runs/jump/deep
+OUT=$RUN/runs/mnbt-ab
+NEW_BASE=${NEW_BASE:?}
+NEW_IMAGE=${NEW_IMAGE:?}
+NEW_FORK=${NEW_FORK:?}
+STOCK=${STOCK:-/root/src/vllm-jump/stock-next}
+YML=${YML:-$RUN/configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml}
+PROD_LAUNCH=${PROD_LAUNCH:-run-qwen38fn-jump.sh}
+NEW_LAUNCH=${NEW_LAUNCH:-$PROD_LAUNCH}
+case "$NEW_LAUNCH" in /*) NL=$NEW_LAUNCH ;; *) NL=$RUN/$NEW_LAUNCH ;; esac
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+LOG=$J/trial.log
+STATUS=$J/trial.status
+DRY=${DRY:-0}
+DEADLINE_MIN=${DEADLINE_MIN:-300}
+BOOT_TIMEOUT=${BOOT_TIMEOUT:-1500}
+KEEP_NEW=${KEEP_NEW:-0}
+SKIP_CPU=${SKIP_CPU:-0}
+SKIP_GPU=${SKIP_GPU:-0}
+CPUS=${CPUS:-10}
+BASE_TAG=${BASE_TAG:-}
+BASE=${BASE_TAG:-nextbase-$STAMP}
+NEW=trial-new-$STAMP
+START=$(date +%s)
+DEADLINE=$(( START + DEADLINE_MIN * 60 ))
+STOPPED=0
+NEW_HEALTHY=0
+NEW_ARM_DONE=0
+# shellcheck disable=SC1091
+source /root/.qwen38fn_env
+
+say() { echo "$(date -u +%FT%TZ) $*" | tee -a "$LOG"; }
+mark() { echo "$(date -u +%FT%TZ) $*" >> "$STATUS"; }
+left() { echo $(( (DEADLINE - $(date +%s)) / 60 )); }
+health() { curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/health; }
+code() {
+  curl -s -m 10 -o /dev/null -w '%{http_code}' \
+    -H "Authorization: Bearer $QWEN38FN_API_KEY" http://127.0.0.1:8080/v1/models
+}
+
+# 0 when /v1/models answers 200; gives up after $1 s, or a minute after the
+# container stopped running.
+wait_healthy() {
+  local end=$(( $(date +%s) + $1 )) dead=0
+  while [ "$(date +%s)" -lt "$end" ]; do
+    [ "$(code)" = 200 ] && return 0
+    case "$(docker inspect -f '{{.State.Status}}' qwen-intel 2>/dev/null)" in
+      running) dead=0 ;;
+      *) dead=$((dead + 1)); [ "$dead" -ge 6 ] && return 1 ;;
+    esac
+    sleep 10
+  done
+  return 1
+}
+
+warm() {
+  timeout --foreground 2400 bash "$T/ple-autowarm.sh" --once > "$J/trial-restore-$STAMP.warm.out" 2>&1
+  say "PLE warm rc=$?: $(grep -E 'resident=' "$J/trial-restore-$STAMP.warm.out" | tail -n 1 | cut -c1-160)"
+}
+
+restore() {
+  say "restore: back to the serving stack ($(left) min left)"; mark "PHASE restore"
+  docker logs qwen-intel > "$J/trial-new-$STAMP.dockerlog" 2>&1
+  ( cd "$RUN" && bash "$PROD_LAUNCH" ) > "$J/trial-restore-$STAMP.launch.out" 2>&1 \
+    || say "restore launch rc=$?: $(tail -n 3 "$J/trial-restore-$STAMP.launch.out" | cut -c1-160)"
+  if wait_healthy "$BOOT_TIMEOUT"; then
+    say "serving stack back: HTTP 200"; mark "RESTORED 200"
+    warm
+    mark "WARM $(grep -oE 'resident=[0-9.]+/[0-9.]+GiB \([0-9.]+%\)' "$J/trial-restore-$STAMP.warm.out" | tail -n 1)"
+    return 0
+  fi
+  say "restore: not healthy after the first launch, a second attempt"
+  ( cd "$RUN" && docker rm -f qwen-intel 2>/dev/null; bash "$PROD_LAUNCH" ) \
+    > "$J/trial-restore2-$STAMP.launch.out" 2>&1 || say "second launch rc=$?"
+  if wait_healthy "$BOOT_TIMEOUT"; then
+    say "serving stack back on the second attempt: HTTP 200"; mark "RESTORED 200 (second attempt)"
+    warm
+  else
+    say "DOWN: the serving stack does not come back after two launches"
+    mark "DOWN: serving stack not healthy after two launches - needs a hand"
+  fi
+}
+
+boot_log() {  # $1 = where the whole log was kept
+  local pat
+  for pat in 'PP int8 handoff ACTIVE' 'router logits: FP32' 'canonical top-k active' \
+    'FN12 mixed-step prefill cap' 'lm_head built as a W4A16' 'MTP draft head: loaded' \
+    "ngram_lookup': True" 'DiskOffload|disk_offload|disk offload' 'kv cache group' \
+    'GPU KV cache size|GPU KV cache' 'Unknown vLLM environment variable' \
+    'JIT compilation during inference' 'Traceback' 'ERROR'; do
+    say "  boot log: $(grep -cE "$pat" "$1") x /$pat/"
+  done
+  grep -E 'kv cache group|KV cache size|Maximum concurrency|block size|Traceback' "$1" \
+    | head -n 14 | cut -c1-220 | while read -r l; do say "  boot log: $l"; done
+  grep -n -A12 'Traceback' "$1" | head -n 40 | cut -c1-220 | while read -r l; do say "  $l"; done
+}
+
+# ---------------------------------------------------------------- the suites
+FORK_CPU="tests/parser/test_parser_canaries.py tests/parser/test_tools_less_request.py tests/v1/core/prefix_cache/test_block_pool_promotion_guard.py tests/v1/core/prefix_cache/test_decode_resume_fine_hash_unit.py tests/v1/core/test_scheduler_mixed_prefill_chunk.py tests/models/qwen4_exp/test_precision.py tests/models/qwen4_exp/test_pp_hop.py tests/models/qwen4_exp/test_mtp_draft_weight_names.py tests/models/qwen4_exp/test_draft_head.py tests/models/qwen4_exp/test_marlin_moe_token_order.py tests/v1/spec_decode/test_ngram_mtp_config.py tests/models/qwen4_exp/test_ple.py"
+# tests/v1/worker/test_utils.py runs on a GPU (phase 4): its Attention cases do not
+# build on the CPU platform; tests/v1/sample/test_logprobs.py is engine-level and
+# needs a small HF model the offline cache does not have (34 + 4 environment
+# failures of the 2026-12-05 run, suites/fork-20261205T093550Z-fork.log).
+SUITES=(
+  "parser|tests/parser --ignore=tests/parser/mistral|0"
+  "core-cache|tests/v1/core/test_prefix_caching.py tests/v1/core/prefix_cache tests/v1/core/test_prefix_replay.py tests/v1/core/test_single_type_kv_cache_manager.py tests/v1/core/test_kv_cache_utils.py tests/v1/core/test_mamba_align_chunk_split.py|0"
+  "sched|tests/v1/core/test_scheduler.py tests/v1/core/test_async_scheduler.py|0"
+  "spec|tests/v1/spec_decode --ignore=tests/v1/spec_decode/test_max_len.py|0"
+  "qwen4exp|tests/models/qwen4_exp --ignore=tests/models/qwen4_exp/test_qsa_prepare_amd.py --ignore=tests/models/qwen4_exp/test_qsa_amd.py --ignore=tests/models/qwen4_exp/test_hc_ops_amd.py --ignore=tests/models/qwen4_exp/test_hc_small_m_sm80.py|0"
+  "config|tests/compile/test_config.py tests/models/test_qwen3_5_mtp_config.py|0"
+  "fork|$FORK_CPU|0"
+  "fork-interp|tests/models/qwen4_exp/test_qsa_topk_tiefix.py tests/v1/spec_decode/test_ngram_gpu.py tests/models/qwen4_exp/test_marlin_moe_token_order.py|1"
+)
+run_suites() {  # $1 = tree, $2 = tag, $3 = only the suites matching this regex
+  local tree=$1 tag=$2 only=${3:-.} entry name args interp rc
+  local L=$J/suites
+  mkdir -p "$L"
+  : > "$L/$tag-summary.txt"
+  for entry in "${SUITES[@]}"; do
+    IFS='|' read -r name args interp <<< "$entry"
+    [[ "$name" =~ $only ]] || continue
+    if [ "$interp" = 1 ]; then export INTERP=1; else unset INTERP; fi
+    # shellcheck disable=SC2086
+    IMG="$NEW_IMAGE" CPUS="$CPUS" TMO=3000 HF_CACHE=$RUN/runs/jump/hf-cache \
+      MODELS_DIR=/home/models bash "$S/jump-test.sh" "$tree" "$L/$tag-$name.log" $args \
+      > "$L/$tag-$name.out" 2>&1
+    rc=$?
+    echo "$name rc=$rc :: $(tail -n 1 "$L/$tag-$name.log" 2>/dev/null | cut -c1-140)" >> "$L/$tag-summary.txt"
+    say "  suites $tag/$name rc=$rc :: $(tail -n 1 "$L/$tag-$name.log" 2>/dev/null | cut -c1-140)"
+  done
+  cat "$L/$tag-summary.txt"
+}
+
+compare_suites() {
+  python3 -I - "$J/suites" "$STAMP" <<'PY' > "$J/suites/compare-$STAMP.txt" 2>&1
+import re, sys
+from pathlib import Path
+L, stamp = Path(sys.argv[1]), sys.argv[2]
+names = ["parser", "core-cache", "sched", "spec", "qwen4exp", "config", "fork", "fork-interp"]
+def ids(path):
+    out = set()
+    if not path.exists():
+        return out
+    for line in path.read_text(errors="replace").splitlines():
+        m = re.match(r"^(FAILED|ERROR) (\S+)", line)
+        if m:
+            out.add(m.group(2).rstrip(" -"))
+    return out
+def last(path):
+    return path.read_text(errors="replace").splitlines()[-1][:110] if path.exists() and path.stat().st_size else "(no log)"
+new_total = 0
+for n in names:
+    a, b = ids(L / f"stock-{stamp}-{n}.log"), ids(L / f"fork-{stamp}-{n}.log")
+    only = sorted(b - a)
+    new_total += len(only)
+    print(f"== {n}\n   stock: {last(L / f'stock-{stamp}-{n}.log')}\n   fork : {last(L / f'fork-{stamp}-{n}.log')}")
+    print(f"   failing ids only on the fork: {len(only)}; fixed by the fork: {len(a - b)}")
+    for i in only[:40]:
+        print(f"     NEW {i}")
+print(f"TOTAL failing ids only on the fork: {new_total}")
+PY
+  say "suites compared -> suites/compare-$STAMP.txt"
+  sed 's/^/  /' "$J/suites/compare-$STAMP.txt" | cut -c1-200 | while read -r l; do say "$l"; done
+}
+
+# ------------------------------------------------------------- GPU tests
+HFC=${HF_CACHE:-$RUN/runs/jump/hf-cache}
+GPT_ENV=()
+gputest() {  # $1 tag, $2 tree, $3 gpu, $4 test target, rest: pytest args
+  local tag=$1 tree=$2 gpu=$3 test=$4; shift 4
+  timeout --foreground 2400 docker run --rm --gpus "device=$gpu" --cpus 8 --network none \
+    --memory 48g --shm-size 16g \
+    -v "$tree:/src:ro" \
+    -v "$HFC:/hf/hub:ro" -e HF_HOME=/hf -v "${MODELS_DIR:-/home/models}:/models:ro" \
+    -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 -e VLLM_NO_USAGE_STATS=1 \
+    -e PYTORCH_NVML_BASED_CUDA_CHECK=1 \
+    -e TRITON_CACHE_DIR=/tmp/triton -e VLLM_CACHE_ROOT=/tmp/vllm-cache "${GPT_ENV[@]}" \
+    --entrypoint bash "$NEW_IMAGE" -c '
+      set -e
+      TEST="$1"; shift
+      cp -a /src /work
+      D=$(dirname "$(python3 -c "import vllm; print(vllm.__file__)" 2>/dev/null | tail -1)")
+      (cd "$D" && find . -name "*.so") | while read -r f; do
+        mkdir -p "/work/vllm/$(dirname "$f")"; cp "$D/$f" "/work/vllm/$f"
+      done
+      cp "$D/_version.py" /work/vllm/_version.py
+      mkdir -p /work/vllm/third_party
+      [ -d "$D/third_party" ] && cp -an "$D/third_party/." /work/vllm/third_party/
+      cd /work
+      python3 -c "import torch; print(\"cuda\", torch.cuda.is_available(), torch.cuda.get_device_name(0), torch.cuda.get_device_capability(0), round(torch.cuda.mem_get_info()[0]/2**30, 1), \"GiB free\")"
+      python3 -m pytest -p no:cacheprovider "$TEST" -q --no-header -rfEs --tb=short "$@"
+    ' hc "$test" "$@" > "$J/gpu-$tag.log" 2>&1
+  local rc=$?
+  say "gpu[$gpu] $tag rc=$rc :: $(grep -E '^cuda |[0-9]+ passed|[0-9]+ failed|no tests ran' "$J/gpu-$tag.log" | tr '\n' ';' | cut -c1-220)"
+  grep -E '^(FAILED|ERROR) ' "$J/gpu-$tag.log" | cut -c1-200 | head -n 12 | while read -r l; do say "  $l"; done
+}
+
+# ------------------------------------------------------------------ preflight
+mkdir -p "$J"
+echo "trial $STAMP: deadline ${DEADLINE_MIN} min, boot timeout ${BOOT_TIMEOUT}s, keep_new=$KEEP_NEW dry=$DRY" > "$STATUS"
+: > "$LOG"
+RESTORING=0
+on_exit() {
+  cp -f "$STATUS" "$J/trial-$STAMP.status"; cp -f "$LOG" "$J/trial-$STAMP.log"
+  if [ "$STOPPED" = 1 ] && [ "$RESTORING" = 0 ] && [ "$KEEP_NEW" != 1 ] && [ "$(health)" != 200 ]; then
+    RESTORING=1; say "exit with the serving stack down: restoring"; restore
+  fi
+}
+trap on_exit EXIT
+say "preflight"
+fail() { say "abort: $*"; mark "ABORT $*"; exit 1; }
+[ -f "$YML" ] || fail "missing $YML"
+[ -x "$RUN/$PROD_LAUNCH" ] || fail "missing $RUN/$PROD_LAUNCH"
+[ -x "$NL" ] || fail "missing candidate launcher $NL"
+docker image inspect "$NEW_IMAGE" > /dev/null 2>&1 || fail "image $NEW_IMAGE missing"
+PROD_IMAGE=$(docker inspect -f '{{.Config.Image}}' qwen-intel 2>/dev/null) || PROD_IMAGE=
+say "serving stack: image ${PROD_IMAGE:-?}, $(docker inspect -f 'started {{.State.StartedAt}} restarts {{.RestartCount}}' qwen-intel 2>/dev/null)"
+for f in ab_run.sh ab_turns.py ab_recall.py ab_compare.py sd_bench.py jump-deepcheck.py deep_logprob.py; do
+  [ -f "$T/$f" ] || fail "missing $T/$f"
+done
+for f in jump-deepcheck.sh deep-logprob.sh jump-test.sh; do
+  [ -f "$S/$f" ] || fail "missing $S/$f"
+done
+[ -z "$(git -C "$NEW_FORK" status --porcelain)" ] || fail "$NEW_FORK is dirty"
+git -C "$NEW_FORK" merge-base --is-ancestor "$NEW_BASE" HEAD || fail "$NEW_FORK does not descend from $NEW_BASE"
+say "candidate tree: $(git -C "$NEW_FORK" rev-parse --short=10 HEAD) ($(git -C "$NEW_FORK" branch --show-current)), $(git -C "$NEW_FORK" diff --shortstat "$NEW_BASE" HEAD | sed 's/^ *//')"
+[ "$(code)" = 200 ] || fail "the serving stack is not serving (no HTTP 200): not touching it"
+mark "PREFLIGHT ok"
+
+if [ "$DRY" = 1 ]; then
+  say "dry run: a tiny baseline arm, then exit"
+  timeout --foreground 1200 bash "$T/ab_run.sh" "smoke-trial-$STAMP" "$YML" "ladder,cold" 1
+  say "dry run over: $(code) from the serving stack"
+  mark "DRY done"
+  exit 0
+fi
+
+# SELFCHECK=1: the two container paths of phases 3 and 4 once each, beside the
+# serving stack (a small GPU test on SELF_GPU, default 1), then exit.
+if [ "${SELFCHECK:-0}" = 1 ]; then
+  say "selfcheck: one GPU test container and two CPU suites; the serving stack keeps serving"
+  gputest "selfcheck-$STAMP-pp-hop" "$NEW_FORK" "${SELF_GPU:-1}" tests/models/qwen4_exp/test_pp_hop.py
+  gputest "selfcheck-$STAMP-tiefix" "$NEW_FORK" "${SELF_GPU:-1}" tests/models/qwen4_exp/test_qsa_topk_tiefix.py
+  GPT_ENV=(-e VLLM_QWEN4_QSA_TOPK_CANONICAL=1 -e VLLM_QWEN_QSA_TOPK_SORTED=1)
+  gputest "selfcheck-$STAMP-qsa" "$NEW_FORK" "${SELF_GPU:-1}" tests/models/qwen4_exp/test_qsa_reference.py -k "not int64"
+  run_suites "$NEW_FORK" "selfcheck-$STAMP" '^(config|fork-interp)$'
+  mark "SELFCHECK done"
+  exit 0
+fi
+
+# SUITES_ONLY=1: phase 3 beside the serving stack (CPU containers only), so
+# the server-down run needs SKIP_CPU=1; then exit.
+if [ "${SUITES_ONLY:-0}" = 1 ]; then
+  say "suites only: stock and candidate trees in parallel, beside the serving stack"
+  mark "PHASE suites (beside the serving stack)"
+  t0=$(date +%s)
+  run_suites "$STOCK" "stock-$STAMP" > "$J/suites-stock-$STAMP.out" 2>&1 &
+  p1=$!
+  run_suites "$NEW_FORK" "fork-$STAMP" > "$J/suites-fork-$STAMP.out" 2>&1 &
+  p2=$!
+  wait "$p1"; wait "$p2"
+  say "suites done in $(( ($(date +%s) - t0) / 60 )) min"
+  compare_suites
+  mark "SUITES done in $(( ($(date +%s) - t0) / 60 )) min: $(tail -n 1 "$J/suites/compare-$STAMP.txt")"
+  exit 0
+fi
+
+# ------------------------------------------------------- 1. baseline (serving)
+if [ -n "$BASE_TAG" ]; then
+  [ -f "$OUT/$BASE.json" ] || fail "no baseline arm $OUT/$BASE.json to reuse"
+  say "phase 1 skipped: reusing the baseline arm $BASE"; mark "PHASE baseline skipped (reusing $BASE)"
+else
+  say "phase 1: the measurement set on the serving stack"; mark "PHASE baseline"
+  bash "$J/scripts/base-arm.sh" "$BASE" | while read -r l; do say "  $l"; done
+  [ -f "$OUT/$BASE.done" ] || { say "baseline arm not done: no trial without its baseline"; mark "ABORT baseline"; exit 1; }
+fi
+
+# ------------------------------------------------------------ 2. stop
+say "phase 2: stop the serving stack ($(left) min left)"; mark "PHASE stop"
+docker logs qwen-intel > "$J/trial-before-$STAMP.dockerlog" 2>&1
+docker stop -t 30 qwen-intel; STOPPED=1
+say "serving stack stopped"
+sleep 5
+
+# ------------------------------------------------- 3. CPU suites (no server)
+if [ "$SKIP_CPU" = 1 ]; then
+  say "phase 3 skipped (SKIP_CPU=1)"
+else
+  say "phase 3: CPU suites, stock and candidate trees in parallel"; mark "PHASE suites"
+  t0=$(date +%s)
+  run_suites "$STOCK" "stock-$STAMP" > "$J/suites-stock-$STAMP.out" 2>&1 &
+  p1=$!
+  run_suites "$NEW_FORK" "fork-$STAMP" > "$J/suites-fork-$STAMP.out" 2>&1 &
+  p2=$!
+  wait "$p1"; wait "$p2"
+  say "suites done in $(( ($(date +%s) - t0) / 60 )) min"
+  compare_suites
+  mark "SUITES done in $(( ($(date +%s) - t0) / 60 )) min: $(tail -n 1 "$J/suites/compare-$STAMP.txt")"
+fi
+
+# --------------------------------------------------- 4. GPU tests (no server)
+if [ "$SKIP_GPU" = 1 ]; then
+  say "phase 4 skipped (SKIP_GPU=1)"
+else
+  say "phase 4: GPU tests on the free GPUs"; mark "PHASE gpu"
+  t0=$(date +%s)
+  touch "$J/.gpu-start-$STAMP"
+  (
+    GPT_ENV=(-e VLLM_QWEN4_QSA_TOPK_CANONICAL=1 -e VLLM_QWEN_QSA_TOPK_SORTED=1)
+    gputest fork-qsa-ref-tiefix-on "$NEW_FORK" 1 tests/models/qwen4_exp/test_qsa_reference.py
+    gputest fork-hc-small-m-sm80 "$NEW_FORK" 1 tests/models/qwen4_exp/test_hc_small_m_sm80.py
+    gputest fork-qsa-tiefix "$NEW_FORK" 1 tests/models/qwen4_exp/test_qsa_topk_tiefix.py
+    gputest fork-marlin-order "$NEW_FORK" 1 tests/models/qwen4_exp/test_marlin_moe_token_order.py
+  ) > "$J/gpu-streamA-$STAMP.out" 2>&1 &
+  a=$!
+  (
+    GPT_ENV=(-e VLLM_QWEN4_QSA_TOPK_CANONICAL=1 -e VLLM_QWEN_QSA_TOPK_SORTED=1)
+    gputest fork-draft-head "$NEW_FORK" 0 tests/models/qwen4_exp/test_draft_head.py
+    gputest fork-pp-hop "$NEW_FORK" 0 tests/models/qwen4_exp/test_pp_hop.py
+    gputest fork-ple "$NEW_FORK" 0 tests/models/qwen4_exp/test_ple.py
+    gputest fork-worker-utils "$NEW_FORK" 0 tests/v1/worker/test_utils.py
+    gputest fork-conv1d "$NEW_FORK" 0 tests/kernels/mamba/test_causal_conv1d.py
+    gputest fork-hc-ops "$NEW_FORK" 0 tests/models/qwen4_exp/test_hc_ops.py
+  ) > "$J/gpu-streamB-$STAMP.out" 2>&1 &
+  b=$!
+  (
+    GPT_ENV=()
+    gputest stock-qsa-ref "$STOCK" 2 tests/models/qwen4_exp/test_qsa_reference.py
+    gputest stock-hc-ops "$STOCK" 2 tests/models/qwen4_exp/test_hc_ops.py
+    gputest stock-qsa-prepare "$STOCK" 2 tests/models/qwen4_exp/test_qsa_prepare.py
+    gputest stock-topk-topp "$STOCK" 2 tests/v1/sample/test_topk_topp_sampler.py
+    gputest stock-conv1d "$STOCK" 2 tests/kernels/mamba/test_causal_conv1d.py
+    gputest fork-qsa-ref-tiefix-off "$NEW_FORK" 2 tests/models/qwen4_exp/test_qsa_reference.py
+  ) > "$J/gpu-streamC-$STAMP.out" 2>&1 &
+  c=$!
+  wait "$a"; wait "$b"; wait "$c"
+  grep -hE '^20[0-9-]+T' "$J/gpu-streamA-$STAMP.out" "$J/gpu-streamB-$STAMP.out" "$J/gpu-streamC-$STAMP.out" | cut -c1-240 | while read -r l; do say "${l#*Z }"; done
+  say "GPU tests done in $(( ($(date +%s) - t0) / 60 )) min"
+  mark "GPU tests done: $(find "$J" -maxdepth 1 -name 'gpu-*.log' -newer "$J/.gpu-start-$STAMP" -exec grep -lE '[1-9][0-9]* (failed|error)' {} + | wc -l) logs with failures (of this phase)"
+fi
+
+# ------------------------------------------------------------ 5. new boot
+say "phase 5: boot the candidate ($(left) min left)"; mark "PHASE new-boot"
+t0=$(date +%s)
+( cd "$RUN" && BASE="$NEW_BASE" IMAGE="$NEW_IMAGE" FORK="$NEW_FORK" CONFIG="$YML" \
+  bash "$NL" ) > "$J/trial-new-$STAMP.launch.out" 2>&1
+rc=$?
+[ "$rc" = 0 ] || say "launch rc=$rc: $(tail -n 4 "$J/trial-new-$STAMP.launch.out" | cut -c1-200)"
+if [ "$rc" = 0 ] && wait_healthy "$BOOT_TIMEOUT"; then
+  say "candidate serving after $(( ($(date +%s) - t0) )) s"; mark "NEW healthy in $(( ($(date +%s) - t0) )) s"
+  NEW_HEALTHY=1
+else
+  say "candidate did not come up in $BOOT_TIMEOUT s"; mark "NEW boot FAILED"
+fi
+docker logs qwen-intel > "$J/trial-new-$STAMP.bootlog" 2>&1
+boot_log "$J/trial-new-$STAMP.bootlog"
+[ "$NEW_HEALTHY" = 1 ] || { restore; say "trial over in $(( ($(date +%s) - START) / 60 )) min"; exit 1; }
+
+# ------------------------------------------------ 6. the same on the candidate
+say "phase 6: the measurement set on the candidate ($(left) min left)"; mark "PHASE new-arm"
+if [ "$(left)" -gt 75 ]; then
+  bash "$J/scripts/base-arm.sh" "$NEW" | while read -r l; do say "  $l"; done
+  if [ -f "$OUT/$NEW.done" ]; then NEW_ARM_DONE=1; mark "NEW arm done"; else mark "NEW arm not done"; fi
+else
+  say "not enough budget left for the arm: skipped"; mark "NEW arm skipped (budget)"
+fi
+
+# --------------------------------------------------------------- 7. compare
+say "phase 7: compare"; mark "PHASE compare"
+C=$J/trial-compare-$STAMP.txt
+{
+  echo "#### ab_compare: $BASE -> $NEW"
+  python3 -I "$T/ab_compare.py" "$OUT/$BASE.json" "$OUT/$NEW.json" 2>&1 | head -n 60
+  for k in turns recall sd8; do
+    echo; echo "#### $k (baseline, then candidate)"
+    for f in "$J/$BASE-$k.out" "$J/$NEW-$k.out"; do
+      [ -f "$f" ] && { echo "-- $f"; tail -n 16 "$f" | cut -c1-200; }
+    done
+  done
+  if [ -f "$DEEP/$BASE-deep.json" ] && [ -f "$DEEP/$NEW-deep.json" ]; then
+    echo; echo "#### deep check"
+    python3 -I "$T/jump-deepcheck.py" --compare "$DEEP/$BASE-deep.json" "$DEEP/$NEW-deep.json" 2>&1 | head -n 120
+  fi
+  for pair in "noise-baseline:$BASE-lp-code1:$BASE-lp-code2:code" \
+              "noise-candidate:$NEW-lp-code1:$NEW-lp-code2:code" \
+              "baseline-vs-candidate:$BASE-lp-code1:$NEW-lp-code1:code" \
+              "prose:$BASE-lp-prose:$NEW-lp-prose:prose" \
+              "russian:$BASE-lp-ru:$NEW-lp-ru:ru"; do
+    IFS=: read -r name a b corp <<< "$pair"
+    [ -f "$DEEP/$a.corpus-$corp.bin" ] && [ -f "$DEEP/$b.corpus-$corp.bin" ] || continue
+    echo; echo "#### deep logprobs: $name"
+    python3 -I "$T/deep_logprob.py" --compare "$DEEP/$a.corpus-$corp.bin" "$DEEP/$b.corpus-$corp.bin" 2>&1 | head -n 60
+  done
+} > "$C" 2>&1
+say "compare -> $C ($(wc -l < "$C") lines)"
+head -n 60 "$C" | cut -c1-200 | while read -r l; do say "  $l"; done
+
+# --------------------------------------------------------------- 8. restore
+if [ "$KEEP_NEW" = 1 ] && [ "$NEW_ARM_DONE" = 1 ] && [ "$(code)" = 200 ]; then
+  say "KEEP_NEW=1: the candidate stays up; rollback is $RUN/$PROD_LAUNCH"
+  mark "KEPT candidate serving (KEEP_NEW=1); rollback = ./$PROD_LAUNCH"
+  exit 0
+fi
+restore
+say "trial over in $(( ($(date +%s) - START) / 60 )) min"
+mark "trial over in $(( ($(date +%s) - START) / 60 )) min"

@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
-# Launch the Qwen3.8-Flash-Next SM80 stack on the NEW base (jump/develop).
+# Launch the Qwen3.8-Flash-Next SM80 stack: an upstream nightly plus the fork.
 #
-# In production since 2026-11-29; written for the cutover window of the base
-# jump (runs/base-jump-prep-20261128.txt), before which the production
-# launcher was run-qwen38fn.sh. Differences from it:
-#   - image: the upstream nightly of main 70b67cf805 (here under the test
-#     image's tag, which is that nightly plus a few test packages);
-#   - fork tree: the worktree on jump/develop (27 fork files + 6 sampler files
-#     of the #66792 trial, one bind each, over the image's own package), not
-#     the 44 of the old base;
-#   - vLLM lives under python3.14 in the new image;
+# In production since 2026-11-29 on main 70b67cf805 (runs/base-jump-prep-
+# 20261128.txt), since 2026-12-05 on main f8d35134 (runs/base-jump-next-
+# 20261205.txt). What runs:
+#   - image: vllm-jump-test:f8d35134, the upstream nightly of main f8d35134
+#     plus a few test packages (docker/jump-test.Dockerfile);
+#   - fork tree: the worktree /root/src/vllm-jump/next on jump/on-main, the
+#     fork re-ported onto that base (25 .py files, one bind each over the
+#     image's own package). Nine files of the old overlay are upstream's own
+#     by now (#66792's exact sampler, the small-M HC kernel and its support
+#     check, common/qsa_indexer.py); one is new (parser/qwen4.py).
+#   - vLLM lives under python3.14 in the image;
 #   - no PLE staging, no PLE prefill-checkpoint switch, no DFlash/SWA knobs:
 #     upstream has the first two natively (engram-config.disk_offload in the
 #     yml), and the DFlash lane is not carried;
 #   - VLLM_PARSER_SKIP_WITHOUT_TOOLS=1 keeps the fork's behaviour for
-#     requests that declare no tools (off by default on the new base).
+#     requests that declare no tools (off by default upstream).
 #   - VLLM_MARLIN_MOE_CANONICAL_ORDER=1 (since 2026-11-30): the tokens of
 #     every expert reach the Marlin MoE kernel in a canonical order, not in
 #     the arrival order of moe_align_block_size, which made identical
@@ -38,11 +40,19 @@
 #     2026-12-04): one run per LBNHC page instead of 3,456, ~11.6 ->
 #     0.19 ms per partial-hit copy; one more bind
 #     (runs/cow-runs-20261204.txt).
+#   - the overlay list is read from git (since 2026-12-05): every .py the fork
+#     changes under vllm/ against the image's base commit is bound, so a base
+#     move cannot leave a new fork file unbound (the first base move onto
+#     main f8d35134 added vllm/parser/qwen4.py to the fork).
 #
 # All serve args live in configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml; this
 # script is only container plumbing and the env knobs that are not CLI args.
 #
-# Rollback: ./run-qwen38fn.sh (the old launcher, the old image and tree).
+# Rollback (on the rig): runs/nd/run-qwen38fn-jump.sh.before-f8d35134, this
+# launcher as it was until 2026-12-05, with the image vllm-jump-test:70b67cf8
+# and the worktree on jump/develop 9031ecf54f, which both stay on the rig.
+# scripts/switch-to.sh <launcher> <fallback> swaps the two and never leaves
+# the rig down.
 set -euo pipefail
 NAME=${NAME:-qwen-intel}
 PORT=${PORT:-8080}
@@ -51,9 +61,9 @@ CONFIG=${CONFIG:-$PWD/configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml}
 # The image and the fork tree are a matched pair: the tree is a pure-Python
 # overlay on the image's compiled objects, so it must descend from the exact
 # upstream commit the image was built from.
-BASE=${BASE:-70b67cf80585b671b57ea748232ff6c68e7ba4d7}
-IMAGE=${IMAGE:-vllm-jump-test:70b67cf8}
-FORK=${FORK:-/root/src/vllm-jump/develop}
+BASE=${BASE:-f8d35134050854e7f3fabae9d16a070d98132e05}
+IMAGE=${IMAGE:-vllm-jump-test:f8d35134}
+FORK=${FORK:-/root/src/vllm-jump/next}
 [ -e "$FORK/vllm" ] || { echo "fork tree not found: $FORK/vllm" >&2; exit 1; }
 # Fail fast rather than silently bind-mounting the wrong tree: a missing -v
 # source becomes an empty dir inside the container and the boot crashes at
@@ -77,8 +87,20 @@ DRAFT_HEAD_PATH=""
 [ "$MTP_DRAFT_HEAD" = 1 ] && DRAFT_HEAD_PATH="/models/$(basename "$MODEL_DIR")/draft-lm-head-w4a16-g128.safetensors"
 
 mkdir -p runs/triton-cache
-D=$FORK/vllm
 V=/usr/local/lib/python3.14/dist-packages/vllm
+
+# The overlay is read from git: every .py the fork changes under vllm/ against
+# the image's base commit, one bind each over the image's own package. A
+# written-out list goes stale on a base move, and then the image's stock copy
+# of a new fork file is what runs.
+mapfile -t OVERLAY < <(git -C "$FORK" diff --name-only --diff-filter=AM "$BASE" HEAD -- vllm | grep '\.py$')
+[ "${#OVERLAY[@]}" -gt 0 ] || { echo "error: $FORK changes no .py under vllm/ against $BASE" >&2; exit 1; }
+BINDS=()
+for f in "${OVERLAY[@]}"; do
+  [ -f "$FORK/$f" ] || { echo "error: overlay file is missing: $FORK/$f" >&2; exit 1; }
+  BINDS+=(-v "$FORK/$f:$V/${f#vllm/}:ro")
+done
+echo "overlay: ${#OVERLAY[@]} files of $FORK over $IMAGE (base $BASE)"
 
 docker rm -f "$NAME" 2>/dev/null || true
 rm -f /dev/shm/vllm_offload_*.mmap /dev/shm/psm_* /dev/shm/sem.mp-* 2>/dev/null || true   # stale shm from the previous kill
@@ -89,39 +111,7 @@ exec docker run -d --pull=never --name "$NAME" \
   -v /home/models:/models:ro \
   -v /home/models/kv-disk:/kv-disk:rw \
   -v "$CONFIG:/opt/stack.yml:ro" \
-  -v "$D/envs.py:$V/envs.py:ro" \
-  -v "$D/config/speculative.py:$V/config/speculative.py:ro" \
-  -v "$D/models/qwen4_exp/nvidia/draft_head.py:$V/models/qwen4_exp/nvidia/draft_head.py:ro" \
-  -v "$D/models/qwen4_exp/nvidia/model.py:$V/models/qwen4_exp/nvidia/model.py:ro" \
-  -v "$D/models/qwen4_exp/nvidia/mtp.py:$V/models/qwen4_exp/nvidia/mtp.py:ro" \
-  -v "$D/models/qwen4_exp/nvidia/ops/qsa_indexer.py:$V/models/qwen4_exp/nvidia/ops/qsa_indexer.py:ro" \
-  -v "$D/models/qwen4_exp/nvidia/ops/qsa_topk_tiefix.py:$V/models/qwen4_exp/nvidia/ops/qsa_topk_tiefix.py:ro" \
-  -v "$D/models/qwen4_exp/nvidia/pp_hop.py:$V/models/qwen4_exp/nvidia/pp_hop.py:ro" \
-  -v "$D/models/qwen4_exp/nvidia/precision.py:$V/models/qwen4_exp/nvidia/precision.py:ro" \
-  -v "$D/parser/abstract_parser.py:$V/parser/abstract_parser.py:ro" \
-  -v "$D/parser/engine/parser_engine_config.py:$V/parser/engine/parser_engine_config.py:ro" \
-  -v "$D/parser/engine/streaming_parser_engine.py:$V/parser/engine/streaming_parser_engine.py:ro" \
-  -v "$D/parser/qwen3.py:$V/parser/qwen3.py:ro" \
-  -v "$D/v1/core/block_pool.py:$V/v1/core/block_pool.py:ro" \
-  -v "$D/v1/core/sched/scheduler.py:$V/v1/core/sched/scheduler.py:ro" \
-  -v "$D/v1/worker/gpu/spec_decode/mtp/config.py:$V/v1/worker/gpu/spec_decode/mtp/config.py:ro" \
-  -v "$D/v1/worker/gpu/spec_decode/mtp/speculator.py:$V/v1/worker/gpu/spec_decode/mtp/speculator.py:ro" \
-  -v "$D/v1/worker/gpu/spec_decode/ngram/speculator.py:$V/v1/worker/gpu/spec_decode/ngram/speculator.py:ro" \
-  -v "$D/v1/worker/gpu/spec_decode/target_dependent_ar/speculator.py:$V/v1/worker/gpu/spec_decode/target_dependent_ar/speculator.py:ro" \
-  -v "$D/model_executor/layers/fused_moe/experts/marlin_moe.py:$V/model_executor/layers/fused_moe/experts/marlin_moe.py:ro" \
-  -v "$D/models/qwen4_exp/common/qsa_indexer.py:$V/models/qwen4_exp/common/qsa_indexer.py:ro" \
-  -v "$D/models/qwen4_exp/nvidia/hyperconnection.py:$V/models/qwen4_exp/nvidia/hyperconnection.py:ro" \
-  -v "$D/models/qwen4_exp/nvidia/ngram_embedding.py:$V/models/qwen4_exp/nvidia/ngram_embedding.py:ro" \
-  -v "$D/models/qwen4_exp/nvidia/ops/hc.py:$V/models/qwen4_exp/nvidia/ops/hc.py:ro" \
-  -v "$D/models/qwen4_exp/nvidia/ops/cute_dsl/hc_up_gate_mix_small_m.py:$V/models/qwen4_exp/nvidia/ops/cute_dsl/hc_up_gate_mix_small_m.py:ro" \
-  -v "$D/model_executor/layers/mamba/ops/causal_conv1d.py:$V/model_executor/layers/mamba/ops/causal_conv1d.py:ro" \
-  -v "$D/v1/worker/utils.py:$V/v1/worker/utils.py:ro" \
-  -v "$D/v1/sample/ops/topk_topp_triton.py:$V/v1/sample/ops/topk_topp_triton.py:ro" \
-  -v "$D/v1/sample/ops/topk_topp_sampler.py:$V/v1/sample/ops/topk_topp_sampler.py:ro" \
-  -v "$D/v1/worker/gpu/model_runner.py:$V/v1/worker/gpu/model_runner.py:ro" \
-  -v "$D/v1/worker/gpu/sample/sampler.py:$V/v1/worker/gpu/sample/sampler.py:ro" \
-  -v "$D/v1/worker/gpu/sample/states.py:$V/v1/worker/gpu/sample/states.py:ro" \
-  -v "$D/v1/watermarking/gpu_sampler.py:$V/v1/watermarking/gpu_sampler.py:ro" \
+  "${BINDS[@]}" \
   -v "$PWD/runs/triton-cache:/root/.triton:rw" \
   -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 \
   -e NCCL_P2P_DISABLE=1 -e NCCL_IB_DISABLE=1 -e NCCL_DEBUG=WARN \

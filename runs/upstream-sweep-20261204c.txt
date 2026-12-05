@@ -1,0 +1,150 @@
+# Sweep 2026-12-04, twelfth pass (sweep time 13:17-13:30 UTC = 16:17-16:30 MSK 12-04;
+# user: "А сейчас глянь появилось что то ?").
+# Nothing pulled, prod untouched (main 70b67cf805 + jump/develop 9031ecf54f = reader v2 +
+# #66792 exact sampler + #71642 CoW fix, 19 branches, 33 binds). Read-only: one
+# `git fetch --filter=blob:none` in the workstation blobless clone
+# (/home/givis/Projects/vllm/rebase-rc0/wt-base), one GitHub API pass, four CT101 reads.
+# No restart, no launch.
+#
+# ANSWER: Nothing to take. 35 commits since the eleventh pass (main a3c49484e7 -> 3a3294feba,
+# 230 files, +16,460/-2,787). THREE of the fork's 64 files appear in the window
+# (vllm/envs.py, marlin_moe.py, vllm/v1/core/sched/scheduler.py) and all three are
+# non-conflicting hunks in different regions - the first multi-file overlap since the
+# rebase started, but still nothing to carry. Release still frozen: v0.35.0rc0 =
+# 6b013f5773, no rc1, no final; main is 241 past the tag and 396 past the prod base.
+#
+# The new GitHub items in our lane (all open, none merged):
+#   - #71864 PR [Bugfix][Mamba] skip full-block boundaries in _cache_partial_tail_block -
+#     looked like our bug (Mamba prefix caching publishes a stale mid-block state under a
+#     full-block hash). Analyzed against our geometry: NOT triggerable here. The trigger
+#     needs a prefill chunk that starts mid-block and runs PAST a block boundary without
+#     exporting an internal checkpoint. Our scheduler's _mamba_block_aligned_split always
+#     stops such a chunk at the next 1728 boundary (the `next_block_boundary` stop), and
+#     the only path that skips that stop is the internal-checkpoint path, which writes the
+#     checkpoint into the reserved slot (the PR's own precondition excludes it). The file
+#     is not in the fork's 64 -> no conflict; watch for the merge.
+#   - #68779 issue [Bug] Hybrid Mamba + DFlash: _mamba_block_aligned_split splits on
+#     cache_config.block_size (64) instead of the Mamba block (4544) -> 0 % prefix-cache
+#     hits by default, and with a retention interval the SSM resume is up to a block older
+#     than the hash claims. NOT our geometry: the desync comes from a 64-token
+#     prefix-cacheable SW group (DFlash) making cache_config.block_size the minimum over
+#     groups; we run no DFlash and set --block-size 1728 = the mamba block, which is
+#     exactly why our hits are ~98 %. Read-only reminder, no action.
+#   - #71835 PR [Feature][WIP] scheduler-side PLE connector for prefill - the upstream PLE
+#     framework of RFC #67922, first provider = Qwen n-gram table in host memory; benchmarked
+#     on Qwen3.8-Flash-Next, input throughput within +/-1 % of native UVA. WIP, not merged;
+#     a long-term complement/replacement for the fork's mmap reader, watch only.
+#   - #71831 PR additive compat helper get_mamba_prefill_checkpoint_position (+160/-0,
+#     no behavior) - a prerequisite of the multi-region repair work; no action.
+#   - #71821 PR prefill cadence at the active-request limit - needs
+#     --prefill-schedule-interval > 1, which we do not use; inert.
+#   - #69488 PR batch invariance for Qwen GDN_ATTN layers - only under
+#     VLLM_BATCH_INVARIANT, off here; inert.
+#
+## 1. Heads and counts
+- main at the sweep = 3a3294feba (12-04 04:58:54 -08:00 = 12:58:54Z, "[CI] Build the arm64
+  CUDA image with a registry layer cache" #71132), 396 past the prod base 70b67cf805,
+  241 past the tag.
+- releases/v0.35.0 = 6b013f5773 unchanged (v0.35.0rc0, 12-01). No rc1, no final.
+- Eleventh pass saw main a3c49484e7 (12-04 04:58:12Z); the window is +35 commits, 230 files,
+  +16,460/-2,787.
+- Prod: 9031ecf54f (19 branches, 33 binds), health 200, restarts 0, pool 8,513,909
+  (8.12x @ 1M), PLE 100 %.
+
+## 2. The 35 commits (a3c49484e7..3a3294feba), by lane - none on a path the rig runs
+- Rust frontend x9: #71631 logprobs/prompt logprobs over gRPC, #71519 Hub files over partial
+  HF caches, #71798 Qwen Coder tool markers as tokens, #71777 rust/AGENTS.md, #71663
+  repetition detection, #71156 HiSparseConnector metrics, #71653 explicit zero penalties,
+  #71527 prompt-cache counts, #71018 lossless JSON Struct fields. We serve with the Python
+  API server; inert.
+- ROCm x8: #69380 AITER FA chunk table by search, #67145 AITER FP8-query prefill attention,
+  #71792/#71613 CI fixes, #61962 DSv4.1 MXFP8 MoE activations before MoRI, #66485 64
+  split-KV segments on gfx942, #66484 MXFP4 MoE tiles gfx942, #68189 online fp8_per_channel
+  on gfx942. Inert on sm80/CUDA.
+- Models / MM x3: #70577 RoBERTa-style encoder position offset, #70649 LLaVA
+  mm_device_do_normalize, #71117 Ergo support (section 3.2).
+- LoRA x2: #69435 absorbed MLA kv_b_proj through Punica, #71736 LFM3-VL language-backbone.
+- Engine perf x1: #67506 batch per-output sample logprobs in EngineCoreOutputs (section 3.3).
+- KV connector x2: #67532 Mooncake reuse across PP sizes, #71566 AuxOutput warning when
+  routed experts refuse connector hits - no connector here.
+- Recipes x2: #71832 Kimi-K3.1-Pro MoRI P/D doc, #71796 Kimi-K3.1-Pro B200 AgentX preset.
+- XPU x2 (#71491 UT, #71508 CI), CI x1 (#71132 arm64), docs-security x1 (#57153), EC x1
+  (#70949 CPU embeddings on encoder-cache reset), EPLB x1 (#66013 startup hang with a
+  pipeline stage that has no MoE layers), RL x1 (#69771 aux-output release order),
+  frontend x1 (#70913 Azure Blob in kwargs_refs).
+
+## 3. The three overlapping files - all clean
+### 3.1 vllm/envs.py (#70913 Azure Blob)
+Adds five AZURE_STORAGE_* credentials to the TYPE_CHECKING block (right after S3_*), the
+environment_variables dict (next to the S3 entries) and compile_factors. The fork's hunks
+are its own entries at TYPE_CHECKING ~225 and the env dict ~1748 (VLLM_MTP_DRAFT_HEAD_PATH,
+VLLM_QWEN4EXP_PP_INT8_HOP, VLLM_PARSER_SKIP_WITHOUT_TOOLS) - different locations, no
+conflict, nothing to take.
+### 3.2 marlin_moe.py (#71117 Ergo) - real overlap, still clean
+#71117 builds Ergo on Qwen4Exp and adds a QAT-only MXFP8 activation emulation to the Marlin
+MoE path: the mxfp8_utils import, kMxfp8Dynamic, `emulate_mxfp8_activations =
+moe_config.qat_activation_key == kMxfp8Dynamic`, _maybe_emulate_act_quant + an activation()
+override, and two call sites (MarlinExperts, BatchedMarlinExperts). The fork's hunks are
+`import os` at the top, a ~155-line Triton canonical-order block inserted after the
+quant_utils import (base lines 55-57) and the canonical-order call inside fused_marlin_moe
+(base line 317). The upstream import additions land 2 lines above the fork's insertion
+context (kMxfp8Dynamic after kMxfp4Static, base ~line 53) - adjacent, not overlapping; the
+call sites are in functions the fork does not touch. Expected clean merge; re-check at the
+rebase. In prod it is inert: our AWQ-g32 experts have no QAT activation key, so
+emulate_mxfp8_activations stays False.
+### 3.3 scheduler.py (#67506 logprobs batching) - different region
+#67506 rewrites the tail of update_from_output (EngineCoreOutputs packing: logprob_rows,
+packed_logprobs) around lines 2432-2847 of the new file and changes the protocol plus
+vllm/v1/engine/logprobs.py (not in the fork's 64). The fork's hunks are the FN12 cap at
+init (445), the aligned split (646), the schedule loop (807/846/1019) and the prefill parts
+(1331/1402/1649) in fork-base coordinates - no overlap. Behavior-neutral for logprob
+requests, less per-output transport work; arrives with the rebase, not cherry-picked.
+
+## 4. New GitHub items in our lanes (created since 05:55Z 12-04, all open)
+- #71864 PR [Bugfix][Mamba] Skip full-block boundaries in _cache_partial_tail_block -> the
+  Mamba partial-tail bug analyzed in the ANSWER; not triggerable at our geometry, file not
+  in the fork's 64, watch for merge.
+- #68779 issue [Bug] Hybrid Mamba + DFlash block-size desync -> not our geometry (block-size
+  1728 = mamba block, no DFlash SW group); explains why the explicit block size matters.
+- #71835 PR [Feature][WIP] scheduler-side PLE connector for prefill (RFC #67922) -> the
+  upstream PLE for our exact model, +/-1 % vs UVA, WIP; watch only.
+- #71831 PR additive get_mamba_prefill_checkpoint_position helper; no behavior.
+- #71821 PR prefill cadence (needs --prefill-schedule-interval > 1); inert.
+- #69488 PR GDN batch invariance (needs VLLM_BATCH_INVARIANT); inert.
+- Not ours: #71869/#71783 Qwen4Exp SM120 kernels, #71866 Qwen4 XPU, #71847/#71768
+  Qwen4-35B-A3B recipes (NVFP4 5090, DGX Spark, SM86 note), #71855 ROCm MTP plugin,
+  #71862/#71858 KV/weight-transfer connectors, #71851 RL KV allocator, #71852 max-model-len
+  auto, #71839 boto3 imports, #71827 selective KV repair, #71820/#71836 AuxOutput,
+  #71791 DSA ShardQ, #71790 NaN logits -> structured output 500, #71782 FlexAttention NaN
+  tail, #71799/#71793/#71766 Rust.
+- Watch statuses: #71659 Qwen4 MoE still OPEN (updated 13:07Z), #71748 still OPEN (07:07Z),
+  #71747 still OPEN (09:18Z), #71763 still OPEN (09:12Z). No change for #71685/#71295/
+  #71144/#69042 in the window.
+
+## 5. Overlap summary for the rebase
+Fork files (patches/jump-increment-20261129.diff, base 70b67cf805..9031ecf54f) vs the 230
+files changed upstream: envs.py, marlin_moe.py, scheduler.py. All three are reads of the
+same files, none of them conflicting regions (sections 3.1-3.3). The next real conflict
+wave remains #71659 Qwen4 MoE (open, 7 of our 64 files).
+
+## 6. Environment in the window: hardware session on the host
+- The host rebooted at 15:24:34 MSK (12:24:34Z) after a long power-off window:
+  boot -2 ran 05:11:56-09:14:29 MSK, boot -1 lasted 49 s (09:35:43-09:36:32), then the box
+  was off 09:36:32-15:24:34 MSK (5 h 48 m) - the user's hardware work (PCIe caps / CMP
+  VBIOS). Kernel on this boot = 7.0.14-32-z2p-pve, as designed.
+- CT101 up 12:27:26Z; dockerd restarted with it and restored qwen-intel by policy at
+  12:27:30Z (container Created 12-03 22:37 unchanged, restarts 0). Engine init 24.16 s
+  (12:30:24Z), pool 8,513,909 unchanged, group sizes (1728, 1728, 1728, 1728, 8, 1728),
+  health 200 at 12:31Z. Autowarm detected the new server instance and re-warmed PLE to
+  47.68/47.68 GiB (100 %) in 40.5 s; "server 200 after the warm" at 12:31:46Z.
+- Tripwire ALERT at 12:42:39Z (tb=3 err=18): the +1 traceback is the OLD instance's SIGTERM
+  shutdown traceback at 12:27:18 ("force killing sub process VLLM::Worker_PP0/1/2" while
+  stopping), not a start failure - zero tracebacks after 12:27:30 and err=18 unchanged.
+  The known post-reboot first-start transient did NOT recur this time.
+- GPUs after the reboot: all 3 at PCIe Gen3 x16, power limit 250 W each (held across the
+  host reboot - no re-apply), idle ~44 W. The re-soldered card still trains x16.
+
+## 7. Verdict
+Nothing to take. Three file overlaps, zero conflicts; six new items analyzed, five inert at
+our geometry, one (#71864) a Mamba hygiene fix to watch - the file is outside the fork, so
+it lands on its own at the rebase. Rebase target unchanged: the v0.35.0 final, ~12-06.

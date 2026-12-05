@@ -7,16 +7,16 @@ pipeline parallelism across 3 **CMP 170HX cards (fuse-unlocked to 80 GiB each,
 sm80/Ampere — see [cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx-driver-fuse))**,
 1M-token context, MTP-4 + n-gram speculative decoding, fp8 KV cache.
 
-## Production (since 2026-11-29)
+## Production (since 2026-11-29; on `main@f8d35134` since 2026-12-05)
 
 | | |
 |---|---|
-| Base | vLLM `main@70b67cf805` (`0.34.1rc1.dev319+g70b67cf805`) |
-| Fork | `jump/develop` @ `9031ecf54f` = base + 19 feature branches (six carry upstream work: #58449, the #70750 kernel, the #52905 conv fix, the #61217 parser rule, the #66792 exact sampler kernel ported onto this base, and #71642's CoW copy fix; the 19th is our PLE reader change), published as one diff: [`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff) |
-| Image | `vllm-jump-test:70b67cf8` — the nightly of that commit + test imports ([`docker/jump-test.Dockerfile`](docker/jump-test.Dockerfile)) |
-| Config / launcher | [`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml) / [`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) |
-| KV pool | **8,513,909 tokens / 8.12×** (45.1 GiB) — unchanged by the canonical token order; −0.04 % from the fused draft graph; the sampler workspace and the CoW fix left it as it was |
-| Switch / rollback | `./switch-stack.sh jump\|old` — 3.5–4 min, falls back to the other stack if the asked-for one does not serve (§6) |
+| Base | vLLM `main@f8d3513405` (`0.35.0rc1.dev290+gf8d351340`) |
+| Fork | `jump/on-main` @ `28206625dd` = base + the fork re-ported, 25 `vllm/` files. The history lives on as `jump/develop` @ `0a702de3e1` on `jump/base-next` (18 feature branches, same tree): two of the old nineteen are upstream's own on this base (#58449, the #66792 exact sampler), one is new (`qwen4-parser`). Published as one diff: [`patches/jump-increment-20261205.diff`](patches/jump-increment-20261205.diff) (47 files, +5,138/−133) |
+| Image | `vllm-jump-test:f8d35134` — the nightly of that commit + test imports ([`docker/jump-test.Dockerfile`](docker/jump-test.Dockerfile)) |
+| Config / launcher | [`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml) / [`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) — the overlay list is read from git |
+| KV pool | **8,518,855 tokens / 8.12×** (45.2 GiB); 8,513,909 on the previous base |
+| Switch / rollback | [`scripts/switch-to.sh`](scripts/switch-to.sh) `<launcher> <fallback>` — ≈ 5 min, falls back to the other stack if the asked-for one does not serve; the previous base is one command away (§4, §6) |
 
 Measured on 2026-11-29 against the old base with the same kit on the same day
 (§8, [`runs/perf-20261129.txt`](runs/perf-20261129.txt)): cold prefill
@@ -39,9 +39,19 @@ deterministic, solo speed flat. Since 21:34 MSK the same day a `</think>` quoted
 inside a tool-call argument survives the whole-output parse too (upstream #61217,
 §9.17) — a parser-side change, nothing for the step time.
 
-> **The serving container runs the test image.** Since the switch it is
-> `vllm-jump-test:70b67cf8` — never `docker stop` / `docker rm` it as a "test
-> container": that **is** production. Stack changes go through `switch-stack.sh`.
+Moved onto `main@f8d35134` on 2026-12-05 at 15:59 MSK (§4,
+[`runs/base-jump-switch-20261205.txt`](runs/base-jump-switch-20261205.txt)):
+faster everywhere at the same temperature-0 outputs — cold prefill
++2.6…+3.7 % (+11…+14 % on the 64k–1M deep-check prompts), the cached-prefix
+TTFT intercept 0.600 → 0.507 s, N=8 aggregate code 869 → 987 tok/s, prose
+864 → 901, structured 1,379 → 1,413; teacher-forced logprobs: code better,
+prose and Russian neutral
+([`runs/base-jump-next-20261205.txt`](runs/base-jump-next-20261205.txt)).
+
+> **The serving container runs the test image.** It is `vllm-jump-test:f8d35134`
+> since 2026-12-05 (`vllm-jump-test:70b67cf8` from 2026-11-29) — never
+> `docker stop` / `docker rm` it as a "test container": that **is** production.
+> Stack changes go through `switch-to.sh`.
 
 > **Fixed since 2026-11-30 08:25 MSK — the stack was not run-to-run
 > reproducible.** Until then two
@@ -63,10 +73,12 @@ inside a tool-call argument survives the whole-output parse too (upstream #61217
 > since 09:28 costs 1.7 %
 > ([`runs/marlin-order-trial-20261130.txt`](runs/marlin-order-trial-20261130.txt), §9.13).
 
-Next planned step: when the `v0.34.1` tag appears, rebase `jump/develop` onto
-it, re-run the suites, the trial and the deep check, then switch (§4); the arm
-to beat is `trial-new-20261129T075944Z`. The DFlash lane lives on the old stack
-only (§5).
+Next planned step: the fork is one merge-tree dry run away from any newer
+main (§4; every sweep since 2026-12-05 reports "to deploy" and "prep
+available" separately). When `v0.35.0` final is tagged, move onto it the same
+way — rebase the feature line, re-run the suites, the trial and the deep
+check, then switch; the arm to beat is `trial-new-20261205T101856Z`. The
+DFlash lane lives on the old stack only (§5).
 
 ### Contents
 
@@ -123,9 +135,12 @@ only proven in someone else's SGLang fork.
   (`pct set <vmid> --memory <MiB>`); the real numbers live in the host's
   cgroups, not in `pct status`:
   `/sys/fs/cgroup/lxc/<vmid>/memory.{max,current,events,stat}`.
-- Inside: docker; the fork trees in `/root/src/vllm-sm80` (old stack) and
-  `/root/src/vllm-jump/develop` (production); models in `/home/models`
-  (mounted into the container read-only as `/models`).
+- Inside: docker; the fork trees in `/root/src/vllm-sm80` (the pinned base of
+  the old stack), `/root/src/vllm-jump/next` (production, `jump/on-main`),
+  `/root/src/vllm-jump/develop-next` (`jump/develop`, the same tree with the
+  history) and `/root/src/vllm-jump/develop` (the previous base, the rollback
+  line); models in `/home/models` (mounted into the container read-only as
+  `/models`).
 
 ## 3. Configuration
 
@@ -159,6 +174,36 @@ API key (`api-key:` in the yml; the repo copies carry the placeholder
 
 ## 4. Production base: the fork on main
 
+**Second move, 2026-12-05** ([`runs/base-jump-next-20261205.txt`](runs/base-jump-next-20261205.txt),
+[`runs/base-jump-switch-20261205.txt`](runs/base-jump-switch-20261205.txt)).
+Production runs `main@f8d35134`, the newest commit with a nightly image
+(#71659 Qwen4 MoE, #70919, #70994 among others): the image
+`vllm-jump-test:f8d35134` and the fork tree `jump/on-main` @ `28206625dd` in
+`/root/src/vllm-jump/next`, 25 `vllm/` files bound, the list read from git by
+the launcher. The increment was re-ported first (5 conflicted files; one
+semantic conflict that only the CPU suites caught: the new `parser/qwen4.py`
+deleted a transition this fork had removed long ago — KeyError on
+constructing the Qwen4 parser, fixed in `qwen4-parser`), then the history:
+`jump/develop` @ `0a702de3e1` on `jump/base-next` is the old line replayed
+with `git rebase --rebase-merges --empty=drop` (7 conflict stops) and has the
+identical tree. Two features are upstream's own on this base and left the
+fork (`qsa-draft-meta`, `sampler-exact`); `qwen4-parser` is new. Verified:
+CPU suites with zero fork-only failing ids, GPU test sets identical to the
+stock tree's, a server-down trial and two diagnostic windows — faster
+everywhere (cold prefill +2.6…+3.7 %, +11…+14 % on 64k–1M prompts; N=8
+aggregate code 869 → 987 tok/s, prose 864 → 901), temperature-0 outputs
+identical, teacher-forced logprobs code better / prose and Russian neutral.
+On the new production the parser's verdicts on eight fixed tool-call bodies
+(stream and non-stream) are identical to the old base's, and so are its
+temperature-0 tool calls. The content is one diff:
+**[`patches/jump-increment-20261205.diff`](patches/jump-increment-20261205.diff)**
+(47 files, +5,138/−133; applies cleanly on a pristine `f8d3513405`). The
+previous line stays as the rollback: `jump/develop-70b67cf8` @ `9031ecf54f`
+in `/root/src/vllm-jump/develop`, the image `vllm-jump-test:70b67cf8`, and
+the launcher as it was — on the rig as
+`runs/nd/run-qwen38fn-jump.sh.before-f8d35134`.
+Everything below is the first move (2026-11-29) unless it says otherwise.
+
 The pinned base (`7d0b4e57`) was seven weeks and three minor versions old
 (3,317 commits behind), and nothing from upstream cherry-picks onto it one by
 one — the rebase dry-run of 2026-11-27
@@ -169,7 +214,8 @@ decode-resume fix `#70068` that `v0.34.1rc0` lacks.
 
 **Where it lives.** In the fork repo on CT 101 (the production checkout of the
 old stack is not touched), one branch per feature, merged `--no-ff`:
-`jump/base` is upstream; `jump/develop` @ `9031ecf54f` is base + 19 feature
+`jump/base` is upstream; the line of that base — `jump/develop-70b67cf8` @
+`9031ecf54f`, named `jump/develop` until 2026-12-05 — is base + 19 feature
 branches (64 files, +7,786/−1,974), checked out in a second worktree,
 `/root/src/vllm-jump/develop`. Its content on GitHub is one diff:
 **[`patches/jump-increment-20261129.diff`](patches/jump-increment-20261129.diff)**
@@ -197,10 +243,13 @@ the PLE disk-offload reader of branch `jump/feat/ple-mmap-reader` (tests
 first; reader v2, the branch head and what production runs since 16:27 MSK — v3 was tried 17:34–18:09 MSK, rolled back and taken off the branch; its diff is kept with the record, §9.18).
 
 **How it serves.** The launcher
-[`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) binds the 33
-changed `vllm/` files (27 fork files + the six of the #66792 port) over the image `vllm-jump-test:70b67cf8` (the nightly of
-that commit plus the tests' own imports — no other version differs). Nothing is
-rebuilt. The launcher sets `VLLM_PARSER_SKIP_WITHOUT_TOOLS=1` and
+[`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) binds every
+`vllm/` file the fork changes against its base over the image — 25 over
+`vllm-jump-test:f8d35134` since 2026-12-05, 33 over `vllm-jump-test:70b67cf8`
+before (27 fork files + the six of the #66792 port) — and reads that list
+from git, so a base move cannot leave a new fork file unbound. The image is
+the nightly of that commit plus the tests' own imports — no other version
+differs. Nothing is rebuilt. The launcher sets `VLLM_PARSER_SKIP_WITHOUT_TOOLS=1` and
 `VLLM_MARLIN_MOE_CANONICAL_ORDER=1` (see below).
 
 **What is carried** (branch → what it does → origin):
@@ -219,13 +268,14 @@ rebuilt. The launcher sets `VLLM_PARSER_SKIP_WITHOUT_TOOLS=1` and
 | `block-pool-promotion-guard` | tolerant hash promotion (the assert behind the 2026-11-04 engine crash is still upstream) | own |
 | `stand-tests` | the rig's own tests | own |
 | `marlin-moe-order` | canonical token order inside every expert for the Marlin MoE kernel — bit-reproducible temp=0 (`VLLM_MARLIN_MOE_CANONICAL_ORDER=1`) | own (§9.13) |
-| `qsa-draft-meta` | the MTP drafter updates its QSA side-cache metadata in place instead of rebuilding it on the host | upstream #58449 (§9.14) |
+| `qsa-draft-meta` | the MTP drafter updates its QSA side-cache metadata in place instead of rebuilding it on the host | upstream #58449 (§9.14) — upstream's own on `f8d35134`, off the fork since 2026-12-05 (the branch stays on the previous line) |
 | `hc-small-m-sm80` | upstream's fused small-M HC up-projection + gate mix dispatched on sm80 for M ≤ 16 | upstream #70750's kernel + our capability-80 dispatch (§9.15) |
 | `gdn-conv-fp32` | the Triton causal conv kernels multiply in fp32 (decode, MTP rows, mixed prefill chunks) | upstream #52905 as it is (§9.16) |
 | `parser-skipped-span` | a non-tool marker inside a skipped tool span (a `</think>` quoted in an argument) is forwarded to the tool pass instead of firing its reasoning transition | upstream #61217 as it is + our chain canaries (§9.17) |
 | `ple-mmap-reader` | the disk-offload PLE reader gathers its rows from mappings of the shard files instead of two syscalls per row: one take per contiguous run of shards for any batch size, numpy index maths, a sampled page-cache check; a cold shard keeps upstream's read-ahead hint. In production since 2026-12-03 16:27 MSK as reader v2 (the first version, 13:27–16:23 MSK, cost decode ~3 % and a 1 s check every 30 s): outputs bit-identical, decode 1–2 % above the old reader, prefill −27 % on text the process has read before. Reader v3 (the pages mapped in the background) served 17:34–18:09 MSK and was rolled back: never-read text prefilled at the warm speed (7.40 s against 7.86–8.63 s) and its prefill logprobs were bit-identical to v2's, but decode did not gain and that boot's greedy texts differed in three of four tasks; it was taken off the branch on the user's word (its diff stays with the record) | own (§9.18) |
-| `sampler-exact` | upstream's exact Triton top-k/top-p kernel (exactly k, the top-p mass exact to FP32 rounding, ties by the lowest token id) replaces the Qrita pivot/Gaussian approximation on the verification rows of every sampling request; the kernel is 3–9× cheaper (microbench), the step time unchanged within noise; in production since 2026-12-03 22:36 MSK | upstream #66792 ported onto this base (§9.19) |
+| `sampler-exact` | upstream's exact Triton top-k/top-p kernel (exactly k, the top-p mass exact to FP32 rounding, ties by the lowest token id) replaces the Qrita pivot/Gaussian approximation on the verification rows of every sampling request; the kernel is 3–9× cheaper (microbench), the step time unchanged within noise; in production since 2026-12-03 22:36 MSK | upstream #66792 ported onto this base (§9.19) — in main since 2026-12-05: off the fork (the branch stays on the previous line) |
 | `cow-runs` | `_block_copy_runs` merges the dimensions of a block copy in memory order: one run per LBNHC page instead of 3,456, so the partial-prefix-hit copy-on-write drops from ~11.6 ms to 0.19 ms of GPU time per request (61×, bench at the rig's own geometry); outputs bit-identical, step time unchanged; in production since 2026-12-04 01:41 MSK | upstream issue #71642's fix + our tests (§9.20) |
+| `qwen4-parser` | `Qwen4Parser` — new on main `f8d35134` — builds on this fork's `qwen3_config`, which has no bare `<function=` fallback left to drop: the stock constructor raised KeyError, the transition is now dropped only when present (with its test) | own (2026-12-05) |
 
 **Not carried — upstream has it now:** sm80 fp8 KV, PLE under PP, prefill
 checkpoints, GDN fusion, PLE staging (`engram-config: {disk_offload: true}`
@@ -341,7 +391,10 @@ wins our shapes at every M), vllm#65470 QSA compact grid (in noise on our
 864-token chunks), port-gdn-61952 breakable GDN CUDA graphs (solo decode
 −6…−11 %, reverted same day). Sweep records: `runs/upstream-sweep-*.txt`.
 
-**Rollback ladder on the old stack:** `switch-stack.sh old`, then if needed —
+**Rollback from `f8d35134`:** `switch-to.sh runs/nd/run-qwen38fn-jump.sh.before-f8d35134 run-qwen38fn-jump.sh`
+puts the previous base back (≈ 4 min, nothing to edit: the image, the tree
+and the launcher copy all stay on the rig). Further down, the old stack's
+ladder: `switch-stack.sh old`, then if needed —
 decode-boundary off (`cd /root/src/vllm-sm80 && git checkout dflash2-pool &&
 cd /root/qwen38fn && ./run-qwen38fn.sh`, ≈ 4 min); n-gram off
 (`CONFIG=$PWD/configs/awq-1m-fp8-ssmbf16-mtp4.yml ./run-qwen38fn.sh`); the
@@ -390,8 +443,8 @@ needs none of this: it shares the target's rope and was always flat to 1M.
 
 ```bash
 # on CT 101, from /root/qwen38fn
-cd /root/qwen38fn && ./run-qwen38fn-jump.sh        # start the new base (prod since 2026-11-29)
-cd /root/qwen38fn && ./switch-stack.sh old|jump    # stop, start the other stack, wait for 200; falls back if it does not serve
+cd /root/qwen38fn && ./run-qwen38fn-jump.sh        # start production (main f8d35134 since 2026-12-05)
+cd /root/qwen38fn && setsid nohup bash runs/jump-next/scripts/switch-to.sh <launcher> <fallback launcher> >/dev/null 2>&1 </dev/null &   # swap stacks, wait for 200, PLE warm; falls back if it does not serve. Rollback: runs/nd/run-qwen38fn-jump.sh.before-f8d35134 first
 cd /root/qwen38fn && IMAGE=vllm-sm80:q38fn FORK=/root/src/vllm-sm80 ./run-qwen38fn.sh   # the old stack by hand
 ./switch-to-awq.sh    # model switch: rm container, clean /dev/shm + kv-disk, start, restart-policy
 ./clean-kv.sh         # the KV-corruption remedy (before tiering was disabled): wipe kv-disk + restart
@@ -399,8 +452,9 @@ docker logs qwen-intel 2>&1 | grep -cE "partial-cow|hash-promote|Traceback"   # 
 python3 /root/qwen38fn/tools/ple_resident.py                                  # PLE residency: 100 % expected (read-only)
 ```
 
-- **The serving container runs the test image** (`vllm-jump-test:70b67cf8`)
-  since the 2026-11-29 switch — do not stop or remove it as a "test container".
+- **The serving container runs the test image** (`vllm-jump-test:f8d35134`
+  since 2026-12-05, `vllm-jump-test:70b67cf8` from the 2026-11-29 switch) — do
+  not stop or remove it as a "test container".
 - Docker RestartPolicy — **unless-stopped** (otherwise the server did not come
   back after a host power-off — the main cause of "it died after a reboot").
 - The launcher cleans `/dev/shm/vllm_offload_*.mmap` and psm_* left over from a
@@ -822,13 +876,19 @@ as ±15 %.
 ## 10. Reproducing from scratch (short version)
 
 1. Proxmox: create the CT (§2), pass the cards through, `swap 0`, install docker.
-2. The production base since 2026-11-29: the Docker Hub nightly
-   `vllm/vllm-openai:nightly-70b67cf80585b671b57ea748232ff6c68e7ba4d7`, loaded
-   as `vllm-jump-test:70b67cf8` with the tests' own imports (pytest plugins,
+2. The production base since 2026-12-05: the Docker Hub nightly
+   `vllm/vllm-openai:nightly-f8d35134050854e7f3fabae9d16a070d98132e05`, loaded
+   as `vllm-jump-test:f8d35134` with the tests' own imports (pytest plugins,
    httpx, cohere, ruff — [`docker/jump-test.Dockerfile`](docker/jump-test.Dockerfile);
-   CT 101 cannot pull from Docker Hub, so build elsewhere, `docker save`,
-   and `docker load` there), and a checkout of `main@70b67cf805` + `git apply
-   patches/jump-increment-20261129.diff` in `/root/src/vllm-jump/develop`.
+   a plain `docker pull` of it timed out on the multi-GiB layers, so
+   `scripts/oci-fetch.py` fetched the image blob by blob with resume and
+   digest checks instead, 248 s for 9.33 GiB compressed), and a checkout of
+   `main@f8d35134` + `git apply patches/jump-increment-20261205.diff` in
+   `/root/src/vllm-jump/next`. The previous base (2026-11-29 → 12-05) stays
+   on the rig as the rollback: the nightly
+   `vllm/vllm-openai:nightly-70b67cf80585b671b57ea748232ff6c68e7ba4d7` as
+   `vllm-jump-test:70b67cf8`, and `/root/src/vllm-jump/develop` = a checkout
+   of `main@70b67cf805` + `git apply patches/jump-increment-20261129.diff`.
    The old stack stays available: the clee repo (Dockerfile) built as
    `vllm-sm80:q38fn` on the pinned nightly `7d0b4e57`, and `/root/src/vllm-sm80`
    = a checkout of that commit + `git apply patches/fork-increment-20261128.diff`.
@@ -838,7 +898,7 @@ as ±15 %.
    `jump-1m-fp8-ssmbf16-mtp4-ngram.yml` start production (set the real API key
    on the server — the repo copies carry `<set-on-server>`);
    `run-qwen38fn.sh` + `awq-1m-fp8-ssmbf16-mtp4-ngram.yml` start the old
-   stack; `switch-stack.sh` moves between the two.
+   stack; `switch-to.sh <launcher> <fallback launcher>` swaps stacks (§6).
 5. `docker update --restart unless-stopped` after the first start; install the
    PLE autowarm (`scripts/ple-autowarm.sh` → `/root/qwen38fn/tools/`,
    `scripts/ple-autowarm.service` → `/etc/systemd/system/`,
@@ -869,6 +929,7 @@ as ±15 %.
 | 12-02 | sweep No.5: **`v0.35.0rc0` tagged 12-01 21:27 MSK, and 0.34.1 will not exist** — the rebase target is the v0.35.0 final (≈ 12-06; no rc image exists), main +31 with nothing for the rig ([`runs/upstream-sweep-20261202.txt`](runs/upstream-sweep-20261202.txt)); upstream #52905 (the GDN causal conv in fp32, two lines) **taken on the user's word** — in production since 10:36 MSK, prompt logprobs unchanged (pure prefill is another kernel), decode deterministic, acceptance 69.0 → 69.8 %, solo speed flat, the fork at 15 branches / 25 binds ([`runs/gdn-conv-fp32-trial-20261202.txt`](runs/gdn-conv-fp32-trial-20261202.txt)); sweep No.6 (17:25 MSK): main +50, no rc1, nothing for the rig — #71242 (QSA ring capacity) and #70838 (Mamba state on the common grid) are inert on the 1728/8 geometry, the fork over main keeps its three known conflicts; watch #71326 (adaptive verification, draft) ([`runs/upstream-sweep-20261202b.txt`](runs/upstream-sweep-20261202b.txt)); sweep No.7 (20:15 MSK): main +13, no rc1, nothing for the rig — #64621 (FlashInfer GDN prefill route; the rig logs `Triton/FLA GDN prefill kernel`, sm80 never takes FlashInfer) and #65510 (ReplaySSM page layout; ReplaySSM is off) are unreachable; found outside main: the serving chain drops a literal `</think>` inside a tool-call argument on every whole-output parse (non-streaming chat, Responses finalization) while per-token streaming keeps it (upstream #61206 / #61217) — reproduced on the prod build with a parser probe, the fix went in the same evening (next clause) ([`runs/upstream-sweep-20261202c.txt`](runs/upstream-sweep-20261202c.txt)); upstream #61217 (a non-tool marker inside a skipped tool span is forwarded to the tool pass: a `</think>` quoted in a tool-call argument survives the whole-output parse) **taken on the user's word** — in production since 21:34 MSK after a 216 s relaunch, tests red 9 → green 183, `tests/parser` + `tests/reasoning`: failing ids 652 = 652 on develop and on the branch, the deployed file replayed in the serving container (thinking on, whole output 10/10 lost → kept), speed unchanged, the fork at 16 branches / the same 25 binds; two refinements: the hole is the thinking-on lane only, and the model itself cannot emit the tag into an argument, so the live canaries are regression checks; pi's AGENTS.md think-tag rule narrowed, not removed ([`runs/parser-skipped-span-20261202.txt`](runs/parser-skipped-span-20261202.txt); tag `prod-mtp4-ngram-jump-marlin-order-qsa-draft-meta-hc-sm80-gdn-conv-fp32-parser-markers-20261202`) |
 | 12-03 | sweep No.8: main +43, nothing on our path ([`runs/upstream-sweep-20261203.txt`](runs/upstream-sweep-20261203.txt)); #71495 measured on the word and **closed** (≤1.7 ms per mixed step) — its probe found prefill host-bound: the PLE row reader 34 % of every solo prefill step, mixed steps fully eager ([`runs/mixed-step-profile-20261203.txt`](runs/mixed-step-profile-20261203.txt)); lever L1 **in production since 13:27 MSK** — the reader gathers rows from mappings: real-text cold prefill −27 % (139K: 10.6 → 7.7 s), the storm's step −23 %, outputs bit-identical; the first version cost decode ~3 % and a 1 s page-cache check every 30 s; 15:00–18:20 MSK: the decode autopsy on the user's word (a decode step is host-bound step preparation on every stage; next lever: attention metadata), **reader v2 in production since 16:27 MSK** (one take per contiguous run of shards for any batch, a sampled check): outputs bit-identical, decode +1…+2 % over the old reader, no hitches; reader v3 (pages mapped in the background: a row's first touch through a mapping is a minor fault as dear as the old read) served 17:34–18:09 MSK on the word and was **rolled back**: never-read text at the warm speed and prefill logprobs bit-identical, but no decode gain and three of four greedy texts plus the needle control differed from every other boot (v2 back since 18:12 MSK; v3 taken off the branch at 18:32 MSK on the user's word, its diff kept with the record) ([`runs/ple-mmap-reader-20261203.txt`](runs/ple-mmap-reader-20261203.txt)); 22:00–23:05 MSK: the **#66792 exact top-k/top-p kernel** ported onto this base and trialled on the user's word (14 files verbatim + the kernel file whole; lint clean, the exactness suite 168/168 on sm80, the 7 FlashInfer failures reproduced on the base) — **in production since 22:36 MSK**: outputs bit-identical (prompt logprobs, all four greedy texts), battery 69.8 vs 69.9 %, speed within noise (the kernel 3–9× cheaper in the microbench, the step 19.4 ± 0.4 ms flat, code N=1 −0.6 %), kept for the exactness on the user's word (18 branches, 32 binds); tag `prod-mtp4-ngram-jump-marlin-order-qsa-draft-meta-hc-sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-sampler-exact-20261203`) |
 | 12-04 | sweep No.10: main +23, zero of the fork's 47 files touched, nothing to take; `v0.35.0rc0` is still the only release (main 184 past the tag). The one new item on our path is upstream issue **#71642** — the copy-on-write run splitter: measured at the rig's own geometry on GPU 1 (side container, no downtime) 41,508 runs of 512 B per partial-hit copy, **11.6 ms → 48 runs, 0.19 ms** with the stride-sorted merge, bytes identical. **In production since 01:41 MSK** (19 branches, 33 binds): outputs bit-identical (prompt logprobs 0/862, 4/4 greedy texts, battery 69.8 vs 69.9 %, needle found), the step within noise; the first relaunch (22:33 UTC) was a no-op because the merge ran before the branch was committed — the real one 22:37 UTC, 218 s ([`runs/cow-runs-20261204.txt`](runs/cow-runs-20261204.txt), [`runs/upstream-sweep-20261204.txt`](runs/upstream-sweep-20261204.txt)) |
+| 12-05 | sweep No.14: **#71659 Qwen4 MoE merged** → the fork re-ported onto `main@f8d35134` and tested (CPU suites: zero fork-only failing ids; GPU test sets identical to the stock tree's; a server-down trial and two diagnostic windows: faster everywhere, temperature-0 quality identical — [`runs/base-jump-next-20261205.txt`](runs/base-jump-next-20261205.txt)); **prod switched 15:59 MSK**, KV pool 8,518,855; the parser's verdicts on eight fixed tool-call bodies identical to the old base's; the history rebuilt on the new base (`jump/develop` `0a702de3e1`, tree-identical to production; `switch-to.sh` replaces `switch-stack.sh`) — [`runs/base-jump-switch-20261205.txt`](runs/base-jump-switch-20261205.txt). Found on the way: the token that decides between `{"name": …}` and `{"<tool>": …}` in a hermes-style turn is a knife-edge of the model (0.35 … 0.96 for the same position on one stack, by computation path and boot); in that boot 40 % of sampled answers to this prompt come back without a call, because the parser drops the name-as-key spelling on both bases |
 
 Prod tags of this repo (`prod-<lane>-<date>`, annotated) mark what served
 when. The 2026-11-28 production (the rollback stack) has no tag of its own;
@@ -903,6 +964,6 @@ later improvements were taken from their repos/checkpoints:
 - **[Intel](https://huggingface.co/Intel/Qwen3.8-Flash-Next-W4A16-AutoRound)** —
   the model that ran on this hardware before; our comparison baseline.
 - **The vLLM project** — the upstream the fork is built on (the pinned
-  nightly `7d0b4e57`, today `main@70b67cf805`).
+  nightly `7d0b4e57`, today `main@f8d3513405`).
 
 Thanks to all of them. Every bug introduced by these ports is ours, not theirs.

@@ -1,0 +1,290 @@
+# Sweep 2026-12-05, fourteenth pass (sweep time 07:56-08:18 UTC = 10:56-11:18 MSK 12-05;
+# user: "Посмотри че новое есть ?").
+# Nothing pulled, prod untouched (main 70b67cf805 + fork jump/develop 9031ecf54f, worktree
+# clean, 33 fork-file binds). Read-only: one `git fetch --filter=blob:none` of main,
+# releases/v0.35.0 and the v0.35.0* tags in the workstation blobless clone
+# (/home/givis/Projects/vllm/rebase-rc0/wt-base), one GitHub API pass, four CT101 reads
+# (state, mounts, whitelisted non-secret config facts, two switch variables). No restart,
+# no launch.
+#
+# ANSWER: The conflict wave predicted in sweeps 10-13 has ARRIVED. #71659 [Model] Add
+# Qwen4 MoE merged 12-04 17:23Z and rewrites the shared Qwen4Exp code our model runs.
+# Main moved 2ade0107f1 -> 1bd0ced156: +31 commits (304 files, +15,508/-3,414), 449 past
+# the prod base, 294 past rc1. TEN of the fork's 64 files are in the window - the largest
+# overlap so far. Line-level verdict: real textual conflicts in exactly two runtime files,
+# nvidia/hyperconnection.py (all 3 fork hunks) and nvidia/ops/hc.py (1 hunk), one
+# one-line import collision in nvidia/model.py, and the fork's 3 hunks in
+# tests/models/qwen4_exp/test_qsa_reference.py. The other six files merge clean, and
+# model_runner.py's three fork hunks are ALREADY on main verbatim. Nothing to do today:
+# #71659 is on main only and is NOT in the release branch.
+#
+# Release: the tag v0.35.0rc1 was MOVED forward - 951ff5a891 (12-04 15:29Z, what sweep 13
+# recorded) -> 76491c6930 (12-04 17:25:36Z), a fast-forward by one cherry-pick (#71868
+# flashinfer-python 0.7.6.post1). rc0..rc1 is now 12 commits / 98 files, still ZERO
+# overlap with the fork's 64. No final yet (expected ~12-06).
+#
+# Two open PRs aim straight at the rig's config (neither merged, nothing to change today):
+#   - #70254 [Core] Reject prefix match units off the Mamba checkpoint alignment. The
+#     author labels it BREAKING: "--prefix-match-unit 16 on GDN starts today and will not
+#     after this" (ValueError at startup; GDN wants a multiple of 64). Our stack.yml sets
+#     `prefix-match-unit: 16`. If it lands in the final, the rebase has to move the rig to
+#     64 (the PR's own A/B: unit 16 showed no clear gain over 64). The tripwire counters
+#     cow=0 promote=0 for the whole uptime, so partial-block hits look cold on our traffic
+#     - to be measured at the rebase, not assumed.
+#   - #72022 [Bugfix][Sampler] Keep both tied leaders at top-p 0.5 in the Triton tier.
+#     Our prod kernel carries the same line (`keep & (cumsum(weight) - weight < p *
+#     total)`; the fork's topk_topp_triton.py is the same #66792 code main has): at
+#     top_p exactly 0.5 with two tied leaders and k >= 3 the second leader is dropped.
+#     A narrow edge (needs an exact logit tie); a 6-line port into a fork file once it
+#     merges.
+
+## 1. Heads and counts
+- main at the sweep = 1bd0ced156 (12-05 06:56:12Z, "[Bugfix] Resolve --max-model-len auto
+  when the config has no length key" #71852), 449 past the prod base 70b67cf805, 294
+  past rc0/rc1.
+- releases/v0.35.0 = 76491c6930 = tag v0.35.0rc1 (moved, see above). No final.
+- Thirteenth pass saw main 2ade0107f1 (12-04 17:00:33Z); this window is +31 commits,
+  304 files, +15,508/-3,414.
+- Prod: 9031ecf54f, health 200, restarts 0, pool 8,513,909 (8.12x @ 1M), PLE 100 %.
+- Fork files touched upstream since the base, cumulative: 33 of 64 (10 in this window).
+
+## 2. The 31 commits (2ade0107f1..1bd0ced156), by lane
+- Qwen4Exp / models x6: #71659 Add Qwen4 MoE (section 3), #71999 pass quant_config to
+  the MTP lm_head (4.1), #71783 small-M HC up/gate/mix kernel on SM120 (4.2), #71974
+  SM121 TP1/TP2 skinny GEMM plans for Qwen4-35B-A3B, #71205 Gemma4 MTP KV-sharing
+  targets, #71287 adaptive verification for HY4 Flash DFly (not Qwen; #71326 still open).
+- Core / scheduler x5: #68866 admit external encoder cache hits after local compute,
+  #66927 cost-based cross-DP prefill hold, #59909 release the CUDA graph pool on sleep,
+  #69927 size the extensible KV cache with a step of many short prompts, #54347 Kimi K3
+  sequence parallelism with PP.
+- Kernels / MoE x5: #71431 FlashInfer public expert-weight accessor, #63139 SM90
+  FP8-KV attention on FA4 native FP8, #64766 b12x NVFP4 W4A16 token counts, #65254
+  MegaMoE NVFP4 scales, #69945 NVFP4 loading under Confidential Computing.
+- Frontend / renderer x7: #70979 chat_params defaults into the renderer (touches
+  parser/qwen3.py), #68125 preserve caller prompts during truncation, #71852
+  --max-model-len auto, #67139 no new /v1/realtime sessions during shutdown, #65169
+  kimi_k3 reply as content, #69623 Kimi-K3 thinking-effort 400, #67353 encoder
+  profiling items.
+- DP perf x1: #71341 skip the DP coordinator address wait for IPC sockets.
+- CI / build x2: #71890 LoRA test processes, #65756 numa_wrapper.sh in the wheel.
+- ROCm x5: #67381, #69442, #69734, #71689, #63800.
+
+## 3. #71659 Add Qwen4 MoE: what it changes and the verdict per fork file
+What it is (author's text): `Qwen4MoeForConditionalGeneration` on top of the existing
+Qwen4Exp implementation, NVFP4 K/V for QSA layers, native Qwen4 rendering and parsers,
+and "kernel tuning and PDL for the model's shapes". The shared code it tunes is what
+Qwen3.8-Flash-Next runs: nvidia/{hyperconnection,model,mtp}.py, nvidia/ops/{hc,qsa,
+qsa_indexer,qsa_prepare,qsa_fp8,qsa_hisparse}.py, nvidia/qsa*.py, GDN
+(qwen_gdn_linear_attn.py +390, the gdn_attn backend, the fused GDN decode kernels in
+csrc, mamba/checkpoint.py, causal_conv1d.py) and spec_decode/rejection_sampler.py.
+
+Hunk verdict (fork hunks and upstream hunks both in base 70b67cf805 coordinates):
+- nvidia/hyperconnection.py - CONFLICT, 3 of 3 fork hunks.
+  * imports (fork 48-53 / upstream 39-54): the fork adds
+    `hc_up_gate_mix_small_m_supported` to the `.ops.hc` import; upstream replaces
+    `hc_up_gate_mix, hc_up_gate_mix_supported` with five names that already include it.
+  * __init__ (fork 146-151 / upstream 143-174): the fork adds `w_up`,
+    `_use_hc_up_gate_mix_small_m` and the SM80 warmup (M=16) right after the
+    `_use_hc_up_gate_mix` block; upstream replaces that block and defines the same
+    attribute and the same warmup itself (SM90/SM100/SM120, M=32).
+  * _up_gate_mix (fork 191-196 / upstream 183-214): the fork adds an SM80 branch
+    (M <= 16 -> hc_up_gate_mix_small_m) after the `hc_up_gate_mix` return; upstream
+    deletes that return and rewrites the dispatch (tcgen05 on SM100, small-M + Triton
+    >= 512 tokens on SM90, small-M on SM120 via #71783).
+  Resolution is mechanical: take upstream and re-add two things - `or SM80` in the
+  warmup condition and one SM80 branch in _up_gate_mix; the fork's duplicate attribute
+  and import line go.
+- nvidia/ops/hc.py - CONFLICT, 1 hunk. The fork inserts its copy of
+  `hc_up_gate_mix_small_m_supported` (13 lines) after hc_gate_mix; #71659 edits the
+  two lines right below it (MIN_FUSED_UP_M -> SM100_DOWN_MIN_M) and now defines the
+  identical function in place of `hc_up_gate_mix_supported`. Resolution: drop the
+  fork's copy, upstream's is byte-for-byte the same body.
+- nvidia/model.py - 1 trivial conflict. Both sides insert one import after
+  `from vllm.forward_context import ...` (fork: init_logger; upstream:
+  maybe_fused_act_quant) -> keep both. The other 7 fork hunks are clean: the
+  PP int8 hop (424, 480, 554, 588, 654) is below everything upstream touched (ends
+  at 311), and `apply_router_precision` (insert after base line 191) sits one line
+  above upstream's new methods (insert after 192) - git merges that without a
+  conflict.
+- tests/models/qwen4_exp/test_qsa_reference.py - CONFLICT, 3 of 3 (imports, fixtures,
+  and the fork's test_qsa_draft_decode_update_cuda_graph at 648 sits where upstream
+  adds +636 lines). Test file: re-add the fork's test onto upstream's.
+- CLEAN: nvidia/mtp.py (closest pair: the fork inserts `draft_head_quantized = False`
+  between base 436/437, #71999 inserts `quant_config=` between 439/440);
+  nvidia/ops/qsa_indexer.py (fork's tie-fix call after base 779, upstream edits line
+  783); mamba/ops/causal_conv1d.py (fork: fp32 accumulate at 466 and 1075; upstream
+  766+); parser/qwen3.py (fork 68-387, upstream #70979 at 356-374 with a 7-line gap);
+  vllm/v1/core/sched/scheduler.py (all 9 FN12 hunks; closest pairs: the fork inserts
+  its budget block after base 809 where #66927 replaces 800-808, and `fn12_prefill =
+  False` after 1333 where #68866 inserts after 1331).
+- ALREADY UPSTREAM: vllm/worker/gpu/model_runner.py - the fork's three hunks
+  (maybe_reserve_topk_topp_workspace import at 90, the rocm/cuda warmup condition at
+  510, the workspace reservation at 1072) are on main line for line.
+
+What #71659 means for our model at the rebase (not conflicts, behavior):
+- a. QSA top-k layout changes. get_qsa_topk_buffer_width goes from
+  indexer_budget + indexer_compress_ratio (2048 + 4 = 2052 for us) to budget // ratio
+  (512); `expand_qsa_block_indices` is deleted in favour of qsa_selected_tokens /
+  qsa_selection_count / qsa_selection_width. The fork's canonical top-k tie fix is
+  ACTIVE in prod (VLLM_QWEN4_QSA_TOPK_CANONICAL=1, VLLM_QWEN_QSA_TOPK_SORTED=1 in the
+  running container) and rewrites that same block_indices buffer in place -> it must
+  be re-validated against the new layout (its test is in the conflicting part of the
+  test file).
+- b. Shared expert on an aux stream. Qwen4ExpSparseMoeBlock gains
+  `_run_shared_expert_outside_moe`: TP1 + EP1 + DP1 + no SP + shared_expert_intermediate
+  size > 0 -> `defer_shared_add` (ours: 2560 hidden, hc 4, shared expert 640, so the
+  condition holds unless `resolve_layer_fused_shared_expert(quant_config, ...)` fuses
+  the shared expert - not checked for our AWQ-g32). Then for <= 256 tokens
+  (VLLM_SHARED_EXPERTS_STREAM_TOKEN_THRESHOLD default) the shared expert runs on an
+  aux stream next to the routed experts, forward returns GatedSharedMoEOutput, and
+  _hc_combine(_norm)_kernel adds sigmoid(gate) * shared in fp32 "without the BF16
+  roundings of the unfused tail". By design that changes numbers at bf16-noise level
+  relative to today's prod, so the "bit-identical to prod" gate cannot hold for this
+  piece; judge it with logprob_ref + greedy texts + the battery.
+- c. PDL in the QSA decode selection is gated by is_arch_support_pdl() -> off on SM80.
+- d. Everything above rides in with the rebase; the usual gates decide.
+
+## 4. Other merges in our lane
+- 4.1 #71999 pass quant_config to the MTP lm_head: the running container sets
+  VLLM_MTP_DRAFT_HEAD_PATH=/models/qwen38fn-awq-g32/draft-lm-head-w4a16-g128.safetensors,
+  so the fork's `elif` (W4A16 GPTQ-Marlin draft head) is the branch prod takes and
+  #71999 edits only the `else` (ParallelLMHead). Inert here, textually clean.
+- 4.2 #71783 (SM120 small-M HC kernel) is the sibling of #71906 (SM8x), which is still
+  OPEN: CI re-run 12-04 23:54Z on b27b933f82, now +4/-0 in 1 file. After #71659 its
+  place is the same _up_gate_mix the fork's SM80 branch lives in -> if it merges, a
+  third edit to the same function at the rebase. Still a measured-trial-only item.
+- Inert for the rig: #69927 (extensible KV cache), #71852 (we set max-model-len),
+  #59909 (sleep mode), #68866 / #66927 (encoder cache / DP), #54347 (Kimi K3),
+  #71287 (HY4), #71974 / #63139 / #64766 / #65254 / #69945 (other GPUs or quant
+  formats). To read at the rebase, Python API server path: #68125 (caller prompts
+  during truncation), #70979 (renderer defaults).
+
+## 5. New open items since 12-04 17:10Z (137 items: 121 PRs, 16 issues)
+- #70254 and #72022: see the ANSWER.
+- #71980 [Bugfix][Kernel][Qwen4Exp] QSA Triton row and slot offsets in int64. Names our
+  model: "16-head Qwen3.8-Flash-Next TP=1", raw_keys stride 9,856, wraps at row
+  217,886; decode logits wrap at row 8,192 at 1M context. Our launches are 1-2 orders
+  below (decode <= 16 seqs x 5 rows, prefill <= 8,192 rows) -> not exposed; it edits
+  the kernel bodies of nvidia/ops/qsa_indexer.py, away from the fork's 4 hunks.
+- #72049 [Spec Decode][Perf] ngram_gpu Triton scan with early exit and a dynamic grid
+  (today the grid is cdiv(max_model_len, block_l) blocks per request - ours is 1M).
+  Rewrites _ngram_finalize_kernel, which the fork also edits (has_match_ptr), and
+  propose(); ngram/speculator.py is a fork-bound file -> conflict + port when it
+  merges; value for us unmeasured (host-bound step).
+- #71947 [PP] Unify intermediate tensor specs across the model runner and transports
+  (26 files, open): IntermediateTensorSpec derives from the model's
+  make_empty_intermediate_tensors, which the fork's int8 hop overrides (int8 + fp32
+  scale keys). No textual overlap with the fork hunks; a contract to re-check at the
+  rebase. #71144 (the older NCCL hand-off refactor) was closed 12-04 23:50Z.
+- #71295 [Perf][PP] post the sampled-token receive when it is consumed: on non-last
+  ranks the receive kernel stops occupying a CU through the next forward. Not a fork
+  file; arrives with the rebase; for our small decode GEMMs the effect should be
+  within noise.
+- Parser: #71989 (literal </parameter> inside tool-call values), #71944 (CRLF in
+  Qwen4 tool-call arguments; also edits qwen3.py), #71946 (trailing delta_text in
+  TokenIDScanner). #71989 / #71944 edit the same functions as the fork's tool-argument
+  rules (_qwen3_parse_params, _qwen3_arg_converter, _param_value_extender): #71989
+  merges clean by line (the fork inserts after base 121, it edits 124), #71944
+  overlaps the fork's hunks at 68 and 382 -> a second, small conflict wave; and the
+  fork's JSON fast path (_qwen3_json_body_args) needs a look against the new
+  literal-</parameter> rule.
+- #72031 BlockPool hooks for reuse watching and contiguous allocation: hunks at 1,
+  168, 685+; the fork's block_pool hunk is at 261 -> clean. #72009 vllm.invalidate
+  with a G1 executor: scheduler hunks at 74, 409, 3240, 3338; the fork's FN12 hunks
+  are elsewhere -> clean. #72024 own block pool for the DFlash/DSpark drafter (parked
+  lane). #71967 ROCm MTP draft quant config (ROCm). #71940 hooks for tree drafters.
+- #71952 issue: Qwen4-35B-A3B-NVFP4 on 2x RTX 3090 crashes on
+  indexer_kv_dtype=fp8 - the trap #71748's merged guard now refuses at startup;
+  #72002 was closed as superseded. Family news only: #72030 / #72035 (Qwen4-35B-A3B
+  TP=2 on 2x RTX 3090 measured numbers), #72007, #72026 (NVFP4 KV on SM120).
+- Watch statuses: #71326, #71864, #71747, #63670, #67590, #69820 unchanged (open).
+  #70958 rebased onto main, mergeable again, scheduler change unchanged (inert for
+  us). #69899: an independent reproduction on granite-4.0-h-350m (Mamba2, block 448,
+  prefix_match_unit=16, two siblings in one step -> "Chained block copies" assert) and
+  the PR fixes it; our CoW path is cold (tripwire cow=0 promote=0), still watch.
+  #71835 (scheduler-side PLE connector) is now WIP with merge conflicts.
+  #70254 is waiting on its reviewer (pings 12-03 and 12-04). #69176 CI retries;
+  #71685, #71295, #69042, #71605, #71617, #69160 active. Not re-read this pass (API
+  quota): #71482, #66464, #66941, #65630, #70730, #71075, #71379, #71382, #71391,
+  #71831, #71821, #69488, #68779.
+
+## 6. Prod
+- health 200 (1.3 ms) at 08:02Z and 08:14Z; container started 12-04 12:27:30Z, restarts
+  0, image vllm-jump-test:70b67cf8, 33 fork-file binds + 5 service mounts; prod code
+  jump/develop 9031ecf54f, worktree clean.
+- Pool 8,513,909 tokens (8.12x @ 1M). Since the 12-27Z restore: 784 requests finished
+  with stop, 1 with length, 0 errors; prefix queries 106.35M, hits 103.88M (97.7 %).
+- 0 tracebacks since start. Tripwire OK hourly through 07:51:09Z (period tb=0 err=0;
+  totals tb=3 / err=18 are the old 12-04 12:27 SIGTERM shutdown traceback), PLE
+  100 % (47.68 / 47.68 GiB, last warm 12-04 12:31:46Z).
+- GPUs: 3x CMP 170HX at PCIe Gen3 x16, 250 W limit held, 44 W idle, 73.6-77.7 GB
+  used, 29 C. CT up 19 h 34 m, 13 G used / 58 G available.
+
+## 7. Verdict
+Nothing to take and no rig action. The news is the shape of the next rebase: #71659
+makes hyperconnection.py and ops/hc.py real (but mechanical) conflicts, changes the
+QSA top-k layout that the fork's active tie fix rewrites, and turns on a shared-expert
+stream path for TP1 configs like ours - so the rebase gates need logprob-based
+comparisons, not bit-identity, for those parts. Two open PRs to track before the final:
+#70254 (would outlaw our prefix-match-unit 16) and #72022 (a 6-line exactness fix for
+our sampler). Rebase target unchanged: the v0.35.0 final, ~12-06.
+
+## Addendum, same day 11:20-11:35 MSK = 08:20-08:35 UTC (user: "почему брать то нечего ?
+## Если сейчас начать решать конфликты (с тестами только) и дальше уже будет проще. Не так
+## отстанем от main")
+"Nothing to take" above meant nothing to DEPLOY. It was wrong to leave it at that: the
+user wants the fork kept close to main by resolving conflicts ahead of time on a scratch
+branch, validated by tests only. Dry run of the real merge (fork increment
+70b67cf805..9031ecf54f: `git apply --cached` on a temp index -> `git write-tree` ->
+`git commit-tree` -> `git merge-tree --write-tree --name-only`):
+- main 1bd0ced156: 5 conflicted files / 7 hunks - nvidia/hyperconnection.py 3,
+  nvidia/ops/hc.py 1, nvidia/model.py 1, fused_moe/experts/marlin_moe.py 1,
+  tests/v1/e2e/spec_decode/mtp/qwen3_5/test_mtp.py 1. 20 files auto-merge. 18 fork files
+  are already on main verbatim (the #66792 sampler set and its tests,
+  worker/gpu/model_runner.py, tests/models/qwen4_exp/test_qsa_reference.py,
+  common/qsa_indexer.py, ops/cute_dsl/hc_up_gate_mix_small_m.py, diffusion_gemma.py,
+  nemotron_dllm.py). Fork delta on main = 45 files, +5,121/-131. The line-based forecast in
+  section 3 was wrong in two places: test_qsa_reference.py merges clean, marlin_moe.py and
+  test_mtp.py do not.
+- rc1 76491c6930: 2 files / 4 hunks (marlin_moe.py 1, hyperconnection.py 3). rc0: the same
+  plus ops/hc.py. "rc0 -> rc1 has zero fork-file overlap" (sweeps 10-13) was true for that
+  delta only; the base -> rc0 leg was never dry-run and is not clean. The release-final
+  path was never conflict-free.
+
+Resolution, done locally (rebase-rc0/wt-on-main scratch worktree, no rig contact):
+- hyperconnection.py: upstream's dispatch kept; the fork is +13/-2 (sm80 flag, warmup
+  `16 if sm80 else 32` - the CuTe kernel's compile key is (hidden, rank, ceil(M/16),
+  dtype, device), so 16 warms exactly the one row-group variant SM80 uses - and one SM80
+  branch for M <= 16).
+- ops/hc.py: the fork's copy of hc_up_gate_mix_small_m_supported dropped (upstream's is
+  byte-identical); the file leaves the fork delta.
+- model.py: both imports. marlin_moe.py: upstream's new TYPE_CHECKING block, blank line,
+  then the fork's canonical-order block. test_mtp.py: main's header and `import asyncio`
+  (main's new tests use it); the fork's blank-line removal dropped.
+- One lint fix for a rule new on main (TID251): torch.cuda.current_device() ->
+  torch.accelerator.current_device_index() in ops/qsa_topk_tiefix.py:446.
+- Checks: ruff check + ruff format clean (0.17.2, repo config) on all 45 files, py_compile
+  OK, no stale names (MIN_FUSED_UP_M, hc_up_gate_mix_supported, expand_qsa_block_indices,
+  replace_existing_hashes, cached_blocks_this_step), per-file numstat of the delta
+  preserved (43 of 64 fork files identical, 18 equal to main, 3 changed as intended).
+- NOT run: any test (the workstation has no torch/vllm environment).
+
+Artifacts: /home/givis/Projects/vllm/rebase-rc0/on-main-20261205.diff (tip 1bd0ced156) and
+on-main-f8d35134-20261205.diff (f8d3513405 = the newest main commit with an official
+image, vllm/vllm-openai:nightly-f8d35134050854e7f3fabae9d16a070d98132e05, 12-05 07:08Z,
+10.7 GiB; 4 commits behind the tip, #68866 among them, hence a separate resolution);
+helpers in rebase-rc0/tools/ (resolve.py, hc_blockA.txt, hc_blockB.txt).
+
+CT101 facts for the next step: fork repo /root/src/vllm-jump (worktree `develop` on
+jump/develop = 50 commits above the base, 21 merges, 19 jump/feat/* branches; remote
+`origin` = vllm-project/vllm, last fetch 12-03 16:36; 1.1T free). The test image
+vllm-jump-test:70b67cf8 (52.2 GB) is the OFFICIAL vLLM image for 70b67cf805 (Buildkite
+release-v2 #11859) plus a pip layer with test tools - a new base needs `docker pull` of the
+matching nightly, not a local build.
+
+Next, awaiting the user's go: CT101 - fetch main in the fork repo; worktree `on-main` +
+branch `jump/on-main` at f8d3513405 with the patch as one commit (jump/develop and its
+worktree stay untouched: the prod container binds them); pull the nightly + test-tools
+layer as vllm-jump-test:f8d35134; CPU, then GPU-1 side-container tests over the worktree.
+Semantic risks still open: the QSA top-k layout under the active tie fix, the
+shared-expert aux-stream numerics, the int8 hop contract.
