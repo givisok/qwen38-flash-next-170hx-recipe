@@ -1,0 +1,289 @@
+# The canonical-order kernel with one warp at the block of 64: a third less
+# GPU time at the prefill sizes of that block (fork branch
+# jump/fix/marlin-canonical-block64-warps1 deeb3128f5, merged --no-ff into
+# jump/develop as 7a0af7b49f), in production since 2026-12-06 10:41:05 MSK (2026-12-06T07:41:05Z). Offer 2 of
+# runs/marlin-canonical-all-lengths-20261206.txt section 13, taken on the
+# user's "Делай все что написал" (2026-12-06 09:55 MSK); offers 1, 4 and 6
+# are in runs/followup-20261206.txt, offer 5 in its section 3.
+#
+# SUMMARY
+# Production = vllm-jump-test:f8d35134 + jump/develop 7a0af7b49f in
+# /root/src/vllm-jump/develop-next: 2dce32109a plus one merge (--no-ff) of
+# jump/fix/marlin-canonical-block64-warps1 deeb3128f5 - four lines in one
+# file, one of them code: the launch of _canonical_order_kernel takes
+# num_warps=1 when block_size_m is 64, 4 (Triton's default, what it had)
+# everywhere else. The overlay stays 29 files; the launcher and the config
+# are not touched.
+# Why: the kernel ran with four warps at every block size. Measured beside
+# the serving container on a CMP 170HX (GPU 1, in a CUDA graph, the skewed
+# routing of scripts/marlin_canonical_time.py, two passes per tree):
+#                        4 warps (production tree)   1 warp (the branch)
+#   2,213 tokens            132-134 us                  74-75
+#   2,304                   117-118                     74
+#   3,300                   193-195                     139-141
+#   3,456                   199-201                     139-140
+#   5,000                   320-321                     185-187
+#   6,912                   734                         498-503
+#   8,192                   817                         415-416
+# and the other way below that block: 163-175 against 113-114 us at 1,500
+# tokens (block 48), 40 against 30 at 1,100 (block 32), 25 against 23 at
+# 512 (block 16). Two warps are dearer than four everywhere; eight are
+# dearer than four from 1,500 tokens on. At the block of 8 (the decode
+# sizes) one warp is 0.1-0.7 us cheaper per call - 2-12 us of a 19.6 ms
+# step - not worth a second binary on the decode path; it keeps four.
+# Gain on the GPU: about 236 us x 17 MoE layers = 4.0 ms less per rank per
+# prefill step of that block. A cold prefill of 120k tokens and more keeps
+# all three GPUs busy at once (the pipeline's stages overlap: nvidia-smi
+# through the load, section 4), so a step gets shorter by one rank's saving,
+# not by three: at most 0.6 % of a long prompt's prefill, the figure of the
+# offer. Measured end to end: section 3 - not resolvable, as that bound and
+# the lanes' spread (about +-1 % between fresh boots) predict.
+# Equality: bitwise, section 1 - the output does not depend on the warp
+# count; the 54 tests of the file pass on the branch; in production the
+# reference logprobs keep their sha (section 3).
+# The switch: 10:36:21-10:41:05 MSK, 284 s, the one restart of the day. The
+# reference logprobs compared position by position with the night's: 14,843
+# of 14,843 bit-identical; nd_probe identical at every length from 16 to
+# 6,144 tokens; the parser check 0 FAIL; the battery in the lanes' bands.
+# The ladder, the parallel turns and the cold prefill against the night's
+# fresh boot of the tree before it: -2.1 to +3.5 %, nothing to see. The
+# whole usual set ran on the new tree as the load of offer 5 - every part
+# green, 4,663 requests (section 5).
+#
+# The times below are UTC; MSK = UTC + 3.
+
+## 1. Side container, GPU 1, beside the serving container (07:10-07:14Z =
+   10:10-10:14 MSK): equality first, then the time
+  The branch in its own worktree (/root/src/vllm-jump/warp1, created from
+  jump/develop 2dce32109a; the production checkout not touched), run through
+  scripts/tree_run.sh against the test image.
+  Tests: tests/models/qwen4_exp/test_marlin_moe_token_order.py - 54 pass in
+  24.11 s on the branch tree.
+  Equality (scripts/warps1_check.py): the kernel's output with 1, 2 and 4
+  warps over 344 alignments - the block of 64 x 284 (13 token counts from
+  2,212 to 8,192 x 10 seeds x two routings - about the rig's skew and a
+  skewed one -, plus every token on one expert and an even spread), the
+  blocks of 16-48 x 60 for the record - each into a buffer prefilled with
+  -7, which no entry can hold (entries are token-expert slots or
+  num_tokens), so an unwritten place would show. 344 of 344 equal, and
+  equal to what the tree's canonical_token_order() returns; no -7 left.
+  Time (scripts/marlin_canonical_time.py, the skewed routing, two passes
+  per tree; us per call in a CUDA graph):
+      tokens  block   4 warps: production tree   1 warp: the branch
+      2,213     64        132.3-133.7             74.1-75.2
+      2,304     64        117.2-118.4             73.4-74.1
+      3,300     64        192.9-194.9             139.2-140.7
+      3,456     64        199.1-201.1             138.8-140.3
+      5,000     64        320.0-323.3             185.4-187.2
+      6,912     64        734.4-740.6             498.2-503.4
+      8,192     64        817.1-817.6             414.6-416.2
+  The same runs, kernel alone, all four warp counts (first pass):
+      tokens  block    1 warp    2 warps   4 warps   8 warps
+          5      8       2.4       2.5       2.5       2.5
+         20      8       3.3       3.4       3.5       3.6
+         80      8       6.3       6.8       7.0       7.8
+        512     16      25.2      26.7      23.1      26.6
+      1,100     32      40.1      35.7      29.7      31.2
+      1,500     48     174.9     126.6     114.2     115.7
+      2,002     48     174.8     166.7     153.6     155.9
+      2,213     64      75.2     149.6     133.7     134.8
+      3,300     64     140.7     267.3     194.9     196.8
+      6,912     64     503.4     877.3     740.6     781.5
+      8,192     64     414.6     892.7     817.2     827.1
+  So: one warp from the block of 64 up, four below it. At the block of 8
+  (the decode sizes, at most 51 tokens) one warp is 0.1-0.7 us cheaper per
+  call = 2-12 us of a 19.6 ms step: not worth a second binary on the decode
+  path, and the change leaves those sizes untouched.
+  The night's numbers (741 -> 501 us at 6,912) stand.
+
+## 2. The branch, the merge, the rollback, the diff
+  Branch jump/fix/marlin-canonical-block64-warps1, one commit deeb3128f5:
+  four lines in vllm/model_executor/layers/fused_moe/experts/marlin_moe.py,
+  one of them code -
+      num_warps=1 if block_size_m == 64 else 4,
+  at the launch of _canonical_order_kernel in canonical_token_order(), the
+  other three a comment with the measurement. Merged --no-ff into
+  jump/develop as 7a0af7b49f (the production checkout develop-next; the
+  running container is not touched by a merge - the launcher binds the
+  files by path and the process has them imported). The overlay is still
+  29 files; the launcher and the config are not touched.
+  Rollback: the tree 2dce32109a in the worktree
+  /root/src/vllm-jump/prev-2dce32109a and a copy of the launcher whose
+  one differing line points at it, runs/nd/run-qwen38fn-jump.prev-2dce32109a.sh:
+      cd /root/qwen38fn && setsid nohup bash runs/jump-next/scripts/switch-to.sh runs/nd/run-qwen38fn-jump.prev-2dce32109a.sh run-qwen38fn-jump.sh >/dev/null 2>&1 </dev/null &
+  Not exercised (the switch went through). The rollback before it
+  (prev-2cabe59d6, the tree without the canonical order for every length)
+  stays beside it.
+  The fork's published diff, regenerated for the new tree:
+  `git -C /root/src/vllm-jump/develop-next diff f8d3513405 HEAD` -
+  patches/jump-increment-20261206.diff, 55 files, +5,819/-166 (was
+  +5,815). Verified on the rig the same way as the night before: on a
+  pristine f8d3513405 `git apply --check` passes, and after applying, the
+  tree's diff against the base is identical to the published one line for
+  line (55 paths), blob for blob for every modified and added file.
+
+## 3. The switch and the gates (runs/nd/fix/w1chain.sh, 07:28:32-07:52:36Z =
+   10:28:32-10:52:36 MSK; status runs/nd/w1chain.status)
+  Before, on the server as it was - the tree 2dce32109a, up since 02:49:23Z
+  (4 h 47 min), 713 requests served, PLE 100 %, the memory limit 78 GiB
+  since 06:56Z (runs/nd/speed-pre-w1-20261206T073039Z.out):
+    solo lanes 171.7 / 224.0 / 229.6 / 355.4 tok/s (py / rust / edit / sql),
+    N=6 680 tok/s, cold 32k TTFT 3.13 s x2, greedy twice byte-identical;
+    sd_bench: N=1 245.0 (TTFT 113 ms), N=4 679.2, 469.0, 726.8; N=8 code
+    987.1, prose 850.7, structured 1,428.9 tok/s (TTFT 245-257 ms).
+    The turn ladder once more (its grown rows are void on a used boot - the
+    prompts hit the prefix cache): the resend 0.209 s (0.207-0.212); the
+    cold prefill 8k 1.22 s x3, 32k 3.24 / 3.25 / 3.24, 120k 10.97 / 11.05 /
+    11.02, 256k 24.30.
+  The switch (runs/jump-next/switch-20261206T073621Z.status): PREFLIGHT ok
+  - image vllm-jump-test:f8d35134, fork tree 7a0af7b49f on jump/develop,
+  overlay 29 files, fallback the launcher above; stopped 07:36:21Z; HTTP 200
+  after 202 s; the PLE table warmed to 47.68/47.68 GiB (100 %); SWITCHED in
+  284 s = 07:36:21-07:41:05Z = 10:36:21-10:41:05 MSK. The container:
+  started 07:36:24Z, restarts 0, policy unless-stopped, 34 binds (29 of
+  them develop-next); GPU KV cache 8,522,153 tokens (8.13x @1M) as before;
+  the log holds the two lines every boot has (the max_model_len warning and
+  the PP transport note), nothing else.
+  After, on the fresh boot (runs/nd/speed-w1-fresh-20261206T074929Z.out,
+  runs/mnbt-ab/w1-fresh.json):
+    solo lanes 172.7 / 223.5 / 229.2 / 365.4 tok/s, N=6 668, cold 32k TTFT
+    3.18 / 3.17 s, needle found, greedy twice byte-identical; sd_bench: N=1
+    244.5 (TTFT 116 ms), N=4 507.5, 576.8, 713.5; N=8 code 988.1, prose
+    849.9, structured 1,398.1 tok/s (TTFT 246-263 ms) - in the lanes' bands
+    (N=4 is the two-level lane it always is).
+    The reference logprobs: sha256 882fad510bc0d6c3 - the night's reference,
+    14,844 prompt tokens, compared position by position: 14,843 of 14,843
+    bit-identical, 0 differing, largest |d| 0.
+    nd_probe shape + length: every run against every other - 0 differ, 0
+    top-1 flips, from 16 to 6,144 tokens (54 requests).
+    The parser check: 428 requests, 0 FAIL.
+    The measurement set of the fresh-boot A/Bs (5 reps), against the
+    night's fresh boot of the tree before it (tools/ab_compare.py
+    runs/mnbt-ab/abfix.json runs/mnbt-ab/w1-fresh.json):
+      ladder, new tokens   before     after
+          resend (1)       0.206      0.214   (+3.5 %)
+              652          0.434      0.436   (+0.4 %)
+            2,427          0.536      0.545   (+1.6 %)
+            4,435          0.763      0.771   (+1.1 %)
+            6,539          1.047      1.059   (+1.1 %)
+            8,736          1.245      1.239   (-0.5 %)
+           10,276          1.318      1.317   (-0.1 %)
+           13,021          1.432      1.432   ( 0.0 %)
+           17,014          1.679      1.685   (+0.3 %)
+           25,612          2.071      2.062   (-0.4 %)
+        fit                0.515 s + 0.067 ms/token   0.523 s + 0.066
+      parallel turns, all served   N=4 2.287 -> 2.306 s (+0.8 %), 9,949 ->
+        9,853 tok/s (-1.0 %); N=8 3.871 -> 3.788 s (-2.1 %), 11,915 ->
+        12,207 tok/s (+2.5 %)
+      cold prefill   8k 1.22 -> 1.22 s (+0.2 %); 32k 3.26 -> 3.23 s
+        (+0.9 %); 120k 11.07 -> 11.01 s (+0.5 %); 256k 24.08 -> 24.02 s
+        (+0.3 %) - tok/s
+      contention: the same (A 500 tokens in 22.9 s, B 200,415 new tokens in
+        20.6 s, no stall)
+      LOGPROB gate: 0 - mean logprob -2.5668 -> -2.5668 and -2.9225 ->
+        -2.9225, 0 top-1 flips over 29,040 and 7,469 positions
+    The 2,427-token row's rep 0 is the probe's long prompt, cached already
+    (new tok 1, TTFT 0.209) - its median is not affected.
+  So the gain is not there to see. The bound says why it could not be: one
+  rank's 4.0 ms of a 650 ms step.
+
+## 4. The GPUs through a prefill (nvidia-smi on the PVE host, one line a
+   second; the load's first part, 08:03-08:11Z)
+  A cold prefill from 120k tokens up keeps all three GPUs busy at once -
+  91-100 % on each for the whole request: 120k for 10-11 s (three times),
+  256k for 22 s, the 1M-token needle for 53 s (its cold TTFT 58.3 s, its
+  18 cached turns 2.5-2.6 s each). The pipeline's stages overlap: chunk i
+  on one rank while chunk i-1 and i-2 are on the others. So a step gets
+  shorter by one rank's saving of the kernel, not by three - the -0.6 %
+  bound. (Decode with one request streaming beside a late prefill: 50-93 %.
+  Idle: 0 %. Power 190-340 W a card against the 250 W limit's average,
+  28-58 C.)
+  The 32k prefill (3.2 s) also runs with all three GPUs at 83-100 %.
+
+## 5. The whole usual set as the load, the probe after every part
+   (runs/nd/fix/w1chain2.sh, 07:58:24-09:23:22Z = 10:58:24-12:23:22 MSK;
+   status runs/nd/w1chain2.status; 4,663 requests on the boot, 0 foreign)
+  This is offer 5's replay of the night's load and offer 2's "the usual set"
+  in one: every part of fullchain.sh, the base arm's six steps one by one.
+    part                  requests  seconds  what it read on the new tree
+    nd_probe shape+length       54      20   every run against every other: 0 differ, 0 top-1 flips, 16-6,144 tokens
+    parser check               428      89   0 FAIL
+    A1 ab_run (5 reps)          243     472   N=6 783 tok/s; cold 32k 3.14 / 3.15 s; sd_bench N=1 245.3
+                                           (TTFT 113 ms), N=4 515.8 / 454.8 / 720.2; needle_1m 18/18 (cold
+                                           TTFT 58.3 s, the 18 cached turns 2.5-2.6 s); PLE 100 % after
+    A2 the 6-turn conversation    6      39   turn 1 (59k tokens, cold) 3.405 s; turns 2-6 TTFT 0.420 /
+                                           0.502 / 0.490 / 0.512 / 0.523 s
+    A3 recall (6 conversations)   -     429   codes resume 36/0/0 and cold 36/0/0; the same six codes
+                                           answers resume and cold (6/6); exact quotations 9 / 10 / 10 of 11
+    A4 sd_bench 8                 -      48   1,048.6 / 847.0 / 1,396.9 tok/s (code / prose / structured)
+    A5 deep check                 -     779   nine steps, rc=0 each (needle 120k, resume-decode, the 4-agent
+                                           stress, sd_bench x2, std_battery, retokenization x2)
+    A6 deep logprobs              -     129   rc=0 each band (code twice, prose, Russian)
+    B speed arm                  449     359   solo 171.6 / 214.7 / 229.1 / 354.2 tok/s, N=6 653; sd_bench N=8
+                                           974.6 / 898.6 / 1,653.8, twice more 1,050.9 / 900.5 / 1,662.5
+                                           and 1,030.4 / 847.6 / 1,656.0; prose waves at N=8 845-991 (the
+                                           two-level lane), code waves 982-1,146
+    C conv arm                   519     716   51.7-53.2 steps/s, 19.33 -> 18.80 ms/step, acceptance length
+                                           4.06-4.09; nd_probe 0 differ; greedy texts 4 tasks; needle_1m 18/18
+    nd_probe batch/hist/converge  91      22   the batch layouts known since 11-30 (copy0 == the solo in 2 of 3
+                                           runs); hist 0 differ; 60 identical prompts -> 1 result
+    parser check (again)         428      87   0 FAIL
+    verify16                      16      22   844.6 tok/s
+    prefill_exact                  5      15   13.3k 1.20 / 1.15 s; 54k 3.17 / 3.16; 110k 5.87
+  Everything is where the night's chain put the tree before it (solo 170.3 /
+  221.5 / 227.1 / 351.1; N=8 code 974-1,013, prose 842-893, structured
+  1,386-1,640; conv arm 52.1-54.3 steps/s; verify16 784.1).
+  The turn ladder once more at the end, after 4,461 requests (the first
+  ladder's blocks had been evicted by the load - these rows are real
+  prefills again): resend 0.219 s (0.216-0.229); 652 tokens 0.441; 2,392
+  0.537; 4,435 0.764; 6,539 1.054; 8,736 1.237; 10,276 1.304; 13,021 1.426;
+  17,014 1.661; 25,612 2.060 - against the fresh boot's 0.214 / 0.436 /
+  0.540 / 0.771 / 1.059 / 1.239 / 1.317 / 1.432 / 1.685 / 2.062: -0.4 % to
+  +1.4 %. The cold prefill: 8k 1.24 / 1.23 / 1.22 s; 32k 3.23 / 3.23 / 3.40;
+  120k 10.91 / 10.93 / 10.95; 256k 23.79, then six more cold 256k prompts
+  23.401, 23.562, 23.775, 23.724, 23.856, 23.914 - median 23.75 s. So the
+  256k lane reads 23.4-23.9 s on this boot against 24.02 s on its fresh
+  boot and 24.05-24.30 s on three boots of the tree before: the state of the
+  boot moves this single-rep lane by more than the kernel's bound.
+  The cached-turn probe after every part (runs/followup-20261206.txt
+  section 3 has what it means), the long prompt's time to the headers and to
+  the first token, the tiny prompt's, /tokenize, the API process's RSS:
+      after          requests   long hdr / ttft   tiny ttft   tokenize   RSS
+      the switch            63      150.3 / 210.1     111.6      151.3    1.9
+      nd_probe             549      145.2 / 206.9     114.5      146.5    2.2
+      parser             1,040      152.3 / 212.4     114.0      144.4    2.3
+      A1                 1,346      157.5 / 217.3     112.6      150.2    2.6
+      A2                 1,478      155.5 / 214.7     109.2      141.7    2.6
+      A3                 1,679      151.7 / 211.2     108.5      146.1    2.6
+      A4                 1,886      154.3 / 213.3     108.3      151.1    2.6
+      A5                 2,256      149.2 / 208.1     111.3      149.4    2.8
+      A6                 2,386      159.9 / 219.3     111.4      151.9    3.0
+      B                  2,961      156.3 / 217.2     115.7      161.2    3.0
+      C                  3,606      163.6 / 222.7     109.2      154.5    3.1
+      nd_probe all       3,823      162.1 / 221.0     109.9      157.3    3.1
+      parser (again)     4,314      165.1 / 225.0     109.6      158.1    3.1
+      verify16           4,393      163.8 / 223.3     108.0      154.2    3.1
+      prefill_exact     4,461      165.4 / 225.0     110.9      153.8    3.1
+      the end           4,594      162.3 / 221.3     109.6      187.1    3.1
+    (milliseconds; medians of 20 resends, /tokenize of 5; RSS in GiB.)
+  Pressure stalls (cpu, memory, io) read 0.00 at every probe; the CPU clock
+  3,600 MHz on the busy cores all through (runs/nd/logs/w1-clock.log); the
+  server idle before and after, 0 foreign requests.
+
+## 6. What the chain cost, and what it taught
+  Downtime: one restart, 07:36:21-07:41:05Z = 10:36:21-10:41:05 MSK (4 min
+  44 s). Nothing else was down; the memory experiment of offer 5 touched no
+  limit.
+  The chain started three times before it ran through, all before the
+  switch: (1) the API process was not found (its command line is
+  NUL-separated in /proc - grep for a pattern with spaces found nothing),
+  fixed by a tr; (2) py-spy at 100 Hz beside the probe read the long turn
+  at 272 ms against 205 without it - the probe now takes its timings in a
+  pass without py-spy and records the stacks in a second pass beside it;
+  (3) after the switch, with set -u a function read an optional second
+  argument as $2 and the script ended there (the fix: ${2:-}, and the caller
+  passes the variable quoted); w1chain2.sh continued from that step. And
+  once a corrected script was pushed over a running one - kill first, then
+  push.
+  The gain estimate of the offer was right by luck and wrong by reasoning:
+  the saving is one rank's per step, because the stages overlap.

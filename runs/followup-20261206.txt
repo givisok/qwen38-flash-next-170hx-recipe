@@ -19,9 +19,25 @@
 #   after it: 24/0/0 and 40/0/0 each, and one answer of 1,146 tokens that
 #   lists all ten codes - the old cap would have cut it and counted a miss.
 #   Section 2.
-# Offer 2 (num_warps=1 at block 64): its own record,
-#   runs/marlin-canonical-block64-warps1-20261206.txt.
-# Offer 5 (the used server's cached-prefix turns): section 3.
+# Offer 2 DONE 10:41:05 MSK (07:41:05Z): the canonical-order kernel with one
+#   warp at the block of 64 in production, jump/develop 7a0af7b49f - bitwise
+#   the same output, the reference logprobs keep their sha, the whole usual
+#   set green on it (4,663 requests); the prefill's TTFT did not move: the
+#   bound is -0.6 % (the stages overlap) and that is under the lanes' spread.
+#   Its own record, runs/marlin-canonical-block64-warps1-20261206.txt.
+# Offer 5 ANSWERED IN PART: replayed on one boot with a probe after every
+#   part of the usual set - the night's slow state did not come back; two
+#   causes are separated. (a) The memory limit is not it: filled to 0.1 GiB
+#   free, the cached turns read as with 13 GiB free. (b) Real but small: the
+#   API process's tokenization of a 77k-token prompt costs 17-26 % more CPU
+#   after a few thousand requests (the long turn 210 -> 221-225 ms); cause
+#   open. (c) What stands for sure: a cached long turn is 70 % tokenization
+#   (146 of 206 ms at 77k tokens) - a prefix tokenization cache would take
+#   ~140 ms off every long turn (offer 7). The night's bigger reading (+24 %)
+#   is not explained beyond its engine part, which is the PLE eviction.
+#   Section 3.
+# Offers open after the six: 7 prefix tokenization cache; 8 why the same
+#   tokenization costs more CPU in an aged API process.
 # Offer 3 (the fork's kernel over #52532 at the next base move): nothing to
 #   do until then; written there.
 #
@@ -77,3 +93,115 @@
   turn-4 40/0/0 in all three, 0 errors. Turn-2 answers 278-821 tokens,
   turn-4 240-264 - and one of 1,146 tokens (s2 agent 2) listing all ten
   codes: above the old cap, a miss before, correct now.
+
+## 3. Offer 5: the "used server" and its cached-prefix turns - replayed,
+   two things separated, the big one not brought back
+  The question (12-06 record, section 17): after about 1,900 requests the
+  ladder's resend read 0.256 s against 0.206 s on fresh boots, four parallel
+  turns +8 %, eight +13 % - not the PLE table (a resend does not care at
+  98.4 %), not GPU temperature, no background job in the window.
+  What that arm really read (runs/mnbt-ab/marlin-all-arm.json, request by
+  request; scripts/nighttimeline.py), against the fresh arm of the same
+  tree two hours later:
+                              the night (00:55-00:59Z)   fresh (01:59-02:02Z)
+    resend, TTFT              0.255 / 0.256 / 0.256 /
+                              0.276 / 0.268 s            0.201-0.212 s
+    resend, to the headers    169 / 170 / 170 / 190 /
+                              181 ms                     143-148 ms
+    resend, the engine part   86 ms                      60 ms
+    4 parallel turns          2.47-2.78 s                2.28-2.41 s
+    8 parallel turns          4.20-4.75 s                3.73-4.17 s
+    cold 8k / 32k / 120k /
+         256k                 +2.0 / +2.7 / +2.5 /
+                              +2.8 %                    -
+  Uniform over the four minutes, not a spike, and fading afterwards: the
+  needle's eighteen cached 1M turns at 01:03Z read 2.5-2.9 s (2.5-2.6 today),
+  the 6-turn conversation at 01:05Z 5-10 % slow, sd_bench 8 at 01:12Z as
+  ever. sysstat's record of the container for that window: the CPUs 90-96 %
+  idle, iowait and steal 0.00, no reclaim scanning and no major fault; 0.18
+  GiB free of 72 at 01:00:12Z; 12 GB read from disk in 00:50-01:00Z - the
+  on-demand reads of evicted PLE rows under the load's own cold prefills
+  (the table was at 99.5 %). The autowarm did not run (98 % is its floor).
+  The only other thing on the GPUs in that hour: the side-container bench
+  of PR #52532, 00:48:37-00:49:01Z, five minutes before the arm began.
+  The replay (2026-12-06 10:58-12:23 MSK; scripts/w1chain2.sh): the whole
+  usual set as the load on one boot, the probe after every part
+  (scripts/used_probe.py: a 19-token, a 3,755-token and a 76,817-token
+  prompt, each fully cached and resent 20 times; the table is in
+  runs/marlin-canonical-block64-warps1-20261206.txt section 5).
+  - Nothing like the night. The long resend 207-225 ms from the first probe
+    to the last (fresh 210), its engine part 60 ms at every probe (86 that
+    night); the tiny turns 108-116; pressure stalls (cpu, memory, io) 0.00
+    at every probe; the CPU clock 3,600 MHz on the busy cores all day
+    (scripts/w1clock.sh); the GPUs 28-58 C.
+  - Real, but small: the long turn's time to the headers is 145-152 ms up
+    to 1,040 requests, 152-160 to 2,400, 162-165 from 3,600 on (+12-15 %).
+    py-spy puts the extra time inside the tokenizer call for the same text:
+    204 samples of it on the fresh server, 235 after 3,000 requests, 269
+    after 4,600 (+32 %; scripts/pyspy_raw_top.py) - and it is CPU time, not
+    waiting: the two tokenizer threads spend about 164 ms of CPU on one long
+    turn (scripts/tokcpu.py), the rest of the process 16. The API process's
+    RSS went 1.9 -> 3.1 GiB on the way. The tiny and the 3,755-token turns
+    do not move at all. So: in an API process that has served a few thousand
+    requests the same 77k-token tokenization costs 17-26 % more CPU. Why, is
+    not known - it is not memory churn (the process takes two page faults
+    per probe), not the clock, not the hyperthread it lands on.
+  Two explanations tried and dropped:
+  - The memory limit. That night the container sat at 71.2 of 72 GiB; today
+    at 78 GiB it never filled. So it was filled by hand, without touching
+    the limit (scripts/memfill.sh: weight shards read into the page cache;
+    the table stayed at 100 %):
+       free          long turn, to the headers / first token   /tokenize
+       13.3 GiB      165 / 224 ms                               159 ms
+        3.4 GiB      162 / 221                                  153
+        0.1 GiB      171 / 230                                  160
+        0.2 GiB, half a minute later  161 / 220                 158
+       14 GiB again (the shards dropped)  175 / 234            155
+    Pressure stalls 0.05 % during the probe at the limit; the API process
+    two page faults per probe, the engine none. The limit does not do it.
+  - CPU contention or a lower clock: 90-96 % idle that night; today the
+    tokenizer threads ran on cpu7 and cpu18 with idle hyperthread siblings
+    (read from the busy-CPU list by hand, X against X-18: the rig's
+    place.py took only the first entry of thread_siblings_list, so its own
+    sibling column was empty for the CPUs below 18 - the repo copy reads
+    the whole list; and the rig's tokcpu.py printed its CPU numbers x1,000
+    too large, 86,666.7 being 86.67 ms - corrected in the repo copy).
+  What stands:
+  (a) A cached long turn is tokenization. 76,817 tokens of text: 146 ms to
+      the headers, of which 143 is the tokenizer (0.54M tokens/s, two
+      threads), then 60 ms in the engine. The 1M needle's cached turns:
+      2.5 s = about 1.9 s of tokenization + 0.6. No engine work can make a
+      long cached turn much faster than this floor; every turn of a growing
+      conversation pays it again in full.
+  (b) The engine part is 60 ms and stays there while the table is whole.
+      That night it was 86: with 0.5 % of the table evicted, a prefill step
+      that meets a missing row waits 17-20 ms (the 12-06 record, section
+      17), and the resend's one token is as good a row as any; the grown
+      tails and the cold prefills paid the same (the 12 GB of on-demand
+      reads above). So that half of the night's reading is the table's
+      eviction, which offer 6 addresses. The other half - 25-40 ms more in
+      the API process - is larger than today's drift and is not explained.
+  (c) Practice: read a turn's TTFT on a fresh boot, a ladder once per boot,
+      with `ple_resident.py` at 100 % and the cached-turn probe's numbers
+      beside it.
+  py-spy is not free on this process: at 100 Hz on the API process (115
+  threads) the probe read the long turn at 272 ms against 205 without it
+  and /tokenize at 225 against 143; at 50 Hz still +14 %. The chain takes
+  its timings in a pass without it and records the stacks in a second pass
+  beside it.
+
+  Offers that follow (the numbering goes on from the six):
+  7. A prefix tokenization cache in the API process: reuse the token ids
+     of the head of a conversation that did not change since its last turn
+     and tokenize only the new tail, split at a special-token boundary
+     (chat turns end in one, so the ids come out the same). About -140 ms
+     on every turn of a 77k-token conversation, -1.8 s at 1M; for agent
+     traffic the largest TTFT lever left, and it needs nothing from the
+     engine. A fork feature with its own gate: the cached path's ids
+     byte-equal to the full tokenization over a corpus, a template or
+     tokenizer change emptying the cache. About a day with tests.
+  8. Why the same tokenization costs 17-26 % more CPU in an aged API
+     process. Next step without a restart: py-spy --native on the tokenizer
+     threads of the used server, or the tokenizer alone in a side container
+     before and after big allocations. About an hour. The payoff is at most
+     7 % of a long turn's TTFT; below offer 7.
