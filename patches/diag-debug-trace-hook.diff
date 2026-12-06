@@ -1,0 +1,43 @@
+diff --git a/vllm/models/qwen4_exp/nvidia/model.py b/vllm/models/qwen4_exp/nvidia/model.py
+index 2577cbf809..cd8f842296 100644
+--- a/vllm/models/qwen4_exp/nvidia/model.py
++++ b/vllm/models/qwen4_exp/nvidia/model.py
+@@ -97,6 +97,7 @@ from .hyperconnection import (
+ from .low_latency_gemm import enable_qwen4_exp_low_latency_gemm
+ from .mega_moe import Qwen4ExpMegaMoeBlock
+ from .ops.cute_dsl.hc_down_silu import request_hc_down_silu_warmup
++from . import debug_trace
+ from .ple_layer import Qwen4ExpPLELayer
+ from .pp_hop import HIDDEN_SCALE, HIDDEN_STATES, dequantize, enabled, quantize
+ from .precision import apply_router_precision
+@@ -1088,6 +1089,10 @@ class Qwen4ExpForCausalLM(
+         )
+ 
+     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor | None:
++        if debug_trace.ON:
++            return debug_trace.part(
++                "logits", lambda: self.logits_processor(self.lm_head, hidden_states)
++            )
+         return self.logits_processor(self.lm_head, hidden_states)
+ 
+     def get_mtp_target_hidden_states(self) -> torch.Tensor | None:
+@@ -1295,7 +1300,7 @@ class Qwen4ExpForConditionalGeneration(
+         else:
+             deepstack_input_embeds = None
+ 
+-        hidden_states = self.language_model.model(
++        run = lambda: self.language_model.model(
+             input_ids=input_ids,
+             positions=positions,
+             intermediate_tensors=intermediate_tensors,
+@@ -1304,6 +1309,10 @@ class Qwen4ExpForConditionalGeneration(
+             ngram_context=kwargs.get("ngram_context"),
+             deepstack_input_embeds=deepstack_input_embeds,
+         )
++        if debug_trace.ON:
++            hidden_states = debug_trace.step("forward", positions.shape[-1], run)
++        else:
++            hidden_states = run()
+         if inputs_embeds is not None and get_pp_group().is_first_rank:
+             self._clear_deepstack_input_embeds(inputs_embeds.size(0))
+         return hidden_states

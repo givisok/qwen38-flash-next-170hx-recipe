@@ -1,0 +1,902 @@
+# The last prefill chunk reproducible at every token count: the Marlin MoE
+# canonical token order for every buffer length (fork branch
+# jump/fix/marlin-canonical-all-lengths 3ccdb92613, merged --no-ff into
+# jump/develop as 2dce32109a), in production since 2026-12-06 02:51:47 MSK
+# (2026-12-05T23:51:47Z). The user's "Да давай найдем в чем причина и
+# пофиксим. Это же влияет на качество ответов да?" went to task (1) of
+# runs/hc-triton-sm8x-20261205.txt section 10: the last prefill chunk was
+# not reproducible and the kernel was not found.
+#
+# SUMMARY
+# Production = vllm-jump-test:f8d35134 + jump/develop 2dce32109a in
+# /root/src/vllm-jump/develop-next: 2cabe59d6e plus one merge (--no-ff) of
+# jump/fix/marlin-canonical-all-lengths 3ccdb92613 - one vllm/ file (+26/-12)
+# and its test file (+148/-4). The launcher and the config are not touched.
+# Cause, two parts. (1) The Marlin MoE W4A16 GEMM rounds differently when the
+# tokens of an expert come in another order - the upstream defect #52525
+# (filed 2026-08-16; the fix PR #52532 is still open on 2026-12-06, so no
+# base move brings it). (2) The fork's canonical token order of 2026-11-30,
+# which makes that order the same every run, only ran when the buffer of
+# sorted ids had a length that is a multiple of the block size - by the
+# scheduler's chunk plan the case for 51.7 % of the prompt lengths from 1 to
+# 6,912. The other 48.3 % were NOT reproducible in their last chunk before
+# today (99.7 % of 1,729-3,456, 90 % of 1,475-2,211) - not "a fifth", as
+# section 10 of the hc-triton record guessed from 26 tails.
+# Quality: rounding, not corruption. In the GEMM alone 0.3-4 % of the output
+# rows differ, 1-6 values each of 1,280, 93-99 % of them within 4 bf16 ULP.
+# In the model it grows through the 48 layers into another top-1 token at
+# 1.3 % of the chunk's teacher-forced positions and a logprob difference of
+# up to 4.4 nats at a few; the top-1 of the last position - the first token
+# of a greedy answer - differed in 1 of 74 samples (1.4 %). No mean moves,
+# so it was never a loss in the averages; what it cost was determinism: the
+# same prompt could be answered two ways, and every logprob gate that ended
+# in such a chunk read this noise.
+# The fix: the kernel runs for every length - the blocks expert_ids names,
+# a trailing partial block copies only the entries it has (masked by the
+# buffer length). Tests: 54 pass on the fix; the same file on the tree
+# before fails 41.
+# In production: the probe over 43 prompt lengths x 3 runs - 34 lengths
+# non-reproducible before, exactly the predicted ones; 43 of 43 IDENTICAL
+# after. Two runs of the 673k-token code corpus are identical at every
+# position (the first time); its first 670,464 positions are bit-identical
+# to the day before's file. Speed: the battery around the switch inside the
+# lanes' bands (solo lanes -0.1...-0.7 %, cold 32k TTFT 3.21/3.18 ->
+# 3.19/3.16 s, N=8 aggregate 932/830/1658 -> 1004/894/1422 tok/s). Deep check
+# 0 FAIL (section 8).
+# Price: the kernel now also runs at prefill sizes that skipped it -
+# 0.5-3.4 ms of a 110-340 ms step per rank (0.5-1.3 % of the prefill of
+# such prompts). Nothing on decode.
+# Downtime of the switch: 23:51:47-23:55:04Z = 02:51:47-02:55:04 MSK (3 min
+# 17 s); the two diagnostic boots of the night: 21:56:08-21:59:25Z,
+# 22:01:35-22:04:52Z and 22:28:03-22:31:20Z, 22:33:38-22:36:55Z
+# (00:56-00:59, 01:01-01:05, 01:28-01:31, 01:33-01:37 MSK).
+# One thing looked into (section 8): in the deep check's stress run one of
+# four agents named none of its six codes at turn 2 (18/0/6 against 24/0/0
+# in five other runs and in every run before). Two replays of the same
+# prompts: once the same agent wrote no code at all, once all right. The
+# same prompts sent alone: all six codes every time, each reply bit-identical
+# to its repeat. That is the batch layout at a knife-edge prompt (section
+# 9), 0 hallucinated codes anywhere.
+# Rollback: section 10. Upstream tracker: section 12. Offers: section 13.
+# The whole usual set on the fixed stack and the fresh-boot A/B behind it
+# (sections 15-17, the user's "проведи тесты на качество как поправишь и
+# скоростные (вообще все тесты которые мы делаем обычно) убедись что все
+# ок"): every quality gate green - logprob_ref bit-identical to the
+# reference, single requests identical at every length, needles 18/18
+# three times, 0 hallucinated codes in 1,008 listed, parser and deep check
+# 0 FAIL; the fix costs nothing five reps resolve; a lone greedy reply is
+# stable across boots now (six paired replies, the same tokens on a used
+# and on a fresh server). Two readings that looked like findings are not
+# the fix: a long reply without the asked codes is that prompt's answer
+# at temperature 0 (the tree before the fix writes the same 5,663
+# tokens), and the stress probe's "misses" are its 900-token cap. What
+# they led to: the first arm ran on a used server whose PLE table fit only
+# to 99.5 % - that alone costs 2.5-2.8 % of the cold prefill (proved on
+# one boot, section 17) - and whose cached-prefix turns read +7...27 % for
+# a reason not found (offer 5). The rollback launcher is exercised: three
+# switches, 284-286 s each; the serving container was restarted by them and
+# runs the same stack since 2026-12-06T02:49:23Z (05:49:23 MSK), PLE 100 %,
+# HTTP 200, 0 errors in its log. Offers 4-6 are new with sections 16-17.
+#
+# The times below are UTC; MSK = UTC + 3.
+
+## 1. The question and the answer
+"Это же влияет на качество ответов да?" - No in the averages, yes in the
+sense that the same request did not always give the same answer:
+  - What differs is rounding. The GEMM's output value for a token is a sum
+    of 2,560 products; the Marlin kernel splits that sum by tile position,
+    so another order of the tokens inside the expert block puts other
+    numbers into other partial sums, and the bf16 result lands on a
+    neighbouring value. Section 3: 0.3-4 % of the rows, 1-6 values per row,
+    ULP distance 1 in the median, a rare outlier where a value near zero
+    changes its sign.
+  - Nothing is biased: every run is as right as the other. Needles, recall
+    and the MTP acceptance are inside their bands on both stacks (section
+    8), and the teacher-forced means did not move (the last band's mean
+    difference between two runs was 0.0000-0.0004 nats before and after).
+  - Through the 48 layers it is no longer small: in the 74 non-reproducible
+    samples of the night (three probes, 174,264 positions of last chunks)
+    the top-1 token of a teacher-forced position differed at 1.31 % of the
+    positions (1.16-1.41 % per probe, 5-55 flips per length), the logprob by
+    up to 2.65 / 3.62 / 4.41 nats at the worst position of a probe. The
+    logprob of the last position differed in all 74 samples; its top-1 in
+    one.
+  - So a greedy answer after such a prompt could come out different on a
+    second run (section 10 of the hc-triton record: once in three tries
+    there), and sampled answers were never repeatable anyway.
+  - For measurements it was worse: two runs of one stack disagreed in such
+    a chunk, so a logprob gate could not tell a real change from this noise
+    and had to compare head bands.
+Since the fix a lone request is bit-reproducible at every prompt length.
+What stays is the batch layout: which requests share a step still decides
+the rounding of each (known since 2026-11-30, another mechanism - the rows
+of the kernel's m-tile). Seen again tonight: the stress probe's four agents
+in parallel, temperature 0, the same prompts - two passes gave different
+turn-1 replies of 3,078 and 3,351 tokens for the same agent.
+
+## 2. The cause
+  (a) moe_align_block_size scatters the (token, expert) slots of an expert
+      with an atomic counter: the order inside the expert's blocks is the
+      arrival order of the atomics, different on every call.
+  (b) The Marlin MoE kernel (_moe_C.moe_wna16_marlin_gemm,
+      csrc/moe/marlin_moe_wna16/marlin_template.h) gives another output for
+      another order of a block: its K reduction is split by tile position.
+      Upstream defect #52525; the fix PR #52532 "Canonicalize Marlin MoE
+      token order" is OPEN on 2026-12-06.
+  (c) The fork's workaround of 2026-11-30 (VLLM_MARLIN_MOE_CANONICAL_ORDER=1,
+      branch jump/feat/marlin-moe-order): canonical_token_order in
+      vllm/model_executor/layers/fused_moe/experts/marlin_moe.py sorted the
+      tokens of every expert before the kernel - but only unless
+        if expert_ids.numel() * block_size_m < sorted_token_ids.numel()
+           or sorted_token_ids.numel() % block_size_m:
+            return sorted_token_ids      # the arrival order stays
+      and the kernel was launched over sorted_token_ids.numel() // block
+      blocks. The buffer of moe_align_block_size is
+        num_tokens * topk + num_experts * (block - 1)   (int32 entries)
+      (min(numel * block, that) while numel < num_experts), so it is a
+      multiple of the block only for
+        block  8 (M < 368.6):    M % 4  == 0      (every M <= 51)
+        block 16 (M < 737.3):    M % 8  == 0
+        block 32 (M < 1,474.6):  M % 16 == 0
+        block 48 (M < 2,211.8):  M % 24 == 8
+        block 64:                M % 32 == 0
+      (M = tokens of the chunk, topk 10, 512 experts.) The guard came with
+      the one-kernel form of 09:28 MSK on 11-30 (fork commit 6cf43d6aa2);
+      the argsort form before it (66226f839d) took every length - which is
+      why the probe texts of that morning were reproducible and the
+      non-reproducibility looked fixed.
+      Where that left the serving before this fix (scripts/
+      chunk_plan_rule.py --share):
+        prompt length     last chunk reproducible
+        1-368             83.7 %
+        369-737           77.2 %
+        738-1,474         77.3 %
+        1,475-2,211        9.8 %
+        2,212-6,912       49.7 %
+        1-6,912           51.7 %
+        1,729-3,456        0.3 %
+      The chunk sizes of a lone request are nearly all multiples of 16
+      (the scheduler cuts the prompt 1-16 tokens short of its end and
+      replays those from a CUDA graph), which the blocks 8-32 take but the
+      block 48 almost never does (16k = 8 mod 24 for one multiple of 16 in
+      three) and the block 64 half the time; and every prompt of 1,729 to
+      3,456 tokens has a 1,728-token chunk first, which never passes.
+
+## 3. How it was found
+  The map (scripts/lp_map.py, in CT 101's tools/; 3 runs per length, a lone
+  request, the logprobs of the last 6,912-token chunk compared):
+    21:30:13Z  30 lengths: tails after the first 13,824 tokens of the code
+              corpus and a few short ones -> 8 IDENTICAL / 22 DISTINCT
+    21:40:03Z  32 lengths from 1,024 to 3,456 -> 14 IDENTICAL / 18 DISTINCT
+    23:47-23:49Z  the map of the switch chain: 43 lengths = 25 that were not
+              reproducible, 7 controls, 11 tails o13824+<tail>
+      -> before the fix 9 IDENTICAL / 34 DISTINCT, after 43 / 0.
+  A per-operation trace of a 1,100-token step (the diagnostic branch
+  jump/dbg/trace, deleted after the fix: scripts/debug_trace.py + the hook
+  of patches/diag-debug-trace-hook.diff in the model forward - two boots of
+  the serving container with that tree, 21:56-22:05Z and 22:28-22:37Z; every
+  operator call through TorchDispatchMode and every Triton launch with an
+  order-sensitive checksum of each CUDA tensor). Two traces of the same
+  step, rank 0, layer 0, MoE block 0 (scripts/trace_diff.py,
+  scripts/trace_moe_dump.py):
+      aten.mm.dtype (the router)              identical
+      _moe_C.topk_softmax weights, ids        identical
+      expert_ids [840]                        identical (checksum 65024805)
+      num_tokens_post_padded 20096            identical
+      sorted_token_ids [26872]                DIFFERENT (3388123202391 vs
+                                              3388107618821)
+      w1 [512,160,2560], scales [512,80,1280], zeros [512,80,160], the 448
+      lock ints (all zero)                    identical
+      the first moe_wna16_marlin_gemm, out [11000,1280]   DIFFERENT
+    and the difference is one sorted_token_ids: the order inside the
+    expert blocks. 26,872 = 11,000 + 512 * 31: not a multiple of 32 - the
+    guard had returned the arrival order (the kernel's share of that call:
+    0.09 us in a CUDA graph, i.e. nothing).
+  Reproduced without the model, in a side container on GPU 0 beside the
+  serving container (scripts/marlin_moe_order_bench.py: the first GEMM alone
+  - AWQ 4-bit, group 32, 512 experts, top-10, 2,560 -> 1,280 - random
+  weights, the output buffer filled with NaN before every call so that a
+  row nobody writes is seen; 4 routings x 4 runs per M):
+                         production tree             fix tree
+      M=  20 (block 8)   free order differs 4/4     3/4    <- the kernel
+      M=  80 (block 8)   free order differs 4/4     4/4       defect (a)+(b)
+      M=1,100 (block 32) free 4/4 (<=391 rows of 11,000)    4/4
+                        fixed order 0/4; reversed order 4/4
+                        canonical_token_order DIFFERS 4/4   identical 4/4
+      M=1,500 (block 48) free 2/4; canonical DIFFERS 2/4   identical 4/4
+      M=2,002 (block 48) free 4/4 (<=616 of 20,020); canonical DIFFERS 4/4   identical 4/4
+      M=3,300 (block 64) free 3/4; canonical DIFFERS 3/4   free 3/4, canonical identical 4/4
+      M=    5 (block 8)  the order does not vary (0/3), output identical:
+                        5 x 10 = 50 slots < 512 experts, the buffer is
+                        numel * block = 400 - canonical under any guard
+    (free = each call with its own moe_align_block_size; fixed = one
+    captured order every run, bit-identical; reversed = the valid entries
+    of every expert reversed; canonical = through canonical_token_order as
+    the MoE calls it.) No NaN row anywhere.
+  What differs in the GEMM output (production tree, 1,100-3,300 tokens):
+      rows that differ       38-1,045 of 11,000-33,000 (0.3-4 %), almost all
+                             in FULL blocks (e.g. 602 of 619), at any position
+                             of the block
+      values per row         1-6 of 1,280, in all five column tiles of 256
+      ULP distance           median 1; <= 4 ULP for 93.5-99.0 % of the
+                             values, <= 16 ULP for 95.7-100 %; one outlier of
+                             897 at 12,688 ULP (a value of 1e-17: a sign)
+      relative |d|           median 5.2-5.5e-3 (= 1 bf16 ULP)
+  The first bench of the night (moe-det.py: the whole MoE with recycled
+  torch.empty output buffers) showed nothing - it compared rows that the
+  unwritten padding of a reused buffer made equal. NaN-prefill and "GEMM1
+  alone" is the form that sees it.
+  The map closed with the rule of section 4: scripts/chunk_plan_rule.py
+  applied the chunk plan and the guard of section 2 to all 105 prompt
+  lengths of the three probes and to the 26 tails of section 10 of the
+  hc-triton record - 0 mismatches.
+
+## 4. The chunk plan of a lone request (base f8d35134)
+  Needed to read any map. The scheduler (_mamba_block_aligned_split) cuts
+  a prompt of n tokens so that the Mamba checkpoint can be written:
+    cp = 16 * ((n - 1) // 16)        the last position a checkpoint covers
+    internal = cp % 64 == 0          then the final step is the whole prompt
+                                     and writes the checkpoint itself
+    otherwise the prompt stops at last_cache_position = 1728 * ((n - 1) //
+    1728) and at cp; the remaining 1-16 tokens run in a second step that
+    is replayed from a CUDA graph (a Python hook in the model forward never
+    sees them), as the decode steps are.
+  A step takes at most 8,192 tokens (max-num-batched-tokens), cut back to a
+  multiple of 1,728 unless it ends at one of the two stops. Examples
+  (scripts/chunk_plan_rule.py <tokens>):
+    1,100 -> [1,100 | graph 12]        1,200 -> [1,184 | graph 16]
+    2,000 -> [2,000 | graph 16]        2,002 -> [1,728 | 272 | graph 2]
+    1,960 -> [1,728 | 224 | graph 8]  3,000 -> [1,728 | 1,264 | graph 8]
+    3,480 -> [3,456 | 16 | graph 8]   4,096 -> [3,456 | 624 | graph 16]
+    17,344 -> [6,912 | 6,912 | 3,456 | 48 | graph 16]
+    14,843 (the reference prompt) -> [6,912 | 6,912 | 1,008 | graph 11] -
+    the 1,008 is a multiple of 16, which is why that prompt always looked
+    reproducible.
+  Before the fix: every eager step passes the guard (section 2) = the step
+  is reproducible. One step that does not = everything from it on differs.
+
+## 5. The fix (branch jump/fix/marlin-canonical-all-lengths = jump/develop
+   2cabe59d6e + 3ccdb92613, merged --no-ff as 2dce32109a)
+  vllm/model_executor/layers/fused_moe/experts/marlin_moe.py (+26/-12):
+    - the guard loses its second half: the arrival order is returned only
+      when expert_ids.numel() * block_size_m < sorted_token_ids.numel()
+      (no block list covers the buffer);
+    - the kernel is launched over expert_ids.numel() programs (one per
+      block the list names) instead of sorted_token_ids.numel() // block -
+      the same grid when the buffer is a multiple of the block, one more
+      program otherwise - and takes the buffer length (numel);
+    - in a trailing partial block the copy stores only the entries the
+      buffer has (mask inblock & offs < numel). The order inside a block is
+      made by ranking each entry against the whole range of its expert (the
+      real tokens ascending, then the padding in its previous order), so a
+      partial block - which only ever copies itself - keeps its entries;
+    - the docstring says what moe_align_block_size sizes its buffer to.
+  The call site (fused_marlin_moe) and the environment switch are not
+  touched.
+  tests/models/qwen4_exp/test_marlin_moe_token_order.py (+148/-4):
+    - the helper vllm_align_buffer builds what moe_align_block_size returns
+      for given counts per expert (the real buffer length, expert_ids
+      ceil(length / block) long with -1 after the experts, the arrival order
+      shuffled; beyond the valid range every entry its own negative value,
+      so that a write there is seen);
+    - UNEVEN = (1100,10,512,32) (1500,10,512,48) (2002,10,512,48)
+      (3300,10,512,64) (61,10,512,8) (37,4,32,8): canonical order for every
+      buffer length (CPU = the torch reference; GPU = the kernel), the
+      kernel over a partial last block with a canary against writing past
+      the buffer;
+    - test_every_arrival_order_of_a_real_alignment_gives_one_order on a GPU:
+      a real moe_align_block_size at (1100,32,512), (1500,48,512),
+      (3300,64,512), (80,8,16);
+    - the random cases now include counts of 17 and 40 blocks and 1-11
+      experts; the reference comparison runs 24 seeds.
+  Results (runs/nd/fix/fixtest.sh through runs/nd/treerun.sh, side container
+  on GPU 1, the test image, 23:45Z): 54 passed in 26.5 s on the fix tree.
+  The same new file bound over the production tree: 41 failed, 13 passed in
+  14.8 s - the GPU tests that compare arrival orders fail on the bug, the
+  rest because the helper uses the new kernel signature.
+  The bench of section 3 on the fix tree: canonical_token_order identical
+  across arrival orders at every M (0 of 4 differing). After the switch the
+  same bench against the production tree (GPU 1, 8 routings): canonical
+  identical 8/8 at 20 and 1,100 tokens while the free order still differs
+  (4/8 and 7/8) - the kernel's defect is upstream's, the fork now always
+  hands it one order.
+  The published scripts were run once more as published (runs/nd/pub/,
+  00:23-00:35Z, GPU 1): the tracer's self-test PASS with the dump option,
+  the order bench and the kernel time against the production tree, the
+  rule checker over the rig's three probe files (105 agree, 0 mismatch).
+
+## 6. The price of the kernel (scripts/marlin_canonical_time.py, side
+   container on GPU 1 = 106 SMs, idle clocks, in a CUDA graph, routing
+   BIAS 3; the production kernel of the production tree; two passes)
+      M      block   buffer    kernel, 4 warps (the launch)   1 warp
+      5         8       400          2.5 us                  2.5     <- ran before
+     20         8     1,600          3.5                    3.3     <- ran before
+     80         8     4,384          7.1-7.2                6.5     <- ran before
+    512        16    12,800         23.0-23.1             24.9      <- ran before
+  1,100        32    26,872         29.6-29.7             39.9      new
+  1,500        48    39,064        114-117 (8 warps 115.7) 157-173   new
+  2,002        48    44,084        153.6                 174.3      new
+  3,300        64    65,256        194.9                 140.6      new
+  3,456        64    66,816        201.0-201.1           140.3      ran before
+  6,912        64   101,376        741.4-741.5           501-504    ran before
+  ("ran before" = the buffer is a multiple of the block, the kernel ran
+  there since 11-30.) The order bench on GPU 0 (112 SMs) measured the same
+  kernel at 31 / 110 / 135 / 181 us for 1,100 / 1,500 / 2,002 / 3,300
+  tokens - within 10 % of the table. The first call in a cold container:
+  2.1 s for the first variant, 0.0-0.4 s for each next.
+  Per rank and step, 17 MoE layers: 0.5 ms at 1,100 tokens, 1.9 ms at
+  1,500, 2.6 ms at 2,002, 3.3 ms at 3,300 - of a step of about 110-330 ms
+  (0.5-1.3 % of the prefill of such a prompt). At 6,912 tokens it is 12.6 ms
+  of about 690 ms (1.8 %), paid since 11-30.
+  num_warps: the launch's 4 is the best for the blocks 8-32 (1 warp: +34 %
+  at 1,100 tokens) and tied at 48; for the block 64 ONE warp is a third
+  cheaper - 140.6 vs 194.9 us at 3,300, 140.3 vs 201.0 at 3,456, 501 vs 741
+  at 6,912. Not taken tonight - a finding of the verification, offer (2).
+  The time is set by the busiest expert: one program per block walks
+  expert_ids to find the range of its expert (a serial loop on each side)
+  and then ranks its own entries against every block of the range; the
+  grid (two programs per SM at a time) waits in every wave for its slowest
+  program, and with the block 64 the loops dominate. Two attempts to make
+  the kernel cheaper - a sort per expert range with tl.sort and a binary
+  search of the range in expert_ids - gave nothing: at 4 warps the same
+  30/115/154/196/775 us as the production kernel, at 1 warp 145 against
+  141 us at 3,300 tokens and 457 against 501 at 6,912 - inside the run-to-run
+  spread. Kept aside on the workstation as marlin_moe.v2d.py, not merged.
+
+## 7. The switch (runs/nd/fix/fix_chain.sh, detached; status
+   runs/nd/fix.status, log runs/nd/logs/fix-chain.log; switch status
+   runs/jump-next/switch-20261205T235146Z.status)
+  Prepared by runs/nd/fix/fix2.sh: the rollback tree
+  /root/src/vllm-jump/prev-2cabe59d6 (detached at 2cabe59d6e) and the
+  rollback launcher runs/nd/run-qwen38fn-jump.prev-2cabe59d6.sh (the
+  production launcher with the FORK default replaced).
+    23:47:18Z  start (02:47:18 MSK); engine idle (no request running or
+               waiting - the chain stops here otherwise, nothing touched)
+    23:47-23:49Z  probe before: the map x3 -> 9 IDENTICAL / 34 DISTINCT
+    23:49-23:51Z  battery before (std_battery, sd_bench 1 4, sd_bench 8)
+    23:51:46Z  merge --no-ff into jump/develop: develop-next 2dce32109a,
+               clean, overlay 29 files
+    23:51:46Z  PREFLIGHT ok: run-qwen38fn-jump.sh = vllm-jump-test:f8d35134
+               + develop-next (2dce32109a, jump/develop), overlay 29 files;
+               fallback runs/nd/run-qwen38fn-jump.prev-2cabe59d6.sh
+    23:51:47Z  stopped the serving container
+    23:55:04Z  go: HTTP 200 after 196 s
+    23:56:28Z  WARM rc=0, PLE resident 47.68/47.68 GiB (100.0 %); overlay: 29
+               files; KV cache 8,522,153 tokens (8.13x); container started
+               23:51:47.9Z, restarts 0, policy unless-stopped, binds 34
+    23:56:28Z  SWITCHED in 282 s. Downtime 3 min 17 s.
+    23:56-23:58Z  probe after: the map x3 -> 43 IDENTICAL / 0 DISTINCT
+    23:58-00:00:58Z  battery after
+    00:00:58Z  end; HTTP 200. Boot log: 0 errors.
+  The status line of the chain reads "DIFFER lengths 0" because it counts
+  the "top-1 DIFFER" tail of a line, not the lines: read the counts of
+  DISTINCT / IDENTICAL.
+
+## 8. Verification in production
+  The probe (43 prompt lengths x 3 runs, the code corpus, cached_tokens 0
+  in every run):
+    before   9 IDENTICAL: 1000 1200 1300 1728 2000 3480 4096 and the tails
+             17344 (= 13824+3520) and 17920 (= 13824+4096)
+             34 DISTINCT: 1100 1500 1600 1696 1729 1800 1960 1984 1992 1996
+             1998 2002 2004 2008 2012 2304 2500 2592 3000 3064 3456 3457
+             3464 3468 3472 and the tails 1920 2016 2040 2048 2080 2304 3000
+             3456 3457
+    after    43 IDENTICAL, 0 DISTINCT
+    - the nine that passed are the nine the rule of section 4 predicts
+    (1,000: [992 | 8]; 1,200: [1,184 | 16]; 1,300: [1,296 | 4]; 1,728:
+    [1,712 | 16]; 2,000: [2,000 | 16]; 3,480: [3,456 | 16 | 8]; 4,096:
+    [3,456 | 624 | 16]; the two tails: [6,912 | 6,912 | 3,456 | 48 | 16]
+    and [6,912 | 6,912 | 3,456 | 624 | 16]).
+  The battery around the switch (runs/nd/battery.sh; std_battery = solo
+  TG x2, N=6 aggregate, cold 32k TTFT x2, needle 64k, greedy x2; then
+  sd_bench 1 4 and sd_bench 8):
+                                      before        after
+    solo py / rust / edit / sql      172.8/223.6/   172.4/223.3/
+                                      229.3/365.0    229.3/365.0 tok/s
+    acceptance / emitted per step    64.6 % / 3.59   64.6 % / 3.59
+    N=6 aggregate                       746           723 tok/s
+    cold 32k TTFT                    3.21 / 3.18 s  3.19 / 3.16 s
+    needle 64k                       found          found
+    greedy x2                        identical      identical (len 1288)
+    sd_bench N=1 code/prose/struct   246.1/184.2/   244.8/183.1/
+                                      287.1          287.8 tok/s
+    sd_bench N=4                     529.4/466.2/   564.0/572.0/
+                                      722.4          725.7 tok/s
+    sd_bench N=8 (the aggregate)     932.1/829.7/  1004.4/893.6/
+                                     1658.2         1421.5 tok/s
+    Solo lanes -0.1...-0.7 % (inside what two rounds of the same boot
+    spread); the N=4 and N=8 lanes are in the modes they take on one
+    stack (known bands on one boot: prose 826-990, code 928-1,110,
+    structured 1,355-1,646 tok/s at N=8 - all three after-switch values
+    inside).
+  The JIT monitor logged _canonical_order_kernel once, at the first prefill
+  after the switch (23:56:31Z), beside four of the stack's usual lazy
+  kernels of a first prefill (store_cache_checkpoints_kernel,
+  _fill_num_accepted_kernel, _compress_qsa_groups_kernel); 7 warnings in
+  all in 20 minutes of probes, batteries and the deep check, none since
+  00:09Z.
+  Teacher-forced logprobs (runs/jump/scripts/deep-logprob.sh marlin-all-a 2,
+  00:18:50-00:20:59Z; runs/jump/deep/marlin-all-a-*):
+    code, two runs of this boot      identical - 673,266 positions (before
+                                     today: 2,757-2,768 positions of the
+                                     last chunk differed every time)
+    code, yesterday's hctriton-after-code1 against today's
+                                     identical up to position 670,464; the
+                                     last 2,764 differ - the chunk that was
+                                     never reproducible
+      band 650,000-673,266   mean d      |d| mean   |d| p99   top-1 flips
+        yesterday before/after  0.0000     0.0038     0.105    0.2 % of band
+        yesterday / today      +0.0002     0.0038     0.105    0.1 % of band
+    prose, yesterday against today  identical - 68,093 positions
+    ru, yesterday against today    identical up to 13,824; the last 2,470
+                                     differ: mean d +0.0004, |d| mean 0.0109,
+                                     p99 0.312, 0.5 % flips (yesterday
+                                     before/after: -0.0002, 0.0097, 0.268)
+    = the head of the corpus is bit for bit what the tree before computed
+    (the fix changes nothing where the order was already made), the last
+    chunk is now one fixed member of the set of roundings the old stack
+    moved between, and its mean is the same.
+  The deep check (bash runs/jump/scripts/jump-deepcheck.sh marlin-all-after,
+  00:02:46-00:15:38Z; runs/jump/deep/marlin-all-after/): nine probes rc=0,
+  "over: 0 FAIL".
+    deepcheck   API non-stream and stream (thinking under message.reasoning
+                / delta.reasoning, text kept); tool calls auto, streamed and
+                required (one get_weather call each); the call after a
+                hermes-style turn 6/6 parsed; the tools-less guard (markup
+                kept); /v1/messages; the n-gram copy test 80/80 lines
+                verbatim at 313 tok/s against 138 free text (2.26x); depth
+                64,132 tok TTFT 3.76 s (17,052 tok/s) decode 141.8 tok/s
+                acc/draft 1.58 | 262,288 tok 13.87 s (18,905) 146.3 1.79 |
+                1,040,585 tok 60.86 s (17,098) 129.6 1.62; the identical
+                resend cached 100 % (TTFT 2.98 -> 0.26 s)
+    --compare with runs/jump/deep/hctriton-after.json (yesterday, 0 FAIL):
+                what differs is sampled content (thinking lengths 286/429
+                chars, the cities' order) and timings; the verdicts are the
+                same
+    needle120k  found (7.6 s)
+    resume_decode  landed on the boundary 4/4; decode tok/s median resume
+                140.7, cold 135.8 / 136.7 (the earlier runs on this base:
+                135.9-137.1 / 136.3-141.4)
+    stress      turn-2 codes ok/hall/miss (18, 0, 6); turn-4 (40, 0, 0);
+                errors 0. Agent 2's turn-2 reply named none of its six codes
+                and invented none; its turn-4 reply listed all ten. Looked
+                into (below): the batch layout at a knife-edge prompt.
+    sd_bench x2 N=1 code/prose/structured 242.5/182.6/286.6 and
+    sd_bench x2 N=1 code/prose/structured 242.5/182.6/286.6 and
+                244.4/183.2/287.3; N=4 aggregate 572.5/554.9/706.5 and
+                530.6/454.0/716.4 tok/s
+    std_battery solo 172.8/223.9/230.2/356.0 tok/s, N=6 681, cold 32k
+                3.14 / 3.16 s, needle found, greedy x2 identical
+    retok       thinking on: 12/16 identical (the earlier runs: 11, 11, 11,
+                15 of 16); tool calls: 14/16 (temp 0: 7/8, temp 1: 7/8 -
+                the same as in every earlier run)
+  The stress line (ab_stress.py: 4 agents in parallel, temperature 0, each
+  writes a report with six codes and is asked for them; the probe's own
+  quality signal is hallucinated codes - 0 in every run tonight and before):
+    the deep check's run, tag marlin-all-after-stress   (18, 0, 6)
+    five runs with other tags (00:25-00:33Z, two passes) (24, 0, 0) each,
+        turn 4 (40, 0, 0) each - as in the four runs of this probe on the
+        rig before today (11-29 twice, 12-05 twice)
+    replay 1 of the same tag = the same prompts  (18, 0, 0), agent 2 with
+        no code in its report at all (0+0+0 at both turns)
+    replay 2 of the same tag                     (24, 0, 0), (40, 0, 0)
+    the four opening prompts of that tag sent ALONE, temperature 0, twice
+        (00:37-00:41Z): every report carries its six codes and each reply is
+        bit-identical to its repeat - agent 2's too: 3,635 tokens both times;
+        the four prompts of another tag (marlin-s1) alone, twice: the same,
+        six codes each, identical repeats (00:40-00:43Z)
+    = one prompt, three greedy replies on one stack (agent 2's report: 3,324
+    tokens in the parallel deep-check run, 3,370 without codes in the first
+    replay, 3,635 with them alone and in the second replay). Alone the
+    request is reproducible bit for bit; which requests share its decode
+    steps decides which of the three it gets (section 9) - at a prompt where
+    the decision to write the codes is close. Not this change's mechanism,
+    and it could not have been seen as "the same prompt" before today: the
+    lone request was not reproducible either.
+
+## 9. What this does not fix
+  The batch layout. Which requests share a step still decides the rounding
+  of each of them (2026-11-30: four copies of a request in one step come out
+  in one of four layouts, each stable by itself). A decode step is
+  reproducible for a fixed batch; it is not the same as the same request
+  decoded alone. Not touched here: that is the rows of the kernel's m-tile,
+  not the order inside an expert.
+
+## 10. Rollback (one command, never leaves the rig down)
+    cd /root/qwen38fn && setsid nohup bash runs/jump-next/scripts/switch-to.sh runs/nd/run-qwen38fn-jump.prev-2cabe59d6.sh run-qwen38fn-jump.sh >/dev/null 2>&1 </dev/null &
+  = the same image with the tree 2cabe59d6e (worktree prev-2cabe59d6):
+  the canonical order only where the buffer is a multiple of the block.
+  Not exercised after this switch (the launcher is the production one with
+  its FORK default replaced; fix2.sh printed the preflight facts).
+
+## 11. Bookkeeping
+  On the rig (CT 101), after the cleanup (runs/nd/fix/cleanup.sh, 00:06Z):
+    removed   the diagnostic worktree /root/src/vllm-jump/dbg-trace and the
+              branch jump/dbg/trace (one commit, 355acd4b23); the debug
+              launcher runs/nd/run-qwen38fn-jump.dbg.sh
+    kept      jump/fix/marlin-canonical-all-lengths (3ccdb92613) and its
+              worktree /root/src/vllm-jump/fix-canonical; the rollback tree
+              and launcher of section 10; the benches and logs under
+              runs/nd (runs/nd/pub/ = the published scripts, runs/nd/dbg/,
+              runs/nd/fix/, logs)
+  In this repo:
+    scripts/lp_map.py                 the probe over prompt lengths
+    scripts/chunk_plan_rule.py        the chunk plan + the old guard: which
+                                      lengths were unguarded, and --check
+                                      against a probe file
+    scripts/debug_trace.py            the per-operation tracer
+    scripts/trace_selftest.py, .sh    its self-test on a small GPU function
+    scripts/trace_diff.py             first differing operation of two traces
+    scripts/trace_moe_dump.py         the k-th MoE region of two traces
+    scripts/marlin_moe_order_bench.py the GEMM alone: free / fixed / reversed /
+                                      canonical order
+    scripts/marlin_canonical_time.py  the kernel's time per num_warps
+    scripts/marlin_canonical_pr52532_bench.py  upstream PR #52532's form against
+                                      the kernel (section 12)
+    scripts/tree_run.sh               a command file against a fork tree in
+                                      the test image, beside the serving
+                                      container
+    patches/diag-debug-trace-hook.diff  the tracer's hook in model.py
+    patches/jump-increment-20261206.diff  the fork as one diff (55 files,
+                                      +5,815/-166): applies on a pristine
+                                      f8d3513405, and base + patch is file
+                                      for file the production tree (checked
+                                      on the rig, 00:31Z)
+    runs/marlin-canonical-all-lengths-20261206.txt   this record
+  The commit is not made: it waits for the user's word (offer 1).
+
+## 12. The upstream tracker (GitHub API read 2026-12-06 00:50Z, the PR
+   diffs saved) - "поищи, может быть эту багу кто то правил на трекере"
+  Issue vllm-project/vllm#52525 "[Bug]: Marlin MoE output depends on
+  equivalent within-expert token ordering": open since 2026-08-16, 9
+  comments, independently reproduced on A100 (sm_80, vLLM 0.33.0: two
+  identical fused_marlin_moe calls differ in 34 of 100 rounds; with each
+  expert's region sorted by id 0 of 100), H20 (sm_90), GB10 (sm_121; this
+  very model, Qwen3.8-Flash-Next W4A16, and GLM-5.3-Flash) and RTX 5090
+  (sm_120).
+  Two fix PRs - both OPEN, neither reviewed by a maintainer, neither merged:
+    #52532 "Canonicalize Marlin MoE token order" (bxchange; draft, in
+           conflict with main; 1 commit, +154/-0: +80 in marlin_moe.py, +74
+           in tests/kernels/moe/test_moe.py; last touched 11-13): a Python
+           helper after moe_align_block_size, always on for more than one
+           token - the expert's region and the token id in one key, then
+           torch.argsort; 18-22 kernel launches per call. Three reporters
+           verified it bit-exact (on the 5090: 20/20).
+    #48032 "Make Marlin MoE route alignment deterministic" (sdougbrown;
+           rebased 10-01, in conflict with main; 6 commits, +1,104/-31 in 8
+           files): a deterministic alignment in CUDA (a stable route align,
+           a radix sort of the keys) - needs the extension rebuilt, which
+           the rig never does.
+  On main since July: 15 commits in marlin_moe.py, 2 in marlin_template.h,
+  2 in moe_align_block_size.py, none about the order (the newest 12-04:
+  Ergo support, #71117). No base move brings a fix today.
+  Their form against the fork's kernel on our card (side container, GPU 1,
+  106 SMs; scripts/marlin_canonical_pr52532_bench.py - the PR's function
+  verbatim; in a CUDA graph = what a replayed decode step pays):
+      M            fork's kernel        PR #52532          same order
+      5            2.6 us, 1 launch     99.4 us, 18        yes
+      20           3.2                  100.4, 18          yes
+      80           5.5                  140.4, 22          yes
+      512          17.5                 147.7, 22          yes
+      1,100        22.6                 141.9, 22          yes
+      1,500        96.8                 138.1, 22          yes
+      2,002        151.7                141.4, 22          yes
+      3,300        217.7                150.3, 22          yes
+      6,912        724.1                152.6, 22          yes
+    ("same order" = bitwise equal on the active prefix, and the PR's result
+    stable over four arrival orders.) Launched back to back, the PR's form
+    is 490-727 us of wall time per call, the kernel's 41-725 us.
+  What that means here: at the decode sizes the upstream form costs 20-40
+  times the fork's kernel - 17 x 99-140 us = 1.7-2.4 ms of a 19.6 ms step,
+  where the kernel costs 0.04-0.09 ms - the class of the argsort form that
+  took 17.5 % of the solo decode on 11-30. If #52532 merges and a base move
+  brings it, the fork's call supersedes it, not the other way round. Its
+  sort is the cheaper GPU path from about 2,000 tokens up (a flat 150 us
+  against 152-724), but on this host its 22 launches per layer are 0.7 ms
+  of wall time each - no gain for an eager prefill step.
+  On the quality question, from the same thread (kataguru, 11-22, RTX
+  5090): on long chain-of-thought multiple choice the default path was not
+  neutral - on 20 GPQA-Diamond items picked for their sensitivity, 0/20
+  identical texts, 35 % answer flips, 20 % correct/wrong flips, with #52532
+  all of them 0; on GSM8K and IFEval the effect had stayed within noise
+  (ks-huang, 11-06). That is section 1 seen elsewhere: the averages hold, a
+  long greedy path can end elsewhere.
+
+## 13. Offers
+  1. Commit + push + prod tag of this repo's part (record, README EN/RU,
+     scripts, patches).
+  2. num_warps=1 for the block 64 in _canonical_order_kernel, measured on
+     the production kernel: 741 -> 501 us per call at 6,912 tokens = -4.1
+     ms per rank per 6,912-token step (about -0.6 % of a long prompt's
+     prefill: a 32k prompt's TTFT -19 ms of 3.2 s); 195 -> 141 us at 3,300
+     tokens. One line; a bitwise check of the kernel's output in the side
+     container comes first, then the usual switch with the battery around
+     it.
+  3. At the next base move: if upstream's #52532 has merged by then, the
+     fork's kernel stays and its call supersedes the upstream helper (section
+     12 - the helper costs 9-12 % of the decode step on this rig). Nothing
+     to do until then.
+  4. The probes' question turns (stress probe, recall probe: 900 tokens for
+     an answer whose reasoning sometimes counts every occurrence of every
+     code) up to 2,000 tokens - then a "miss" means a miss. Four answers of
+     64 on the fixed tree and two of 64 on the tree before it were cut by
+     the cap (section 16). Test tools only, no serving change.
+  5. Why does a used server read cached-prefix turns slower? After about
+     1,900 requests in an hour the ladder's resend went 0.206 -> 0.256 s,
+     the tails +7...27 %, four parallel turns +9 %, eight +13 % - not the
+     PLE table (section 17), not GPU temperature, no background job in the
+     window; the API process had grown 2.2 -> 3.1 GiB of RSS. Plan: the
+     night's load replayed on a scratch boot, then py-spy on the API
+     process during a resend; about 1.5 hours, one restart, nothing
+     changed in production until the cause is known.
+  6. CT 101's memory limit 72 -> 78 GiB, live (`pct set 101 --memory
+     79872`; section 17 has the price): the PLE table then keeps 100 %
+     residency under the load that evicted
+     0.5 % of it tonight; the price of an eviction is measured - 2.5-2.8 %
+     of the cold prefill - and ab_run.sh's own warm does not undo it on a
+     full container. The node budget allows it (78 + 8 = 86 of 94.2 GiB;
+     the planned dev container of ~4 GiB still fits).
+
+## 14. Correction to an earlier record
+  runs/hc-triton-sm8x-20261205.txt section 10 said "for about a fifth of
+  the prompt lengths (1,417 of every 6,912)". By the rule of section 4 it
+  is about half (48.3 % of 1-6,912 were not reproducible, 51.7 % were), and
+  99.7 % in 1,729-3,456. Its 26 measured tails all agree with the rule.
+
+## 15. The whole usual set on the fixed stack (2026-12-06 00:54-01:51Z UTC =
+## 03:54-04:51 MSK; runs/nd/fix/fullchain.sh, detached; status
+## runs/nd/fullchain.status, the parts' outputs runs/nd/logs/fullchain-*.out)
+  The user's "после проведи тесты на качество как поправишь и скоростные
+  (вообще все тесты которые мы делаем обычно) убедись что все ок". The
+  serving stack of section 7 on its boot of 23:51:47Z, one hour old at the
+  start and used hard in between (the probes of section 8). Every part
+  started on an idle server and ended with load 0; 2,213 requests in all;
+  0 errors in the server's log; HTTP 200 at the end.
+  A. base-arm.sh (00:54:28-01:28:22Z, 650 requests, rc 0)
+     ladder: grown-tail TTFT on the cached 74,636-token prefix, medians
+       new tokens       0      652    2,427  4,435  6,539  8,736 10,276 13,021 17,014 25,612
+       this arm      0.256    0.487   0.616  0.847  1.191  1.323  1.421  1.528  1.834  2.308 s
+       trial of 12-05 0.202    0.430   0.529  0.749  1.038  1.234  1.316  1.427  1.658  2.066 s
+       fit   0.566 s + 0.073 ms/token   (trial: 0.507 s + 0.066)  - finding 1
+     parallel turns: N=4 all served in 2.508 s, 9,113 tok/s (trial 2.296 s,
+       9,898); N=8 4.286 s, 10,774 tok/s (3.792 s, 12,232)
+     cold prefill TTFT: 8k 1.25 s; 32k 3.35 s; 120k 11.34-11.58 s; 256k
+       24.75 s (trial: 1.22; 3.24-3.28; 10.93-10.99; 23.94)
+     contention, decode A next to a 200k prefill B: A 23.42 s (22.63), no
+       stall over 1 s, largest gap 0.28 s (0.33); B's TTFT 21.10 s (20.33)
+     LOGPROB gate, the same text as the trial arm: 29,040 and 7,469
+       positions, |d| 0 at every one, 0 top-1 flips
+     std_battery: N=6 aggregate 749 tok/s (trial 730), acceptance 65.5 %;
+       cold 32k TTFT 3.28 s x2 (3.14, 3.17)
+     sd_bench 1 4, aggregate tok/s (this arm / trial):
+       N=1  code 241.4 / 252.2, prose 181.1 / 184.2, structured 281.2 / 288.0
+       N=4  code 567.9 / 513.2, prose 456.3 / 464.9, structured 704.4 / 717.0
+       (N=4 is a two-level lane on every tree: prose 450-471 or 572-621 tok/s
+       in the ten batteries kept on the rig, both levels on both trees)
+     needle_1m 18/18 (the cold 1.01M tokens in 63.2 s; 18 queries on the
+       cached wall in 2.5-2.9 s)
+     PLE in this arm: 100.0 % before, 99.5 % after ab_run.sh's own warm and
+       so to the end (file 00007 at 94 %); the trial arm: 29.5 % before,
+       100.0 % after its warm. MemAvailable 58.6 GiB against the trial's
+       60.1: the container's limit is 72 GiB (71.2 in use: 13 anonymous, 58
+       page cache) - after an hour of test traffic the table no longer fits
+       whole. Finding 1 is two things (sections 16-17): the cold prefill's
+       -2.5...-3.9 % is the evicted 0.5 % of the table (proved on one boot:
+       1.6 % evicted cost the same); the cached-prefix tails' +7...27 % is
+       not the table (a resend moves 1 % at 98.4 % residency) but the
+       hour-old server's - cause not found, a fresh boot reads the trial's
+       numbers - and not the kernel.
+     6-turn conversation: turn 1 cold, 59,248 tokens, 3.57 s; turns 2-6 with
+       1,324-2,362 new tokens TTFT 0.451 / 0.542 / 0.523 / 0.556 / 0.578 s
+     recall-your-own-reply: 6 conversations; codes ok/hallucinated/missed
+       resume 30/0/0, cold 30/0/0; resume == cold 5/6 (conversation 4's
+       turn-1 reply came without any code - finding 2); cold == cold2,
+       summary overlap 1.000 (the trial arm 0.956); FIRST/LAST 6/6 both ways
+     sd_bench 8: 985 / 888 / 1,380 tok/s (trial 987 / 901 / 1,413)
+     deep check: every probe rc 0, 0 FAIL. Hermes turn 6/6 parsed (the
+       trial arm 4/6 - the tool-key rule of 12-05), needle 120k found,
+       three identical resends cached 100 %, stress turn-2 24/0/0 and turn-4
+       40/0/0 with 0 errors, resume-decode on the boundary 4/4 at 140-142
+       tok/s, retok think 11/16 and tool 14/16 as in the trial arm
+     teacher-forced logprobs: the arm's two runs of the 673k-token code
+       corpus identical; its first 670,464 positions bit-identical to the
+       trial arm's file and 2,772 after that (from 670,465 - the last chunk,
+       which the trial's tree did not reproduce); the RU corpus likewise
+       from 13,825 = 8 x 1,728; the prose corpus identical end to end
+  B. speed_arm.sh (01:28:42-01:34:47Z, 449 requests), against the two
+     pre-fix arms of 12-05 on fresh boots (ab-old1 = the tree before
+     hc-triton, ab-new1 = 2cabe59d6e) and the batteries around the switch:
+       solo tok/s py / rust / edit / sql   170.3 / 221.5 / 227.1 / 351.1
+                                           (ab-new1 170.6 / 222.1 / 228.1 /
+                                            363.2; before and after the
+                                            switch, 23:49 and 23:58Z: 172.8 /
+                                            223.6 / 229.3 / 365.0 and 172.4 /
+                                            223.3 / 229.3 / 365.0)
+       N=6 aggregate 653 (ab arms 679, 667; 746 and 723 around the switch)
+       sd_bench 8, two runs: code 974, 1,013 (929, 978; 1,004); prose 889,
+       842 (906, 895; 894); structured 1,422, 1,640 (1,652, 1,658; 1,422)
+       prose waves x6 and x4: 839-980 tok/s (band 826-990), 55.4-59.3 %
+       accepted, 27.4-30.9 ms per step; code waves x3: 937-1,010 (band
+       928-1,110), 85.4-87.9 % accepted; 8 distinct answers of 8 prompts
+       No lane outside its band. The same boot measured 23:58Z and 01:28Z:
+       solo -1.2 / -0.8 / -1.0 / -3.8 % - the second reading is the used
+       server of finding 1 (PLE 99.6 %, GPUs 42-44 C after 35 min of load
+       against 26-31 C at the first).
+  C. conv-arm.sh (01:35:07-01:47:11Z, 519 requests): sd_bench 1 4 six times
+     between the spec-decode counter reads - 52.1-54.3 steps/s, 18.42-19.20
+     ms per verification step, acceptance length 4.06-4.09 (the reader v2
+     arm of 12-03: 49.8-51.7 steps/s, 19.33-20.06 ms); N=1 medians code
+     240.5-242.0, prose 180.1-181.1, structured 281.6-283.7 tok/s; nd_probe
+     shape 6 texts one result each; std_battery acceptance 63.4 %, N=6 668
+     tok/s, cold 32k 3.27 / 3.25 s; needle_1m 18/18; sd_bench 8 967 / 888 /
+     1,641 tok/s
+  D. the rest (01:47:31-01:51:40Z)
+     nd_probe, every set: 6 texts x 3 cold re-reads, 12 lengths from 16 to
+       6,144 tokens x 3, 60 identical prompts, the same prompt after two
+       different conditioners - one result everywhere, 0 positions differ.
+       The batch set (4 copies in one request): copy0 is the solo computation
+       in 2 runs of 3, the third run is another layout - the four layouts of
+       runs/marlin-order-trial-20261130.txt section 2, unchanged (145 req.)
+     logprob_ref: sha256 882fad510bc0d6c3 = the reference hctriton-after;
+       14,843 positions compared, bit-identical (the trial arm's file, the
+       tree before the day's three changes and this fix)
+     parser check: 428 requests, 0 FAIL
+     N=16 load: 16 requests, 11,235 tokens in 14.3 s = 784 tok/s (the sum of
+       the per-request medians 1,057)
+     cold prefill at exact token counts: 13.3k tokens 1.17-1.23 s (10.9-11.3k
+       tok/s), 54.1-54.4k 3.27-3.34 s (16.3-16.5k), 110.6k 6.20 s (17.9k)
+     end 01:51:44Z: restarts 0, HTTP 200, PLE 99.6 %, 0 errors in the log
+  Two findings, neither a failed gate:
+    1. the prefill lanes 7-27 % slower than the morning trial's - cold
+       prefill: the evicted 0.5 % of the PLE table (section 17 proves it on
+       one boot); cached-prefix tails: the used server's, cause open
+       (offer 5). The tree is clean: a fresh boot reads the trial's numbers
+       (section 16).
+    2. long replies at temperature 0 that did not do what the prompt asked:
+       in the recall probe conversation 4's turn-1 reply (5,663 tokens) came
+       without any code, so its recall is vacuous (0/0/0 both ways); in the
+       night's stress runs one agent named none of its six codes at turn 2
+       (18/0/6 against 24/0/0 in the nine other runs) and in one replay
+       wrote no code at all (section 8). Every quality gate is green around
+       it: logprob gate 0, logprob_ref bit-identical, needles 18/18 twice, 0
+       hallucinated codes anywhere, cold == cold2. Missed codes in the
+       recall probe were seen before the fix at the same size (11-29/30:
+       6 of 36, 2 of 30, 6 of 30 missed, one conversation each); a reply
+       without any code is in none of the ten kept stress files. Section 16.
+
+## 16. The fresh-boot A/B (2026-12-06 01:51:56-02:54:11Z UTC = 04:51-04:54
+## MSK; scripts/fresh-boot-ab.sh, on the rig runs/nd/fix/abchain.sh; status
+## runs/nd/abchain.status)
+  Both stacks of the same base on fresh boots, the same arm each, then the
+  fixed stack back. Three restarts (stop -> HTTP 200): 01:52:18-01:55:34Z,
+  02:20:38-02:23:54Z, 02:49:20-02:52:37Z = 04:52-04:55, 05:20-05:23,
+  05:49-05:52 MSK, 9 min 53 s in all; SWITCHED in 284, 286, 286 s.
+    fixed    jump/develop 2dce32109a, boot 01:52:18Z, PLE 100.0 %
+    before   2cabe59d6e through the rollback launcher runs/nd/run-qwen38fn-
+             jump.prev-2cabe59d6.sh - its first real use: preflight, boot and
+             binds as written. Boot 02:20:40Z, PLE 100.0 %
+  The arm: ab_run.sh's PLE warm; ab_batt's ladder, parallel turns, cold
+  prefill, logprob gate and contention (5 reps, 142 requests); the recall
+  probe under the first arm's tag (the same six prompts, 72 requests); the
+  stress probe eight times (16 requests each). Idle at every start and end.
+
+                          trial of 12-05    before the fix     fixed, fresh
+                          (base + port)     2cabe59d6e         2dce32109a
+  ladder, TTFT medians
+    1-token resend          0.202 s          0.206              0.206
+    652 new tokens          0.430            0.425              0.434
+    2,427                   0.529            0.532              0.536
+    4,435                   0.749            0.757              0.763
+    6,539                   1.038            1.045              1.047
+    8,736                   1.234            1.237              1.245
+    10,276                  1.316            1.322              1.318
+    13,021                  1.427            1.436              1.432
+    17,014                  1.658            1.683              1.679
+    25,612                  2.066            2.084              2.071
+    fit            0.507 s + 0.066   0.512 s + 0.067    0.515 s + 0.067 ms/token
+  parallel turns
+    N=4          2.296 s, 9,898 tok/s   2.294, 10,008      2.287, 9,949
+    N=8          3.792 s, 12,232        3.916, 11,779      3.871, 11,915
+  cold prefill TTFT
+    8k           1.22-1.23 s            1.22-1.23           1.22
+    32k          3.24-3.28              3.26-3.28           3.25-3.27
+    120k         10.93-10.99            11.04-11.16         11.02-11.20
+    256k         23.94                  24.10               24.08
+  contention: A next to a 200k prefill B
+                A 22.63 s, gap 0.33 s, B 20.33 s
+                                      A 22.76, 0.27, B 20.50
+                                                          A 22.93, 0.42, B 20.61
+                (no stall over 1 s anywhere)
+  LOGPROB gate  29,040 and 7,469 positions, |d| 0, 0 flips - in all three
+  Finding 1, settled: the fixed tree reads the trial's ladder within
+  +0.2...+2.4 % at every step and its cold prefill within -1.0...+0.1 %;
+  against the tree right before it the fix costs nothing five reps resolve
+  (ladder -0.6...+2.0 %, cold +0.1...+0.7 %, N=8 turns +1.2 % aggregate).
+  The first arm's +7...27 % were the used server's, not the tree's. The
+  day's three changes against the morning trial sit in the same spread
+  (ladder -1.0...+2.1 %, N=8 3.792 -> 3.916 s).
+  Paired recall, the same six prompts on three servers:
+                              first arm (fixed, used)   fixed, fresh   before the fix
+    conv 0, 1, 2, 3, 5   5,188 / 5,470 / 5,385 / 5,332 / 4,478 tokens, six codes each - in all three
+    conv 4               5,663 tokens without a code - in all three
+    codes ok/hall/missed resume 30/0/0, cold 30/0/0; 0 hallucinated; resume == cold 5/6;
+                        FIRST/LAST 6/6 both ways - in all three
+    cold == cold2, summary word overlap      1.000          1.000          0.745
+  Two things follow. (1) A lone greedy reply is stable across boots on the
+  fixed tree: six of six answers carry the same tokens on a used and on a
+  fresh server. (2) Conversation 4's reply without codes is what this
+  prompt gets at temperature 0, and nothing of the fix: the tree before it
+  writes the same 5,663 tokens. Before the fix the probe had such a reply
+  in three of eleven kept arms (11-29 twice, 12-05; three of 66
+  conversations). Where the two trees part is the resumed turn: cold ==
+  cold2 only on the fixed tree.
+  Stress probe, eight runs of four agents per stack:
+                                              fixed       before the fix
+    runs / agents                             8 / 32      8 / 32
+    turn-2 codes ok / missed                  178 / 13     181 / 6
+    turn-4 codes ok / missed                  314 / 5      297 / 14
+    hallucinated                              0            0
+    turn-1 reply without any code             none         one (s2 agent 2: 3,476 tokens on the topic, no code; its turn 3 the same)
+    turn-1 reply with five codes              one         none
+    answers cut at the 900-token cap          four         two
+    answer empty, reasoning done ("So the complete list ... is all ten."), 195 tokens
+                                                           one (s6 agent 3, turn 4)
+  Every miss on the fixed tree is the cap: the model counts each code's
+  occurrences in its reasoning and runs out of tokens (3,199-3,203 characters
+  of it in the two empty ones; in the fourth the reasoning had listed all six
+  and the answer lost its last code to the cap). The tree before it shows
+  the cap twice, one blank answer and one reply without codes. 0
+  hallucinated codes in 1,008 listed. The cap is too small for that
+  reasoning - offer 4.
+  End 02:54:11Z: the fixed stack back - started 02:49:23Z, restarts 0, 29
+  files of develop-next bound, HTTP 200, PLE 100.0 %, 0 errors in the log.
+
+## 17. PLE residency against the prefill lanes, on one boot (2026-12-06
+## 02:54-03:04Z UTC = 05:54-06:04 MSK; scripts/ple-residency-ab.sh, on the
+## rig runs/nd/fix/pleab.sh; status runs/nd/pleab.status)
+  The question: is the first arm's slower prefill (section 15) the 0.5 % of
+  the table that no longer fit? The fixed stack on its boot of 02:49:23Z.
+  The ladder and the cold prefill at PLE 100 %; then weight shards read
+  into the page cache one by one until the container's 72 GiB limit made
+  the kernel evict table pages (seven shards, 62.4 -> 71.28 GiB: headroom
+  only, the table whole; the eighth reached 71.87 GiB and left the table
+  at 98.4 %), the shards' pages dropped again, the measurements repeated;
+  then the table warmed back and the measurements repeated once more - the
+  control for time and GPU temperature (51-52 C at the end of every arm).
+                             PLE 100 %      PLE 98.4 %      warmed back to 100 %
+  cold prefill, TTFT
+    8k                       1.22-1.24 s    1.24            1.22-1.23
+    32k                      3.26 x3        3.34-3.35       3.25-3.26
+    120k                     11.03-11.14    11.35-11.45     10.97-11.06
+    256k                     24.05          24.70           24.01
+    against the first column                -2.5 / -2.8 / -2.6 %   +0.4 / +0.1 / +0.2 %
+  ladder, 1-token resend     0.206          0.208           0.203
+    against the first column                +1.0 %                  -1.4 %
+  (The ladder's grown rows of the second and third arm are void: the same
+  prompts were cached from the first arm and hit the prefix cache. A
+  ladder can be measured once per boot.)
+  Two answers.
+  (1) Cold prefill: the table's eviction is the cause, and the first arm's
+  numbers are this experiment's - on the used server at 99.5 %: 32k 3.35-
+  3.36 s, 120k 11.34-11.58, 256k 24.75; here at 98.4 %: 3.34-3.35,
+  11.35-11.45, 24.70. The price is per step, not per row: about 17-20 ms
+  for every prefill step that meets a missing row (a 32k prompt has five
+  such steps, 120k eighteen, 256k thirty-eight), and the same at 0.5 % and
+  at 1.6 % of the table missing. The warm restores it.
+  (2) The cached-prefix tails: not the table. A resend at 98.4 % moved
+  1 %, where the used server read +27 % (+50 ms); its tails +7...27 % and
+  its parallel turns +9 / +13 % have another cause in the hour-old server,
+  not found tonight. What is known: the API process had grown 2.2 -> 3.1
+  GiB of RSS over about 1,900 requests; the 3k-token requests of sd_bench
+  lost 11 ms, the recall probe's 5k-token turns nothing, the ladder's
+  77k-token chat requests 50 ms (23-27 of them before the response
+  headers); GPU temperature is not it (51-52 C here, 42-44 C there); no
+  background job ran in the window (the journals of the host and of the
+  container checked). A fresh boot restores the numbers (section 16).
+  Offer 5.
+  End 03:03:56Z: table 100 %, HTTP 200, 0 errors in the log. The battery
+  on this boot afterwards (runs/nd/postb.status, 03:04-03:07Z): solo
+  171.6 / 223.5 / 229.1 / 365.1 tok/s, N=6 aggregate 743, cold 32k TTFT
+  3.18 s x2, needle found, greedy x2 byte-identical, sd_bench 8 973 / 844 /
+  1,658 tok/s - the tree before the fix read 172.8 / 223.6 / 229.3 / 365.0
+  and 932 / 830 / 1,658 at 23:49Z the night before.

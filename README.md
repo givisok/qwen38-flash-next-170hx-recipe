@@ -12,7 +12,7 @@ sm80/Ampere — see [cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx
 | | |
 |---|---|
 | Base | vLLM `main@f8d3513405` (`0.35.0rc1.dev290+gf8d351340`) |
-| Fork | `jump/develop` @ `2cabe59d6e` (worktree `/root/src/vllm-jump/develop-next`) = base + the fork re-ported + the tool-key parser rule with the spellings the model writes around such a body + text around tool calls kept in non-stream answers (upstream #72084) + the hyperconnection's up projection and gate mix as one Triton kernel from 32 tokens (upstream #71906), 29 `vllm/` files. 21 feature branches on `jump/base-next`: two of the old nineteen are upstream's own on this base (#58449, the #66792 exact sampler), four are new (`qwen4-parser`, `parser-tool-key`, `parser-trailing-content`, `hc-triton-sm8x`). Published as one diff: [`patches/jump-increment-20261205.diff`](patches/jump-increment-20261205.diff) (55 files, +5,657/−166) |
+| Fork | `jump/develop` @ `2dce32109a` (worktree `/root/src/vllm-jump/develop-next`) = base + the fork re-ported + the tool-key parser rule with the spellings the model writes around such a body + text around tool calls kept in non-stream answers (upstream #72084) + the hyperconnection's up projection and gate mix as one Triton kernel from 32 tokens (upstream #71906) + the Marlin MoE canonical token order for every buffer length, 29 `vllm/` files. 21 feature branches on `jump/base-next`: two of the old nineteen are upstream's own on this base (#58449, the #66792 exact sampler), four are new (`qwen4-parser`, `parser-tool-key`, `parser-trailing-content`, `hc-triton-sm8x`); plus one fix branch on `jump/develop` (`fix/marlin-canonical-all-lengths`, 2026-12-06). Published as one diff: [`patches/jump-increment-20261206.diff`](patches/jump-increment-20261206.diff) (55 files, +5,815/−166) |
 | Image | `vllm-jump-test:f8d35134` — the nightly of that commit + test imports ([`docker/jump-test.Dockerfile`](docker/jump-test.Dockerfile)) |
 | Config / launcher | [`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml) / [`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) — the overlay list is read from git |
 | KV pool | **8,522,153 tokens / 8.13×** (45.2 GiB); 8,518,855 without the Triton hyperconnection kernel, 8,513,909 on the previous base |
@@ -26,7 +26,9 @@ Measured on 2026-11-29 against the old base with the same kit on the same day
 673k tokens inside the old base's own run-to-run noise, greedy ×2
 byte-identical in that run (a coin flip until the canonical token order of
 2026-11-30, §9.13). Since that switch single requests are bit-reproducible
-at −1.7 % solo decode (217/170/251 tok/s against 223/171/255 the same
+— at the prompt lengths whose chunks all met that order's guard, which was
+about half of them until 2026-12-06, and at every token count since — at
+−1.7 % solo decode (217/170/251 tok/s against 223/171/255 the same
 morning without it); since 12:15 MSK the same day the MTP drafter updates
 its QSA side-cache metadata in place (upstream #58449, §9.14): solo decode
 230/175/259 tok/s, −4.7 % per verification step, same bits. Since 20:22 MSK
@@ -71,6 +73,23 @@ Since 22:40 MSK a hyperconnection layer's up projection and gate mix run as
 one Triton kernel from 32 tokens — upstream's #71906, taken before the base
 move; bitwise with the unfused path, and its gain is below what the battery
 resolves (§4, [`runs/hc-triton-sm8x-20261205.txt`](runs/hc-triton-sm8x-20261205.txt)).
+Since 02:51:47 MSK 2026-12-06 the last prefill chunk is reproducible at
+every token count: the canonical token order of 11-30 ran only where the
+buffer of sorted ids was a multiple of the block size, and the kernel runs
+for every length now — of 43 prompt lengths, 34 non-reproducible before and
+43 of 43 identical after — at a prefill cost of 0.5–1.3 % on the prompt
+lengths that skipped it (§4,
+[`runs/marlin-canonical-all-lengths-20261206.txt`](runs/marlin-canonical-all-lengths-20261206.txt)).
+The whole usual set ran on it the same night, and again on a fresh boot beside
+the tree before the fix: every gate green, the lanes within 0–2.4 % of the base
+trial's arm, and a lone greedy reply is stable across boots now (six paired
+replies, the same tokens on a used and on a fresh server). Two readings that
+looked like findings are not the fix: a long reply without the asked codes is
+that prompt's answer at temperature 0 — the tree before the fix writes the
+same —, and the stress probe's "misses" are its 900-token cap. The first arm
+also ran on a used server: 0.5 % of the PLE table evicted (−2.5…−2.8 % of the
+cold prefill, proved on one boot) and cached-prefix turns +7…27 % for a reason
+not yet found (§15–17 of the record).
 
 > **The serving container runs the test image.** It is `vllm-jump-test:f8d35134`
 > since 2026-12-05 (`vllm-jump-test:70b67cf8` from 2026-11-29) — never
@@ -96,6 +115,22 @@ resolves (§4, [`runs/hc-triton-sm8x-20261205.txt`](runs/hc-triton-sm8x-20261205
 > 17.5 % of the solo decode for an hour; the one-kernel form in production
 > since 09:28 costs 1.7 %
 > ([`runs/marlin-order-trial-20261130.txt`](runs/marlin-order-trial-20261130.txt), §9.13).
+
+> **Fixed since 2026-12-06 02:51:47 MSK — the last prefill chunk was not
+> reproducible at about half of the prompt lengths.** The order of 11-30
+> was made only when the buffer of sorted ids had a length that is a
+> multiple of the block size, which by the scheduler's chunk plan is not so
+> for 48.3 % of the prompt lengths from 1 to 6,912 (99.7 % in 1,729–3,456);
+> there the kernel's order dependence came through until this day. It is
+> rounding, not corruption — 1–6 values in 0.3–4 % of a GEMM's rows,
+> 93–99 % of them within 4 bf16 ULP — grown through the 48 layers
+> into another top-1 token at 1.3 % of such a chunk's teacher-forced
+> positions; the first token of a greedy answer differed in 1 of 74
+> samples. The fix — the fork's kernel runs for every buffer length, one
+> `vllm/` file — is **in production**: 43 of 43 prompt lengths identical
+> over three runs, two runs of the 673k-token code corpus identical at
+> every position, speed inside the lanes' bands, deep check 0 FAIL
+> ([`runs/marlin-canonical-all-lengths-20261206.txt`](runs/marlin-canonical-all-lengths-20261206.txt), §9.13).
 
 Next planned step: the fork is one merge-tree dry run away from any newer
 main (§4; every sweep since 2026-12-05 reports "to deploy" and "prep
@@ -228,9 +263,11 @@ identical, teacher-forced logprobs code better / prose and Russian neutral.
 On the new production the parser's verdicts on eight fixed tool-call bodies
 (stream and non-stream) are identical to the old base's, and so are its
 temperature-0 tool calls. The content is one diff:
-**[`patches/jump-increment-20261205.diff`](patches/jump-increment-20261205.diff)**
-(47 files, +5,559/−135 with the tool-key rule; applies cleanly on a pristine
-`f8d3513405`, re-checked 2026-12-05). The previous line stays as the
+**[`patches/jump-increment-20261206.diff`](patches/jump-increment-20261206.diff)**
+(55 files, +5,815/−166 with the tool-key rule and, since 2026-12-06, the
+canonical token order for every buffer length; applies cleanly on a pristine
+`f8d3513405`, and base + patch is file for file the production tree,
+re-checked 2026-12-06). The previous line stays as the
 rollback: `jump/develop-70b67cf8` @ `9031ecf54f` in
 `/root/src/vllm-jump/develop`, the image `vllm-jump-test:70b67cf8`, and the
 launcher as it was — on the rig as
@@ -311,9 +348,11 @@ reads, for the outputs that do carry text between or after calls.
 
 **The HC up projection + gate mix as one Triton kernel, 2026-12-05**
 ([`runs/hc-triton-sm8x-20261205.txt`](runs/hc-triton-sm8x-20261205.txt)).
-Production is `jump/develop` @ `2cabe59d6e` in
-`/root/src/vllm-jump/develop-next` since 22:40 MSK (the same stack back
-since 23:45 MSK after the night's A/B): the tree above plus upstream PR
+This went into production as `jump/develop` @ `2cabe59d6e` in
+`/root/src/vllm-jump/develop-next` at 22:40 MSK (the same stack back
+since 23:45 MSK after the night's A/B; `2dce32109a` since 02:51 MSK
+2026-12-06 — this tree plus the canonical token order for every buffer
+length, two paragraphs down): the tree above plus upstream PR
 #71906's commit as it is (branch `hc-triton-sm8x`, cherry-picked before
 the base move) — four lines in the hyperconnection module. From 32 tokens
 up the layer's up projection and gate mix run as the one Triton kernel
@@ -335,15 +374,28 @@ three-modal on either stack: its eight identical prompts come back as up
 to eight different texts, and the texts set the steps per request
 (119–124) and the ms per step (27–31).
 
-**A finding of that night, not a change: the last prefill chunk of
-2,040–3,456 tokens is not reproducible** (the same record, §10). Run
-twice, a lone request gives different logprobs at nearly every position of
-such a chunk — another top-1 token at 1.3–2.9 % of them — while everything
-before it is bit-identical; the greedy answer after such a prompt came out
-different once in three tries. It was on the old stack before the base
-move; which kernel does it is not found. Until it is, logprob gates
-compare head bands, the prose corpus and the reference prompt (their last
-chunks are outside the window).
+**A finding of that night, found and fixed the next day: the last prefill
+chunk was not reproducible at about half of the prompt lengths** (first
+read as "2,040–3,456 tokens"; the same record, §10). Run twice, a lone
+request gave different logprobs at nearly every position of such a chunk
+— another top-1 token at 1.3 % of them — while everything before it was
+bit-identical; the greedy answer after such a prompt came out different
+once in three tries. It was on the old stack before the base move. The
+cause, found on the user's word the next night: the fork's canonical
+token order of 11-30 only ran when the buffer of sorted ids was a multiple
+of the block size — which by the scheduler's chunk plan was not so for
+48.3 % of the prompt lengths from 1 to 6,912 — so the Marlin kernel's
+order dependence (§9.13) came through there. **In production since
+02:51:47 MSK 2026-12-06** (`jump/develop` `2dce32109a`, the branch
+`jump/fix/marlin-canonical-all-lengths`: one `vllm/` file, +26/−12, plus
+its tests). The kernel runs for every length now: of 43 prompt lengths × 3
+runs, 34 were non-reproducible before — exactly the ones the rule predicts
+— and 43 of 43 are identical after; two runs of the 673k-token code corpus
+are identical at every position, and its first 670,464 positions are
+identical to the day before's file; the battery around the switch is
+inside the lanes' bands, deep check 0 FAIL; the price is 0.5–1.3 % of the
+prefill on the prompt lengths that skipped the kernel before (§9.13,
+[`runs/marlin-canonical-all-lengths-20261206.txt`](runs/marlin-canonical-all-lengths-20261206.txt)).
 
 Everything below is the first move (2026-11-29) unless it says otherwise.
 
@@ -387,7 +439,7 @@ first; reader v2, the branch head and what production runs since 16:27 MSK — v
 
 **How it serves.** The launcher
 [`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) binds every
-`vllm/` file the fork changes against its base over the image — 25 over
+`vllm/` file the fork changes against its base over the image — 29 over
 `vllm-jump-test:f8d35134` since 2026-12-05, 33 over `vllm-jump-test:70b67cf8`
 before (27 fork files + the six of the #66792 port) — and reads that list
 from git, so a base move cannot leave a new fork file unbound. The image is
@@ -410,7 +462,7 @@ differs. Nothing is rebuilt. The launcher sets `VLLM_PARSER_SKIP_WITHOUT_TOOLS=1
 | `no-tools` | tools-less requests skip the tool parser — a switch (`VLLM_PARSER_SKIP_WITHOUT_TOOLS`), see below | vllm#67427 |
 | `block-pool-promotion-guard` | tolerant hash promotion (the assert behind the 2026-11-04 engine crash is still upstream) | own |
 | `stand-tests` | the rig's own tests | own |
-| `marlin-moe-order` | canonical token order inside every expert for the Marlin MoE kernel — bit-reproducible temp=0 (`VLLM_MARLIN_MOE_CANONICAL_ORDER=1`) | own (§9.13) |
+| `marlin-moe-order` | canonical token order inside every expert for the Marlin MoE kernel — for every buffer length since 2026-12-06 — bit-reproducible temp=0 for a lone request (`VLLM_MARLIN_MOE_CANONICAL_ORDER=1`) | own (§9.13) |
 | `qsa-draft-meta` | the MTP drafter updates its QSA side-cache metadata in place instead of rebuilding it on the host | upstream #58449 (§9.14) — upstream's own on `f8d35134`, off the fork since 2026-12-05 (the branch stays on the previous line) |
 | `hc-small-m-sm80` | upstream's fused small-M HC up-projection + gate mix dispatched on sm80 for M ≤ 16 | upstream #70750's kernel + our capability-80 dispatch (§9.15) |
 | `gdn-conv-fp32` | the Triton causal conv kernels multiply in fp32 (decode, MTP rows, mixed prefill chunks) | upstream #52905 as it is (§9.16) |
@@ -664,7 +716,7 @@ Live gates and probes (run on the CT against the serving endpoint):
 | `scripts/cache_probe.py` | prefix-cache turnaround: identical resend, grown head, grown tail (the probe that caught the draft-SWA cache bug) |
 | `scripts/jump-deepcheck.py <tag>` | the API surface: tool calls plain/streamed/required/temp-0, the tools-less guard, `/v1/messages`, the n-gram copy test, speculation and speed at 64k/256k/1M, cache turnaround |
 | `scripts/deep_logprob.py` / `deep-logprob.sh` | teacher-forced logprobs band by band (673k code / 68k prose / 16k RU; the long text twice for the stack's own noise) |
-| greedy ×2 | byte-identity of two temperature-0 generations — exact for single requests since the canonical token order (2026-11-30); before it a coin flip on both bases (§9.13) |
+| greedy ×2 | byte-identity of two temperature-0 generations — exact for single requests since the canonical token order (2026-11-30), at every prompt length since 2026-12-06; before it a coin flip on both bases (§9.13) |
 
 Benchmarks:
 
@@ -790,7 +842,16 @@ as ±15 %.
     dipped to 96 %). No OOM risk (the cache is reclaimable), only slower
     prefill. Fix: the limit raised to 72 GiB on the live container. Rule:
     anything new that lives in RAM inside CT 101 beyond that headroom evicts
-    PLE pages first; check PLE residency before judging speed.
+    PLE pages first; check PLE residency before judging speed. Measured again
+    at 72 GiB (2026-12-06, §15–17 of
+    [`runs/marlin-canonical-all-lengths-20261206.txt`](runs/marlin-canonical-all-lengths-20261206.txt)):
+    after an hour of test traffic the container held 71.2 GiB — anon ≈ 13 GiB,
+    the table, ≈ 10 GiB of other file pages — and the table fit only to
+    99.5 %; `ab_run.sh`'s own warm could not bring it back. Measured on one
+    boot: with 1.6 % of the table evicted the cold prefill reads 2.5–2.8 %
+    slower — about 17–20 ms for every prefill step that meets a missing row,
+    the same at 0.5 % — and the warm brings it back. The limit is the lever
+    (78 GiB still fits the node budget); a restart is the workaround.
 13. **Identical requests were not reproducible at temperature 0** (found
     2026-11-30, [`runs/nondeterminism-20261130.txt`](runs/nondeterminism-20261130.txt);
     fixed the same day, [`runs/marlin-order-trial-20261130.txt`](runs/marlin-order-trial-20261130.txt)).
@@ -824,6 +885,41 @@ as ±15 %.
     launch-level from history-dependent from timing-dependent noise, and
     `nd-trace-arm.sh` (eager boot with the per-op tracer) names the first
     differing op.
+    **The second half of the same defect, found and fixed 2026-12-06**
+    ([`runs/marlin-canonical-all-lengths-20261206.txt`](runs/marlin-canonical-all-lengths-20261206.txt)).
+    That order was made only under a guard — the buffer of sorted ids a
+    multiple of the block size — which the chunk plan of a lone request
+    meets for 51.7 % of the prompt lengths from 1 to 6,912 (0.3 % in
+    1,729–3,456, where a 1,728-token chunk comes first and never meets it).
+    On the other 48 % the arrival order stayed: the logprobs of the last
+    prefill chunk differed from run to run, another top-1 at 1.3 % of its
+    positions, the first token of a greedy answer once in 74 samples, and
+    on the deep corpora the last band never repeated. An op-level trace of
+    a 1,100-token step showed one differing input before the GEMM
+    (`sorted_token_ids`), and the GEMM alone in a side container gave 1–6
+    differing values in 0.3–4 % of its rows for another within-expert
+    order (93–99 % within 4 bf16 ULP, no bias). In production since
+    02:51:47 MSK: branch `jump/fix/marlin-canonical-all-lengths`
+    (3ccdb92613, merged `--no-ff` as `2dce32109a`) — the kernel is launched
+    over the blocks `expert_ids` names for every length, and a trailing
+    partial block copies only its entries; 54 tests pass, the same file
+    fails 41 on the tree before. The probe of 43 lengths × 3 runs: 34 → 0
+    non-reproducible; two runs of the 673k-token code corpus identical;
+    the battery around the switch inside the bands. Price: the kernel now
+    runs at the sizes that skipped it — 30–200 µs per layer, 0.5–3.3 ms per
+    rank per step (0.5–1.3 % of that prompt's prefill); at the block 64 one
+    warp would be a third cheaper than the launch's four (not taken yet).
+    Method worth keeping: `lp_map.py` (the map over prompt lengths),
+    `debug_trace.py` + `trace_diff.py` (the first differing operation of
+    two steps, beside the serving container's logs),
+    `marlin_moe_order_bench.py` (the GEMM alone: free, fixed, reversed and
+    canonical order), `chunk_plan_rule.py` (which prompt lengths a chunk
+    plan left unguarded — 131 measured lengths, 0 mismatches).
+    Upstream's own fix, PR #52532 (open, a draft, in conflict with main;
+    a second one, #48032, rebuilds the CUDA extension), does the same in
+    torch ops: the same order, but 99–140 µs per layer at the decode sizes
+    against 2.6–5.5 µs of the fork's kernel on this card — so the fork's
+    kernel stays and supersedes it when a base move brings it.
 14. **The MTP drafter rebuilt its attention metadata on the host between
     draft steps** (upstream #58449, in production since 2026-11-30 12:15 MSK).
     The QSA indexer's metadata builder lacked the in-place update the
@@ -1018,6 +1114,14 @@ as ±15 %.
     prose excluding the first post-boot run) — the saving sits below what the
     gates can resolve, the bench is the evidence.
     ([`runs/cow-runs-20261204.txt`](runs/cow-runs-20261204.txt)).
+14. **A used server reads cached-prefix turns slower** (found 2026-12-06,
+    §15–17 of [`runs/marlin-canonical-all-lengths-20261206.txt`](runs/marlin-canonical-all-lengths-20261206.txt)):
+    after about 1,900 requests in an hour the ladder's 1-token resend went
+    0.206 → 0.256 s, its tails +7…27 %, four parallel turns +9 % and eight
+    +13 % — not the PLE table (a resend moves +1 % at 98.4 % residency), not
+    GPU temperature, no background job in the window; the API process had
+    grown 2.2 → 3.1 GiB of RSS. A fresh boot restores the numbers. Measure
+    turn TTFT on a fresh boot; the cause is open (offer 5 of that record).
 
 ## 10. Reproducing from scratch (short version)
 
@@ -1029,7 +1133,7 @@ as ±15 %.
    a plain `docker pull` of it timed out on the multi-GiB layers, so
    `scripts/oci-fetch.py` fetched the image blob by blob with resume and
    digest checks instead, 248 s for 9.33 GiB compressed), and a checkout of
-   `main@f8d35134` + `git apply patches/jump-increment-20261205.diff` in
+   `main@f8d35134` + `git apply patches/jump-increment-20261206.diff` in
    `/root/src/vllm-jump/develop-next` (production since 17:03 MSK that day;
    `/root/src/vllm-jump/next` is the same without the tool-key rule, kept as
    its rollback). The previous base (2026-11-29 → 12-05) stays
@@ -1078,6 +1182,7 @@ as ±15 %.
 | 12-03 | sweep No.8: main +43, nothing on our path ([`runs/upstream-sweep-20261203.txt`](runs/upstream-sweep-20261203.txt)); #71495 measured on the word and **closed** (≤1.7 ms per mixed step) — its probe found prefill host-bound: the PLE row reader 34 % of every solo prefill step, mixed steps fully eager ([`runs/mixed-step-profile-20261203.txt`](runs/mixed-step-profile-20261203.txt)); lever L1 **in production since 13:27 MSK** — the reader gathers rows from mappings: real-text cold prefill −27 % (139K: 10.6 → 7.7 s), the storm's step −23 %, outputs bit-identical; the first version cost decode ~3 % and a 1 s page-cache check every 30 s; 15:00–18:20 MSK: the decode autopsy on the user's word (a decode step is host-bound step preparation on every stage; next lever: attention metadata), **reader v2 in production since 16:27 MSK** (one take per contiguous run of shards for any batch, a sampled check): outputs bit-identical, decode +1…+2 % over the old reader, no hitches; reader v3 (pages mapped in the background: a row's first touch through a mapping is a minor fault as dear as the old read) served 17:34–18:09 MSK on the word and was **rolled back**: never-read text at the warm speed and prefill logprobs bit-identical, but no decode gain and three of four greedy texts plus the needle control differed from every other boot (v2 back since 18:12 MSK; v3 taken off the branch at 18:32 MSK on the user's word, its diff kept with the record) ([`runs/ple-mmap-reader-20261203.txt`](runs/ple-mmap-reader-20261203.txt)); 22:00–23:05 MSK: the **#66792 exact top-k/top-p kernel** ported onto this base and trialled on the user's word (14 files verbatim + the kernel file whole; lint clean, the exactness suite 168/168 on sm80, the 7 FlashInfer failures reproduced on the base) — **in production since 22:36 MSK**: outputs bit-identical (prompt logprobs, all four greedy texts), battery 69.8 vs 69.9 %, speed within noise (the kernel 3–9× cheaper in the microbench, the step 19.4 ± 0.4 ms flat, code N=1 −0.6 %), kept for the exactness on the user's word (18 branches, 32 binds); tag `prod-mtp4-ngram-jump-marlin-order-qsa-draft-meta-hc-sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-sampler-exact-20261203`) |
 | 12-04 | sweep No.10: main +23, zero of the fork's 47 files touched, nothing to take; `v0.35.0rc0` is still the only release (main 184 past the tag). The one new item on our path is upstream issue **#71642** — the copy-on-write run splitter: measured at the rig's own geometry on GPU 1 (side container, no downtime) 41,508 runs of 512 B per partial-hit copy, **11.6 ms → 48 runs, 0.19 ms** with the stride-sorted merge, bytes identical. **In production since 01:41 MSK** (19 branches, 33 binds): outputs bit-identical (prompt logprobs 0/862, 4/4 greedy texts, battery 69.8 vs 69.9 %, needle found), the step within noise; the first relaunch (22:33 UTC) was a no-op because the merge ran before the branch was committed — the real one 22:37 UTC, 218 s ([`runs/cow-runs-20261204.txt`](runs/cow-runs-20261204.txt), [`runs/upstream-sweep-20261204.txt`](runs/upstream-sweep-20261204.txt)) |
 | 12-05 | sweep No.14: **#71659 Qwen4 MoE merged** → the fork re-ported onto `main@f8d35134` and tested (CPU suites: zero fork-only failing ids; GPU test sets identical to the stock tree's; a server-down trial and two diagnostic windows: faster everywhere, temperature-0 quality identical — [`runs/base-jump-next-20261205.txt`](runs/base-jump-next-20261205.txt)); **prod switched 15:59 MSK**, KV pool 8,518,855; the parser's verdicts on eight fixed tool-call bodies identical to the old base's; the history rebuilt on the new base (`jump/develop` `0a702de3e1`, tree-identical to production; `switch-to.sh` replaces `switch-stack.sh`) — [`runs/base-jump-switch-20261205.txt`](runs/base-jump-switch-20261205.txt). Found on the way: the token that decides between `{"name": …}` and `{"<tool>": …}` in a hermes-style turn is a knife-edge of the model (0.35 … 0.96 for the same position on one stack, by computation path and boot); in that boot 40 % of sampled answers to this prompt come back without a call, because the parser drops the name-as-key spelling on both bases. **The tool-key rule in production since 17:47 MSK** (`jump/develop` `cc828144a7` in `develop-next`): a body `{"<tool>": {...}}` is a call to that tool — before, 5–40 % of a boot's answers to a hermes-style turn came back without one; the first version (17:03 MSK) cut the streamed arguments when a regex-forced body spelled `</tool_call>` out as text (the model's own output never does), fixed the same hour; the image's stock parser recovers no JSON body at all; the `>` glued to the name and the arguments nested one level deeper found and left for the user's word; **the spellings around the body taken on it, in production since 19:14 MSK** (`jump/develop` `a5313cee17`): markup after the closed object broke the parse at the tool-call close (a canonical body's streamed arguments included); the model's own raw bodies of three boots (200 each) replayed through the chain — 21, 24 and 13 not a complete call before, 3, 5 and 3 after, the rest bodies the model itself broke; 116 of 120 answers a complete call — [`runs/parser-tool-key-20261205.txt`](runs/parser-tool-key-20261205.txt); tags `prod-mtp4-ngram-jump-f8d35134-marlin-order-hc-sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-qwen4-parser-tool-key-20261205` and `…-tool-key-spellings-20261205`; **sweep No.15** (main `281bfa5e31`, 28 past the base; #72081 will reject `prefix-cache-retention-interval` at the next base move; the pre-flight onto that main done) and **text after tool calls kept in non-stream since 21:03 MSK** (upstream #72084 taken early, `jump/develop` `acba59344a`, overlay 29 files) — [`runs/upstream-sweep-20261205b.txt`](runs/upstream-sweep-20261205b.txt), [`runs/parser-trailing-content-20261205.txt`](runs/parser-trailing-content-20261205.txt); **the Triton hyperconnection kernel from 32 tokens since 22:40 MSK** (upstream #71906 taken early, `jump/develop` `2cabe59d6e`; bitwise; both stacks measured on fresh boots that night; a finding of the night: the last prefill chunk of 2,040–3,456 tokens is not reproducible run to run) — [`runs/hc-triton-sm8x-20261205.txt`](runs/hc-triton-sm8x-20261205.txt); tag `prod-mtp4-ngram-jump-f8d35134-marlin-order-hc-sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-qwen4-parser-tool-key-spellings-nonstream-text-hc-triton-20261205` |
+| 12-06 | the last prefill chunk's non-reproducibility found and **fixed in production since 02:51:47 MSK** (`jump/develop` `2dce32109a`): the canonical token order of 11-30 ran only where the buffer of sorted ids was a multiple of the block size — about half of the prompt lengths — and the Marlin kernel's order dependence (upstream #52525; #52532 still open) came through everywhere else; the kernel runs for every length now — 43 of 43 prompt lengths identical over three runs, the 673k-token corpus identical run to run and its head identical to the day before, speed inside the lanes' bands, deep check 0 FAIL; the same night the whole usual set ran on it and a fresh-boot A/B beside the tree before the fix (§15–16): every gate green, the fix costs nothing the reps resolve, lone greedy replies stable across boots; upstream tracker (§12): #52525 open, the fix PRs #52532/#48032 open and unmerged — the fork's kernel stays at the next base move; prod tag `prod-mtp4-ngram-jump-f8d35134-marlin-order-hc-sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-qwen4-parser-tool-key-spellings-nonstream-text-hc-triton-marlin-all-lengths-20261206` ([`runs/marlin-canonical-all-lengths-20261206.txt`](runs/marlin-canonical-all-lengths-20261206.txt)) |
 
 Prod tags of this repo (`prod-<lane>-<date>`, annotated) mark what served
 when. The 2026-11-28 production (the rollback stack) has no tag of its own;
