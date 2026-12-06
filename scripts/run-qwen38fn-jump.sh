@@ -74,11 +74,22 @@
 #     per call at 2048-8192 tokens in a CUDA graph, about 2 us in a captured
 #     decode step. Up to 16 tokens the fork's own small-M kernel stays
 #     (hc-small-m-sm80), 17-31 tokens run unfused.
+#   - the API process keeps the token ids of a conversation's unchanged head
+#     and tokenizes only the new tail (since 2026-12-06, jump/feat/
+#     prefix-tokenization-cache, runs/prefix-tokenization-cache-20261206.txt):
+#     VLLM_PREFIX_TOKENIZE_CACHE=1. A turn of a growing conversation used to
+#     tokenize its whole history (146 of 206 ms at 77k tokens, 1.9 of 2.5 s at
+#     1M); the first 400 hits of a boot and then every 500th are tokenized
+#     again in full and compared, and on a difference the cache turns itself
+#     off. A/B: PREFIX_TOKENIZE_CACHE=0 ./run-qwen38fn-jump.sh
 #
 # All serve args live in configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml; this
 # script is only container plumbing and the env knobs that are not CLI args.
 #
-# Rollback (on the rig): runs/nd/run-qwen38fn-jump.sh.before-hc-triton is this
+# Rollback (on the rig): runs/nd/run-qwen38fn-jump.prev-7a0af7b49f.sh is this
+# launcher without the cache (FORK=/root/src/vllm-jump/prev-7a0af7b49f on
+# jump/develop 7a0af7b49f);
+# runs/nd/run-qwen38fn-jump.sh.before-hc-triton is this
 # launcher without the Triton dispatch (FORK=/root/src/vllm-jump/prod-trailing
 # on jump/prod-nonstream-text-20261205 acba59344a);
 # runs/nd/run-qwen38fn-jump.sh.before-trailing-content
@@ -121,6 +132,9 @@ MTP_DRAFT_HEAD=${MTP_DRAFT_HEAD:-1}  # 1 = W4A16 GPTQ-Marlin MTP draft lm_head; 
 MIXED_PREFILL_CHUNK=${MIXED_PREFILL_CHUNK:-864}  # FN12 bounded prefill beside decodes, tokens per awaiting prompt per step; 0 = off
 PARSER_SKIP_WITHOUT_TOOLS=${PARSER_SKIP_WITHOUT_TOOLS:-1}  # 1 = a request that declares no tools does not run the tool parser
 MARLIN_ORDER=${MARLIN_ORDER:-1}      # 1 = canonical token order inside every expert for the Marlin MoE kernel (bit-reproducible temp=0); A/B: MARLIN_ORDER=0 ./run-qwen38fn-jump.sh
+PREFIX_TOKENIZE_CACHE=${PREFIX_TOKENIZE_CACHE:-1}  # 1 = the API process reuses the ids of an unchanged prompt head and tokenizes only the new tail; A/B: PREFIX_TOKENIZE_CACHE=0 ./run-qwen38fn-jump.sh
+PREFIX_TOKENIZE_SELFCHECK_FIRST=${PREFIX_TOKENIZE_SELFCHECK_FIRST:-400}  # the hits of a boot that are tokenized again in full and compared: the first so many
+PREFIX_TOKENIZE_SELFCHECK_EVERY=${PREFIX_TOKENIZE_SELFCHECK_EVERY:-500}  # ... then every so many
 MODEL_DIR=${MODEL_DIR:-/home/models/qwen38fn-awq-g32}
 DRAFT_HEAD_PATH=""
 [ "$MTP_DRAFT_HEAD" = 1 ] && DRAFT_HEAD_PATH="/models/$(basename "$MODEL_DIR")/draft-lm-head-w4a16-g128.safetensors"
@@ -165,6 +179,9 @@ exec docker run -d --pull=never --name "$NAME" \
   -e "VLLM_MIXED_PREFILL_CHUNK=$MIXED_PREFILL_CHUNK" \
   -e "VLLM_PARSER_SKIP_WITHOUT_TOOLS=$PARSER_SKIP_WITHOUT_TOOLS" \
   -e "VLLM_MARLIN_MOE_CANONICAL_ORDER=$MARLIN_ORDER" \
+  -e "VLLM_PREFIX_TOKENIZE_CACHE=$PREFIX_TOKENIZE_CACHE" \
+  -e "VLLM_PREFIX_TOKENIZE_CACHE_SELFCHECK_FIRST=$PREFIX_TOKENIZE_SELFCHECK_FIRST" \
+  -e "VLLM_PREFIX_TOKENIZE_CACHE_SELFCHECK_EVERY=$PREFIX_TOKENIZE_SELFCHECK_EVERY" \
   -v "$PWD/configs/chat_template.jinja:/opt/chat_template.jinja:ro" \
   --entrypoint vllm "$IMAGE" \
   serve --config /opt/stack.yml

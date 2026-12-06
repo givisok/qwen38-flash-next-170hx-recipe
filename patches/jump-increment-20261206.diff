@@ -2746,6 +2746,640 @@ index 0000000000..ab75e296bf
 +    assert content is None or "<tool_call>" not in content
 +    streamed, calls = _stream(parser, request, QWEN_CALL)
 +    assert calls == [] and "<tool_call>" not in streamed
+diff --git a/tests/renderers/test_prefix_token_cache.py b/tests/renderers/test_prefix_token_cache.py
+new file mode 100644
+index 0000000000..c7d3d6a734
+--- /dev/null
++++ b/tests/renderers/test_prefix_token_cache.py
+@@ -0,0 +1,628 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""The prefix tokenization cache against full tokenizations, on small offline
++tokenizers built the way the served ones are: byte-level BPE, an NFC normalizer,
++the Qwen pre-tokenizer regex, added tokens with and without `special`."""
++
++import json
++import random
++import threading
++from concurrent.futures import ThreadPoolExecutor
++
++import pytest
++from tokenizers import AddedToken, Regex, Tokenizer, decoders, models, normalizers
++from tokenizers import pre_tokenizers as pt
++from tokenizers import processors, trainers
++from transformers import PreTrainedTokenizerFast
++
++from vllm import envs
++import vllm.renderers.prefix_token_cache as prefix_token_cache
++from vllm.renderers.prefix_token_cache import (
++    KEY_CHARS,
++    _bucket_key,
++    KEY_CHARS,
++    MARKS,
++    PrefixTokenizeCache,
++    _ambiguous_added_tokens,
++)
++
++QWEN_SPLIT = (
++    r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}"
++    r"| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+"
++)
++SPECIALS = [
++    "<|endoftext|>", "<|im_start|>", "<|im_end|>",
++    "<tool_call>", "</tool_call>", "<think>", "</think>",
++]
++CORPUS = """The quick brown fox jumps over the lazy dog. Pack my box with five dozen
++liquor jugs. Sphinx of black quartz, judge my vow. The five boxing wizards jump quickly.
++How vexingly quick daft zebras jump! Bright vixens jump; dozy fowl quack. Jackdaws love my
++big sphinx of quartz. Amazingly few discotheques provide jukeboxes. My girl wove six dozen
++plaid jackets before she quit. Watch Jeopardy!, Alex Trebek's fun TV quiz game. We promptly
++judged antique ivory buckles for the next prize. Quixotic zombies waltzed with the drunk judge.
++Съешь же ещё этих мягких французских булок, да выпей чаю. В чащах юга жил бы цитрус? Да, но
++фальшивый экземпляр! Широкая электрификация южных губерний даст мощный толчок подъёму сельского
++хозяйства. Любя, съешь щипцы, — вес вздохнёт мэр, — кайф жгуч. Эх, чужак, общий съём цен шляп
++(юфть) — спешно! Съешь их ещё раз, но только по-настоящему. А в Екатеринбурге объявили набор
++в студию бальных танцев. Пришёл, увидел, победил. Да здравствует революция! Кладбищеtramвай.
++def tokenize(text: str, *, add_special_tokens: bool = True) -> list[int]:
++    \"\"\"Token ids of ``text``.\"\"\"
++    return [ord(c) % 251 for c in text if c not in "\\r\\n\\t"]
++class Tool(BaseModel):
++    name: str = Field(..., description="the tool")
++    parameters: dict[str, Any] | None = None
++{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Yekaterinburg\", \"days\": 3}}
++SELECT count(*) FROM requests WHERE created_at >= '2026-12-01' GROUP BY day;
++git rebase --onto main~3 main feature/prefix && echo 'ok: $HOME' | tee -a log.txt
++foo(bar, baz=[1, 2, 3], qux={"k": [True, False, None]}, n=0x1F + 0b101 + 1_000 + 3.14e-2)
++日本語のテキストと emoji \U0001f600\U0001f680 в одном промпте; ça va, naïve, façade, Ångström.
++x = 1; y = x++ + ++x; /* comment */ // line <div class="a"> &amp; </div> '''triple'''
++assistant user tool system thinking reasoning content
++"""
++
++WORDS = (
++    "please summarize the following function and explain why the tests fail ",
++    "проверь логи сервера и найди причину ошибки 503 в конфигурации ",
++    "SELECT id, name FROM users WHERE active = 1 ORDER BY name; ",
++    '{"name": "get_weather", "arguments": {"city": "Paris", "units": "celsius"}} ',
++    "def f(x):\n    return x * 2 + 1  # a comment\n\n",
++    "<think>\nThe user asks about X; I should call the tool.\n</think>\n",
++    "<tool_call>\n{\"name\": \"lookup\", \"arguments\": {\"q\": \"abc\"}}\n</tool_call>\n",
++    "naïve façade Ångström 日本語 \U0001f600 ①②③ e\u0301 \u1100\u1161 ",
++    "line one\n\n\nline two   with   spaces\t\tand tabs\n",
++)
++# longer than KEY_CHARS each
++SYS = WORDS[0] * 90
++BIG = [w * 90 for w in WORDS]
++
++
++def build_tokenizer(
++    tmp_path,
++    *,
++    template: bool = False,
++    lstrip: bool = False,
++    extra_added: tuple[str, ...] = (),
++    vocab_size: int = 1200,
++) -> PreTrainedTokenizerFast:
++    backend = Tokenizer(models.BPE())
++    trainer = trainers.BpeTrainer(
++        vocab_size=vocab_size,
++        special_tokens=list(SPECIALS),
++        initial_alphabet=pt.ByteLevel.alphabet(),
++    )
++    backend.normalizer = normalizers.NFC()
++    backend.pre_tokenizer = pt.Sequence(
++        [
++            pt.Split(Regex(QWEN_SPLIT), behavior="isolated"),
++            pt.ByteLevel(add_prefix_space=False, trim_offsets=False),
++        ]
++    )
++    (tmp_path / "corpus.txt").write_text(CORPUS * 3, encoding="utf-8")
++    backend.train([str(tmp_path / "corpus.txt")], trainer)
++    backend.decoder = decoders.ByteLevel(add_prefix_space=False, trim_offsets=False)
++    if template:
++        backend.post_processor = processors.TemplateProcessing(
++            single="<|endoftext|> $A <|im_end|>",
++            pair="<|endoftext|> $A $B <|im_end|>",
++            special_tokens=[
++                ("<|endoftext|>", backend.token_to_id("<|endoftext|>")),
++                ("<|im_end|>", backend.token_to_id("<|im_end|>")),
++            ],
++        )
++    else:
++        backend.post_processor = processors.ByteLevel(
++            add_prefix_space=False, trim_offsets=False
++        )
++    if lstrip:
++        backend.add_special_tokens(
++            [
++                AddedToken(
++                    "<|im_end|>",
++                    lstrip=True,
++                    rstrip=False,
++                    normalized=False,
++                    special=True,
++                    id=backend.token_to_id("<|im_end|>"),
++                )
++            ]
++        )
++    for e in extra_added:
++        backend.add_tokens([AddedToken(e, normalized=False, special=False)])
++    return PreTrainedTokenizerFast(
++        tokenizer_object=backend,
++        unk_token="<|endoftext|>",
++        eos_token="<|im_end|>",
++        pad_token="<|endoftext|>",
++    )
++
++
++@pytest.fixture
++def settings(monkeypatch):
++    """A cache that checks its first three hits and then every seventh."""
++    monkeypatch.setattr(envs, "VLLM_PREFIX_TOKENIZE_CACHE_MAX_TOKENS", 4_000_000, raising=False)
++    monkeypatch.setattr(envs, "VLLM_PREFIX_TOKENIZE_CACHE_MAX_CHARS", 64_000_000, raising=False)
++    monkeypatch.setattr(envs, "VLLM_PREFIX_TOKENIZE_CACHE_SELFCHECK_FIRST", 3, raising=False)
++    monkeypatch.setattr(envs, "VLLM_PREFIX_TOKENIZE_CACHE_SELFCHECK_EVERY", 7, raising=False)
++
++
++def make(tmp_path, **what) -> tuple[PreTrainedTokenizerFast, PrefixTokenizeCache]:
++    tok = build_tokenizer(tmp_path, **what)
++    cache = PrefixTokenizeCache.maybe_create(tok)
++    assert cache is not None, "the tokenizer must qualify"
++    return tok, cache
++
++
++def serve(tok, cache, text: str, **kwargs) -> list[int]:
++    """The ids of `text` through the cache; None means "the usual way"."""
++    kwargs.setdefault("add_special_tokens", True)
++    kwargs.setdefault("truncation", False)
++    kwargs.setdefault("max_length", None)
++    ids = cache.encode(text, kwargs, lambda: list(tok(text, **kwargs)["input_ids"]))
++    return ids if ids is not None else list(tok(text, **kwargs)["input_ids"])
++
++
++def qwen_prompt(system: str, turns: list[tuple[str, str]], generation: str) -> str:
++    """The shape of the Qwen chat template: turns between `<|im_start|>` and
++    `<|im_end|>`, the generation prompt at the end."""
++    out = f"<|im_start|>system\n{system}<|im_end|>\n"
++    for role, content in turns:
++        out += f"<|im_start|>{role}\n{content}<|im_end|>\n"
++    return out + f"<|im_start|>assistant\n{generation}"
++
++
++def full(tok, text: str, **kwargs) -> list[int]:
++    kwargs.setdefault("add_special_tokens", True)
++    return list(tok(text, **kwargs)["input_ids"])
++
++
++def random_turn(rng: random.Random) -> tuple[str, str]:
++    role = rng.choice(["user", "assistant", "tool"])
++    body = "".join(rng.choice(WORDS) for _ in range(rng.randint(1, 6)))
++    if rng.random() < 0.2:
++        body += "".join(rng.choice("aA1 .,<>(){}[]/'\"$\n\t") for _ in range(rng.randint(1, 40)))
++    return role, body
++
++
++def test_the_tokenizer_has_the_shape_we_test(tmp_path):
++    tok = build_tokenizer(tmp_path)
++    assert tok.is_fast
++    assert len(tok("<|im_start|>user")["input_ids"]) == 2
++    assert full(tok, "hello") == full(tok, "hello", add_special_tokens=False)
++
++
++def test_conversations_match_the_full_tokenization(tmp_path, settings):
++    tok, cache = make(tmp_path)
++    rng = random.Random(1)
++    prompts = 0
++    for generation in ("", "<think>\n", "<think>\n\n</think>\n\n"):
++        for conversation in range(4):
++            turns: list[tuple[str, str]] = []
++            for turn in range(7):
++                text = qwen_prompt(SYS + BIG[conversation % len(BIG)], turns, generation)
++                expect = full(tok, text, truncation=True, max_length=1_048_577)
++                assert serve(tok, cache, text, truncation=True, max_length=1_048_577) == expect
++                prompts += 1
++                turns.append(("user", BIG[(turn + conversation) % len(BIG)]))
++                if turn == 3:
++                    turns.append(("assistant", WORDS[5] * 100))
++                    turns.append(("tool", json.dumps({"result": BIG[6]})))
++    assert prompts == 84
++    assert cache.hits == prompts - 12, (cache.hits, cache.misses)
++    assert cache.tokens_reused > 0
++
++
++def test_forks_edits_and_retries(tmp_path, settings):
++    tok, cache = make(tmp_path)
++    turns = [("user", BIG[1])]
++    first = qwen_prompt(SYS, turns, "")
++    assert serve(tok, cache, first) == full(tok, first)
++    assert serve(tok, cache, first) == full(tok, first)  # a retry: the same text
++    assert cache.hits == 1
++    left = qwen_prompt(SYS, turns + [("assistant", BIG[5]), ("user", BIG[2])], "")
++    right = qwen_prompt(SYS, turns + [("assistant", BIG[7]), ("user", BIG[3])], "")
++    # left continues `first` (a hit); right does not continue `left` (a miss, and
++    # its own group); then both are known
++    for text in (left, right, left, right):
++        assert serve(tok, cache, text) == full(tok, text)
++    assert (cache.hits, cache.misses) == (4, 2)
++    assert len(cache._groups) == 2  # `first` made way for `left`
++    edited = qwen_prompt(SYS, [("user", BIG[4])], "")  # the history rewritten
++    assert serve(tok, cache, edited) == full(tok, edited)
++    assert cache.misses == 3
++
++
++def test_special_tokens_of_a_template(tmp_path, settings):
++    tok, cache = make(tmp_path, template=True)
++    assert cache._pre and cache._post
++    text = qwen_prompt(BIG[1], [("user", BIG[2])], "")
++    assert serve(tok, cache, text) == full(tok, text)
++    longer = qwen_prompt(BIG[1], [("user", BIG[2]), ("assistant", BIG[5]), ("user", BIG[3])], "")
++    assert serve(tok, cache, longer) == full(tok, longer)
++    assert cache.hits == 1
++    assert serve(tok, cache, longer, add_special_tokens=False) == full(
++        tok, longer, add_special_tokens=False
++    )
++    assert serve(tok, cache, text + " more", add_special_tokens=False) == full(
++        tok, text + " more", add_special_tokens=False
++    )
++
++
++def test_truncation_and_other_options(tmp_path, settings):
++    tok, cache = make(tmp_path)
++    text = qwen_prompt(BIG[1], [("user", BIG[2])], "")
++    total = len(full(tok, text))
++    assert serve(tok, cache, text, truncation=True, max_length=total + 10) == full(tok, text)
++    assert cache.hits == 0
++    # a hit that would be cut takes the usual way
++    assert (
++        cache.encode(
++            text, {"truncation": True, "max_length": total - 5, "add_special_tokens": True}, lambda: []
++        )
++        is None
++    )
++    assert cache.hits == 1
++    assert serve(tok, cache, text, truncation=True, max_length=total + 10) == full(tok, text)
++    assert cache.hits == 2
++    # options the cache does not know
++    for kwargs in (
++        {"truncation": False, "add_special_tokens": True, "return_token_type_ids": True},
++        {"truncation": False, "add_special_tokens": True, "padding": "max_length"},
++        {"truncation": True, "add_special_tokens": True},
++        {"truncation": False, "add_special_tokens": "yes"},
++        {"truncation": "True", "add_special_tokens": True},
++    ):
++        assert cache.encode(text, kwargs, lambda: []) is None, kwargs
++    assert cache.hits == 2
++
++
++def test_short_prompts_and_prompts_without_added_tokens(tmp_path, settings):
++    tok, cache = make(tmp_path)
++    assert cache.encode("short", {"add_special_tokens": True}, lambda: []) is None
++    plain = BIG[1]  # long, but no added token at all
++    assert serve(tok, cache, plain) == full(tok, plain)
++    assert not cache._groups  # nothing to split on: nothing is kept
++    # a prompt whose last boundary is before KEY_CHARS is not kept either
++    early = "<|im_start|>user\n" + WORDS[1] + "<|im_end|>\n" + BIG[8]
++    assert serve(tok, cache, early) == full(tok, early)
++    assert not cache._groups
++
++
++def test_text_that_ends_on_an_added_token(tmp_path, settings):
++    tok, cache = make(tmp_path)
++    text = qwen_prompt(BIG[1], [("user", BIG[2])], "<think>")
++    assert serve(tok, cache, text) == full(tok, text)
++    grown = text + "\n\n" + BIG[5] + "<|im_end|>\n<|im_start|>user\n" + BIG[3] + "<|im_end|>\n<|im_start|>assistant\n"
++    assert serve(tok, cache, grown) == full(tok, grown)
++    assert cache.hits == 1
++    assert cache.tokens_reused == len(cache._tok(text, add_special_tokens=False)["input_ids"])
++
++
++def books_hold(cache):
++    """(under the lock) the groups, after checking that every one is alive,
++    accounted for and in exactly one bucket."""
++    with cache._lock:
++        groups = list(cache._groups.values())
++        assert not any(g.dead for g in groups)
++        assert cache._ntokens == sum(len(g.ids) for g in groups)
++        assert cache._nchars == sum(len(g.text) for g in groups)
++        assert sum(len(b) for b in cache._buckets.values()) == len(groups)
++        for g in groups:
++            assert cache._buckets[_bucket_key(g.text)].count(g) == 1
++    return groups
++
++
++def test_self_check_turns_the_cache_off(tmp_path, settings, monkeypatch, caplog):
++    tok, cache = make(tmp_path)
++    monkeypatch.setattr(envs, "VLLM_PREFIX_TOKENIZE_CACHE_SELFCHECK_FIRST", 1, raising=False)
++    text = qwen_prompt(BIG[1], [("user", BIG[2])], "")
++    serve(tok, cache, text)
++    (group,) = books_hold(cache)
++    group.ids[group.marks[-1][1] - 1] ^= 1  # damage what is held: the first hit must notice and give up
++    grown = text + BIG[5] + "<|im_end|>\n<|im_start|>user\n" + BIG[3] + "<|im_end|>\n<|im_start|>assistant\n"
++    assert serve(tok, cache, grown) == full(tok, grown)
++    assert cache.selfchecks == 1 and cache.selfcheck_failures == 1
++    assert cache.disabled_reason is not None and "SELF-CHECK FAILED" in cache.disabled_reason
++    assert "turning itself off" in caplog.text
++    assert not cache._groups and not cache._buckets
++    assert cache.encode(grown, {"add_special_tokens": True}, lambda: []) is None
++
++
++def test_self_checks_happen_on_schedule(tmp_path, settings):
++    tok, cache = make(tmp_path)  # the first 3 hits, then every 7th
++    history: list[tuple[str, str]] = []
++    for turn in range(14):
++        history.append(("user", BIG[turn % len(BIG)]))
++        text = qwen_prompt(SYS, history, "")
++        assert serve(tok, cache, text) == full(tok, text)
++    assert (cache.hits, cache.misses) == (13, 1)
++    assert cache.selfchecks == 4  # hits 1, 2, 3 and 10
++    assert cache.selfcheck_failures == 0
++
++
++def test_eviction_keeps_the_books(tmp_path, monkeypatch):
++    tok = build_tokenizer(tmp_path)
++    monkeypatch.setattr(envs, "VLLM_PREFIX_TOKENIZE_CACHE_MAX_TOKENS", 30_000, raising=False)
++    monkeypatch.setattr(envs, "VLLM_PREFIX_TOKENIZE_CACHE_MAX_CHARS", 200_000, raising=False)
++    cache = PrefixTokenizeCache.maybe_create(tok)
++    assert cache is not None
++    for conversation in range(12):
++        text = qwen_prompt(SYS + BIG[2] + f" case {conversation} ", [("user", BIG[3])], "")
++        assert serve(tok, cache, text) == full(tok, text)
++    assert cache.evictions > 0
++    assert len(books_hold(cache)) > 1
++    assert cache._ntokens <= 30_000 and cache._nchars <= 200_000
++    # an evicted conversation is tokenized in full again, with the same result
++    text = qwen_prompt(SYS + BIG[2] + " case 0 ", [("user", BIG[3])], "")
++    assert serve(tok, cache, text) == full(tok, text)
++
++
++def test_parallel_requests(tmp_path, settings):
++    tok, cache = make(tmp_path)
++    prompts = []
++    for conversation in range(4):
++        turns = [("user", BIG[1 + conversation])]
++        for turn in range(6):
++            prompts.append(qwen_prompt(SYS + str(conversation), turns, ""))
++            turns.append(("assistant", BIG[5]))
++            turns.append(("user", BIG[2]))
++    expect = [full(tok, p) for p in prompts]
++    order = list(range(len(prompts))) * 3
++    random.Random(7).shuffle(order)
++    with ThreadPoolExecutor(max_workers=8) as pool:
++        wrong = [i for i, got in zip(order, pool.map(lambda i: serve(tok, cache, prompts[i]), order)) if got != expect[i]]
++    assert wrong == []
++    assert cache.hits + cache.misses == len(order) and cache.misses >= 4
++    assert len(books_hold(cache)) >= 4
++
++
++def test_fuzz_chains(tmp_path, settings):
++    tok, cache = make(tmp_path)
++    rng = random.Random(11)
++    for chain in range(12):
++        text = BIG[chain % len(BIG)] + rng.choice(SPECIALS)
++        for step in range(8):
++            text += "".join(
++                rng.choice(WORDS + tuple(SPECIALS) + ("", " ", "\n", "\n\n", "  ", "e", "\u0301", "か", "\u3099", "\u1100", "\u1161"))
++                for _ in range(rng.randint(1, 6))
++            )
++            for specials in (True, False):
++                assert serve(tok, cache, text, add_special_tokens=specials) == full(
++                    tok, text, add_special_tokens=specials
++                ), (chain, step)
++
++
++def test_a_group_holds_the_last_boundaries(tmp_path, settings):
++    tok, cache = make(tmp_path)
++    text = qwen_prompt(BIG[1], [("user", BIG[2]), ("assistant", BIG[5]), ("user", BIG[3])], "<think>\n")
++    serve(tok, cache, text)
++    (group,) = books_hold(cache)
++    assert len(group.marks) == MARKS
++    assert [n for _, n in group.marks] == sorted(n for _, n in group.marks)
++    assert group.text == text[: -len("\n")]  # the generation prompt's added token ...
++    assert group.marks[-1] == (len(group.text), len(group.ids) - 1)  # ... and not the newline after it
++    assert full(tok, group.text, add_special_tokens=False) == group.ids[:-1]  # the text, without the newline after it
++    for chars, n in group.marks:
++        assert chars >= KEY_CHARS
++        assert full(tok, text[:chars], add_special_tokens=False) == group.ids[:n]
++        assert any(text[:chars].endswith(added) for added in cache._added)  # an entry ends after an added token
++        assert text[chars : chars + 1] != "<"  # ... and before no other
++    # the next turn continues at its own boundary, not at the generation prompt
++    nxt = qwen_prompt(BIG[1], [("user", BIG[2]), ("assistant", BIG[5]), ("user", BIG[3]), ("assistant", WORDS[6] * 120)], "")
++    assert serve(tok, cache, nxt) == full(tok, nxt)
++    assert cache.hits == 1
++
++
++def test_a_fork_near_the_end_leaves_no_boundary_of_the_other_text(tmp_path, settings):
++    """A prompt that continues an older point of a cached one (a hit on one of
++    its shorter entries) and adds few boundaries of its own puts its own text
++    where the cached prompt had one. That boundary must not survive as an
++    entry: a later prompt could take it for its own."""
++    tok, cache = make(tmp_path)
++    head = "<|im_start|>user\n" + BIG[2] + "<|im_end|>\n<|im_start|>assistant\n"
++    first = BIG[1] + head + "<think>\n"
++    assert serve(tok, cache, first) == full(tok, first)
++    (group,) = books_hold(cache)
++    assert group.marks[-2][0] == len(BIG[1]) + len(head) - len("assistant\n")  # after the assistant's <|im_start|>
++    shared, stale = group.marks[-2][0], group.marks[-1][0]  # ... and after its <think>
++    assert stale == len(first) - 1
++    # the same turn answered, with one added token where the first prompt had two
++    second = first[:shared] + "Hello there.<|im_end|>\n"
++    assert shared < stale < len(second)
++    assert serve(tok, cache, second) == full(tok, second)
++    assert cache.hits == 1  # served from the shared part
++    (group,) = books_hold(cache)
++    assert len(group.marks) == 3  # the user's <|im_end|>, the assistant's <|im_start|>, the reply's <|im_end|>
++    for chars, n in group.marks:
++        assert chars != stale  # no entry sits where the first prompt's <think> ended
++        assert full(tok, second[:chars], add_special_tokens=False) == group.ids[:n]
++    # a third prompt that shares that much of the second one - through where
++    # the first had its <think> - and then goes another way
++    third = second[:stale] + "</think>\n" + BIG[5]
++    assert serve(tok, cache, third) == full(tok, third)
++    assert (cache.hits, cache.misses) == (2, 1)  # from the assistant's <|im_start|>, not from where <think> ended
++
++
++def test_refuses_tokenizers_it_cannot_prove(tmp_path, settings):
++    assert PrefixTokenizeCache.maybe_create(build_tokenizer(tmp_path, lstrip=True)) is None
++    assert PrefixTokenizeCache.maybe_create(build_tokenizer(tmp_path, extra_added=("<a>", "a>b"))) is None
++    assert PrefixTokenizeCache.maybe_create(build_tokenizer(tmp_path, extra_added=("<t>", "<t>x"))) is None
++    assert PrefixTokenizeCache.maybe_create(None) is None
++
++    class Slow:
++        is_fast = False
++
++    assert PrefixTokenizeCache.maybe_create(Slow()) is None
++
++
++def test_ambiguous_added_tokens():
++    # the tokenizer takes the leftmost match: one token starting inside another
++    # and ending after it is what string search cannot reproduce
++    assert _ambiguous_added_tokens(["<a>", "a>b"]) == "'<a>' and 'a>b'"
++    assert _ambiguous_added_tokens(["aa"]) is not None
++    assert _ambiguous_added_tokens(["ab", "ba"]) is not None
++    assert _ambiguous_added_tokens(["<t>", "<t>x"]) is not None
++    # one token wholly inside another is fine: the leftmost - the outer - wins
++    assert _ambiguous_added_tokens(["<|im_start|>", "im_start"]) is None
++    assert _ambiguous_added_tokens(SPECIALS) is None
++
++
++def test_the_library_takes_the_leftmost_match():
++    """What the rule above rests on (tokenizers 0.23)."""
++    backend = Tokenizer(models.WordLevel(vocab={"<unk>": 0}, unk_token="<unk>"))
++    backend.pre_tokenizer = pt.ByteLevel(add_prefix_space=False)
++    backend.add_tokens([AddedToken(t, normalized=False, special=True) for t in ["<|im_start|>", "im_start"]])
++    assert backend.encode("<|im_start|>", add_special_tokens=False).tokens == ["<|im_start|>"]
++    assert backend.encode("x im_start y", add_special_tokens=False).tokens == ["<unk>", "<unk>", "im_start", "<unk>"]
++
++
++def test_the_counters_are_made_at_first_use(tmp_path, settings, monkeypatch):
++    """Not with the cache: vLLM rebuilds its own collectors when the engine's
++    stat logger is made - after the renderer - and drops every `vllm:` one
++    of the registry (the first production boot of 2026-12-06: the cache
++    worked, its counters were not on /metrics)."""
++    monkeypatch.setattr(prefix_token_cache, "_counters", None)
++    tok, cache = make(tmp_path)
++    assert prefix_token_cache._counters is None
++    text = qwen_prompt(BIG[1], [("user", BIG[2])], "")
++    serve(tok, cache, text)
++    made = prefix_token_cache._counters
++    assert made is not None and set(made) == set(prefix_token_cache.COUNTERS)
++    serve(tok, cache, text)
++    assert prefix_token_cache._counters is made  # once
++
++
++def test_disabled_cache_serves_nothing(tmp_path, settings):
++    tok, cache = make(tmp_path)
++    text = qwen_prompt(BIG[1], [("user", BIG[2])], "")
++    serve(tok, cache, text)
++    cache._turn_off("a test")
++    assert not cache._groups and not cache._buckets
++    assert cache._ntokens == cache._nchars == 0
++    assert cache.encode(text, {"add_special_tokens": True}, lambda: []) is None
++
++
++def test_threads_share_one_cache(tmp_path, settings):
++    """The counters and the books stay whole under threads that only miss."""
++    tok, cache = make(tmp_path)
++    start = threading.Barrier(8)
++
++    def run(i: int) -> None:
++        start.wait()
++        for k in range(6):
++            text = qwen_prompt(BIG[(i + k) % len(BIG)] + BIG[8], [("user", BIG[k])], "")
++            assert serve(tok, cache, text) == full(tok, text)
++
++    threads = [threading.Thread(target=run, args=(i,)) for i in range(8)]
++    for t in threads:
++        t.start()
++    for t in threads:
++        t.join()
++    assert cache.hits + cache.misses == 48
++    assert len(books_hold(cache)) >= cache.misses  # a miss leaves a conversation; a hit that raced another one may
++
++
++# ---------------------------------------------------------------- the hook
++try:  # the renderer modules need the vLLM package: absent where only the cache is developed
++    from vllm.renderers.base import BaseRenderer  # noqa: F401
++    from vllm.renderers.hf import BaseHfRenderer, tokenize_prompt
++    from vllm.renderers.params import TokenizeParams
++    from vllm.utils.async_utils import make_async
++
++    HAVE_VLLM = True
++except ImportError:  # pragma: no cover
++    HAVE_VLLM = False
++
++needs_vllm = pytest.mark.skipif(not HAVE_VLLM, reason="the vLLM renderer modules are not importable here")
++
++
++if HAVE_VLLM:
++
++    class _Renderer(BaseHfRenderer):
++        """As tests/renderers/test_token_offsets.py builds one: no VllmConfig."""
++
++        def __init__(self, tok):
++            self.tokenizer = tok
++            self._executor = None
++            self._tokenize_text_prompt_async = make_async(self._tokenize_text_prompt)
++            self.mm_processor = None
++
++        def render_messages(self, messages, params):  # pragma: no cover
++            raise NotImplementedError
++
++        def _can_produce_offsets(self):
++            return self.tokenizer is not None and self.tokenizer.is_fast
++else:
++    _Renderer = object  # type: ignore[assignment,misc]
++
++
++def grown_from(text: str) -> str:
++    return text + BIG[5] + "<|im_end|>\n<|im_start|>user\n" + BIG[3] + "<|im_end|>\n<|im_start|>assistant\n"
++
++
++@needs_vllm
++def test_tokenize_prompt_takes_the_cache(tmp_path, settings):
++    tok = build_tokenizer(tmp_path)
++    cache = PrefixTokenizeCache.maybe_create(tok)
++    assert cache is not None
++    params = TokenizeParams(max_total_tokens=1_048_576)
++    text = qwen_prompt(BIG[1], [("user", BIG[2])], "")
++    out = tokenize_prompt(tok, {"prompt": text}, params, prefix_cache=cache)
++    assert out["prompt_token_ids"] == full(tok, text) and out["prompt"] == text
++    grown = grown_from(text)
++    out = tokenize_prompt(tok, {"prompt": grown}, params, prefix_cache=cache)
++    assert out["prompt_token_ids"] == full(tok, grown) and cache.hits == 1
++    # offsets are wanted: the usual way
++    out = tokenize_prompt(
++        tok,
++        {"prompt": grown},
++        TokenizeParams(max_total_tokens=1_048_576, return_token_offsets=True),
++        prefix_cache=cache,
++        want_offsets=True,
++    )
++    assert out["prompt_token_ids"] == full(tok, grown) and cache.hits == 1
++    assert tokenize_prompt(tok, {"prompt": grown}, params)["prompt_token_ids"] == full(tok, grown)
++    assert cache.hits == 1
++
++
++@needs_vllm
++def test_the_renderer_makes_a_cache_only_when_asked(tmp_path, settings, monkeypatch):
++    from types import SimpleNamespace
++    from unittest import mock
++
++    tok = build_tokenizer(tmp_path)
++    with mock.patch.object(
++        BaseRenderer, "__init__", lambda self, config, tokenizer: setattr(self, "tokenizer", tokenizer)
++    ):
++        monkeypatch.setattr(envs, "VLLM_PREFIX_TOKENIZE_CACHE", False, raising=False)
++        off = _Renderer.__new__(_Renderer)
++        BaseHfRenderer.__init__(off, SimpleNamespace(), tok)
++        assert off._prefix_token_cache is None
++        monkeypatch.setattr(envs, "VLLM_PREFIX_TOKENIZE_CACHE", True, raising=False)
++        on = _Renderer.__new__(_Renderer)
++        BaseHfRenderer.__init__(on, SimpleNamespace(), tok)
++        assert isinstance(on._prefix_token_cache, PrefixTokenizeCache)
++        assert on._prefix_token_cache._tok is on.get_tokenizer()
++
++
++@needs_vllm
++def test_the_renderers_methods_use_the_cache(tmp_path, settings):
++    import asyncio
++
++    from vllm.tokenizers.hf import get_cached_tokenizer
++
++    # as in production: the renderer's tokenizer is the cached one
++    tok = get_cached_tokenizer(build_tokenizer(tmp_path))
++    renderer = _Renderer(tok)
++    renderer._prefix_token_cache = PrefixTokenizeCache.maybe_create(tok)
++    assert renderer._prefix_token_cache is not None
++    params = TokenizeParams(max_total_tokens=1_048_576)
++    text = qwen_prompt(BIG[1], [("user", BIG[2])], "")
++    grown = grown_from(text)
++    for prompt in ({"prompt": text}, {"prompt": grown}, {"prompt": grown}):
++        out = renderer._tokenize_prompt(dict(prompt), params)
++        assert out["prompt_token_ids"] == full(tok, prompt["prompt"])
++    assert (renderer._prefix_token_cache.hits, renderer._prefix_token_cache.misses) == (2, 1)
++    # the executor path the request handler takes
++    out = asyncio.run(renderer._tokenize_singleton_prompt_async({"prompt": grown}, params))
++    assert out["prompt_token_ids"] == full(tok, grown)
++    assert renderer._prefix_token_cache.hits == 3
 diff --git a/tests/tool_parsers/test_step3p5_tool_parser.py b/tests/tool_parsers/test_step3p5_tool_parser.py
 index 48a72a0212..65b258df33 100644
 --- a/tests/tool_parsers/test_step3p5_tool_parser.py
@@ -4059,20 +4693,25 @@ index ea94117928..93614a2177 100644
              self.draft_model_config.verify_with_parallel_config(
                  self.draft_parallel_config
 diff --git a/vllm/envs.py b/vllm/envs.py
-index aa087c9325..e4b062dbb4 100644
+index aa087c9325..e6f7f1029c 100644
 --- a/vllm/envs.py
 +++ b/vllm/envs.py
-@@ -230,6 +230,9 @@ if TYPE_CHECKING:
+@@ -230,6 +230,14 @@ if TYPE_CHECKING:
      ] = "relax"
      VLLM_USE_FUSED_MOE_GROUPED_TOPK: bool = True
      VLLM_MOE_SKIP_PADDING: bool = True
 +    VLLM_MTP_DRAFT_HEAD_PATH: str | None = None
 +    VLLM_QWEN4EXP_PP_INT8_HOP: bool = False
 +    VLLM_PARSER_SKIP_WITHOUT_TOOLS: bool = False
++    VLLM_PREFIX_TOKENIZE_CACHE: bool = False
++    VLLM_PREFIX_TOKENIZE_CACHE_MAX_TOKENS: int = 4_000_000
++    VLLM_PREFIX_TOKENIZE_CACHE_MAX_CHARS: int = 32_000_000
++    VLLM_PREFIX_TOKENIZE_CACHE_SELFCHECK_FIRST: int = 32
++    VLLM_PREFIX_TOKENIZE_CACHE_SELFCHECK_EVERY: int = 200
      VLLM_STEP5_SHARD_SP_SHARED_EXPERT: bool = False
      VLLM_KIMI_K3_SHARD_SP_SHARED_EXPERT: bool = False
      VLLM_KIMI_K3_HYBRID_EP_MOE: bool = False
-@@ -1773,6 +1776,22 @@ environment_variables: dict[str, Callable[[], Any]] = {
+@@ -1773,6 +1781,43 @@ environment_variables: dict[str, Callable[[], Any]] = {
      # Under DP, TRT-LLM block-FP8/MXFP8 monolithic MoE then takes vLLM's
      # routing instead of routing from logits; 0 restores the kernel's routing.
      "VLLM_MOE_SKIP_PADDING": lambda: bool(int(os.getenv("VLLM_MOE_SKIP_PADDING", "1"))),
@@ -4091,6 +4730,27 @@ index aa087c9325..e4b062dbb4 100644
 +    # as upstream does (vllm#67427 is still open).
 +    "VLLM_PARSER_SKIP_WITHOUT_TOOLS": lambda: bool(
 +        int(os.getenv("VLLM_PARSER_SKIP_WITHOUT_TOOLS", "0"))
++    ),
++    # The fork's prefix tokenization cache (vllm/renderers/prefix_token_cache.py):
++    # the token ids of an unchanged prompt head are reused, only the new text
++    # of a conversation is tokenized. Off unless asked for. The first
++    # SELFCHECK_FIRST hits after a start and then every SELFCHECK_EVERYth hit
++    # are tokenized again in full and compared; on a difference the cache
++    # turns itself off. The caps bound what it holds.
++    "VLLM_PREFIX_TOKENIZE_CACHE": lambda: bool(
++        int(os.getenv("VLLM_PREFIX_TOKENIZE_CACHE", "0"))
++    ),
++    "VLLM_PREFIX_TOKENIZE_CACHE_MAX_TOKENS": lambda: int(
++        os.getenv("VLLM_PREFIX_TOKENIZE_CACHE_MAX_TOKENS", "4000000")
++    ),
++    "VLLM_PREFIX_TOKENIZE_CACHE_MAX_CHARS": lambda: int(
++        os.getenv("VLLM_PREFIX_TOKENIZE_CACHE_MAX_CHARS", "32000000")
++    ),
++    "VLLM_PREFIX_TOKENIZE_CACHE_SELFCHECK_FIRST": lambda: int(
++        os.getenv("VLLM_PREFIX_TOKENIZE_CACHE_SELFCHECK_FIRST", "32")
++    ),
++    "VLLM_PREFIX_TOKENIZE_CACHE_SELFCHECK_EVERY": lambda: int(
++        os.getenv("VLLM_PREFIX_TOKENIZE_CACHE_SELFCHECK_EVERY", "200")
 +    ),
      # Step5 SP dense/shared MLPs: opt into TP-sharded weights with AG/RS
      # instead of replicated weights and local-token computation.
@@ -6387,6 +7047,651 @@ index b59f023238..0b3a8272a8 100644
      return dataclasses.replace(config, transitions=transitions)
  
  
+diff --git a/vllm/renderers/hf.py b/vllm/renderers/hf.py
+index 2444e66ecd..d4c591718c 100644
+--- a/vllm/renderers/hf.py
++++ b/vllm/renderers/hf.py
+@@ -8,7 +8,7 @@ import inspect
+ import itertools
+ import weakref
+ from collections import defaultdict, deque
+-from collections.abc import Sequence
++from collections.abc import Mapping, Sequence
+ from functools import lru_cache
+ from typing import TYPE_CHECKING, Any, Final, Literal, TypeVar, cast, overload
+ 
+@@ -63,6 +63,7 @@ from vllm.utils.func_utils import supports_kw
+ 
+ from .base import HF_SERVER_OWNED_CHAT_TEMPLATE_KWARGS, BaseRenderer
+ from .inputs.preprocess import parse_dec_only_prompt
++from .prefix_token_cache import PrefixTokenizeCache
+ 
+ if TYPE_CHECKING:
+     from collections.abc import Awaitable, Callable, Set
+@@ -1066,8 +1067,12 @@ def tokenize_prompt(
+     params: TokenizeParams,
+     *,
+     want_offsets: bool = False,
++    prefix_cache: PrefixTokenizeCache | None = None,
+ ) -> HfTokensPrompt:
+-    """Tokenize text, preserving an optional mask for truncated echoes."""
++    """Tokenize text, preserving an optional mask for truncated echoes.
++
++    With `prefix_cache` the ids of an unchanged prompt head come from the
++    cache and only the new text is tokenized (vllm/renderers/prefix_token_cache.py)."""
+     # The mask identifies truncated text inputs even when no tokens were added.
+     want_special_tokens_mask = (
+         params.needs_detokenization and params.truncate_prompt_tokens is not None
+@@ -1075,10 +1080,21 @@ def tokenize_prompt(
+     kwargs = params.get_encode_kwargs()
+     if want_offsets:
+         kwargs["return_offsets_mapping"] = True
++    encoding: Mapping[str, Any]
+     if want_special_tokens_mask:
+         encoding = encode_with_special_tokens_mask(
+             tokenizer, prompt["prompt"], **kwargs
+         )
++    elif want_offsets or prefix_cache is None:
++        encoding = tokenizer(prompt["prompt"], **kwargs)
++    elif (
++        ids := prefix_cache.encode(
++            prompt["prompt"],
++            kwargs,
++            lambda: tokenizer(prompt["prompt"], **kwargs)["input_ids"],
++        )
++    ) is not None:
++        encoding = {"input_ids": ids}
+     else:
+         encoding = tokenizer(prompt["prompt"], **kwargs)
+ 
+@@ -1137,6 +1153,15 @@ _T = TypeVar("_T", bound=TokenizerLike)
+ class BaseHfRenderer(BaseRenderer[_T]):
+     """Shared tokenization and echo reconstruction for HF-family renderers."""
+ 
++    _prefix_token_cache: PrefixTokenizeCache | None = None
++
++    def __init__(self, config: VllmConfig, tokenizer: _T | None) -> None:
++        super().__init__(config, tokenizer)
++        if envs.VLLM_PREFIX_TOKENIZE_CACHE:
++            self._prefix_token_cache = PrefixTokenizeCache.maybe_create(
++                self.get_tokenizer()
++            )
++
+     def _tokenize_prompt(
+         self, prompt: TextPrompt, params: TokenizeParams
+     ) -> TokensPrompt:
+@@ -1145,6 +1170,7 @@ class BaseHfRenderer(BaseRenderer[_T]):
+             prompt,
+             params,
+             want_offsets=self._wants_offsets(prompt, params),
++            prefix_cache=self._prefix_token_cache,
+         )
+ 
+     def _detokenize_prompt(self, prompt: TokensPrompt) -> TokensPrompt:
+diff --git a/vllm/renderers/prefix_token_cache.py b/vllm/renderers/prefix_token_cache.py
+new file mode 100644
+index 0000000000..6efa997650
+--- /dev/null
++++ b/vllm/renderers/prefix_token_cache.py
+@@ -0,0 +1,558 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""Prefix tokenization cache: the token ids of an unchanged prompt head are reused.
++
++A growing conversation sends its whole history with every turn, and the API
++process tokenized all of it again each time: at 0.54M tokens/s that was 146 ms of
++a 206 ms turn at 77k tokens and 1.9 s of 2.5 s at 1M. With the cache the head's
++ids come from the previous turn of the same conversation and only the new text
++is tokenized: the previous reply and the new turn.
++
++Why it is exact. A transformers fast tokenizer (the `tokenizers` library) splits
++a text on its ADDED tokens first - special or not: `<|im_start|>`, `<|im_end|>`,
++`<tool_call>`, ... - then normalizes, pre-tokenizes and encodes every piece
++between them on its own, and adds the template's special tokens at the ends of
++the whole sequence. So right after an added token,
++
++    ids(text) == ids(text[:q]) + ids(text[q:])       q = end of an added token
++
++merges never cross a pre-token and a pre-token never crosses a piece. An entry
++is `(text[:q], ids(text[:q]))`; a later prompt that starts with that text is
++finished by tokenizing `text[q:]` alone. The prefix check is a string
++comparison, so a conversation whose history was edited misses and is tokenized
++in full.
++
++Where an entry stops. The next prompt continues the last one only as far as
++the chat template repeats it: the generation prompt of one turn is not always
++the head of the assistant turn in the next. So one prompt leaves MARKS entries,
++one at each of its last MARKS added-token boundaries, over one text and one
++list of ids; the next prompt takes the longest that fits.
++
++What it holds: per conversation the text of its last prompt and a Python int
++per token, so some 40 bytes a token; conversations nobody returns to are
++forgotten, the least recently used first, at the caps.
++
++What would break it, and what refuses the cache for such a tokenizer: added
++tokens with lstrip/rstrip (the piece next to the boundary loses whitespace),
++an added token that can start inside another (the tokenizer's own choice of a
++match would differ from string search), a normalizer that recomposes across
++the boundary, a post-processor whose specials differ between texts. All of it
++is checked once per tokenizer - on the vocabulary and on a set of boundary
++probes - before the cache serves one prompt.
++
++In production the first N hits and then every Mth hit are tokenized again in
++full and compared; on the first difference the cache disables itself, the full
++ids are used and an error is logged. A request never fails because of the cache.
++The counters are on the API server's /metrics as
++vllm:prefix_tokenize_cache_<hits|misses|...>_total, from the first hit or miss on.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import random
++import re
++import threading
++import time
++from bisect import bisect_right
++from collections import OrderedDict
++from collections.abc import Callable
++from dataclasses import dataclass
++from typing import Any
++
++from vllm import envs
++from vllm.logger import init_logger
++
++logger = init_logger(__name__)
++
++KEY_CHARS = 4096
++"""Entries are never shorter: the bucket key is the first KEY_CHARS characters."""
++
++MARKS = 4
++"""How many of a prompt's last added-token boundaries get an entry."""
++
++WINDOW = 64 << 10
++"""On a miss, the last characters of a prompt scanned for those boundaries."""
++
++BUCKET_SCAN = 64
++"""How many entries of a bucket one lookup looks at, the most recent first."""
++
++_KNOWN_KWARGS = frozenset({"truncation", "max_length", "add_special_tokens"})
++
++# put on both sides of an added token in the self-test: combining marks, Hangul
++# and kana that compose with what precedes them, spaces, newlines, long words
++_PROBE_PIECES = (
++    "", " ", "  ", "\n", "\n\n", " \n", "\t", "a", "ab", " word", "word ",
++    "слово", "日本語", "e", "\u0301", "e\u0301", "\u212b", "①", "か", "\u3099",
++    "\u1100", "\u1161", "\U0001f600", "3.14", "don't", "</", "><", "x" * 300,
++)
++
++
++@dataclass(slots=True)
++class _Group:
++    """What one conversation leaves: its last prompt up to an added-token
++    boundary, the ids of that text, and - an entry each - the last MARKS
++    boundaries of it."""
++
++    text: str
++    ids: list[int]
++    marks: list[tuple[int, int]]
++    """(character, token index) of every entry, ascending."""
++    gid: int
++    dead: bool = False
++
++    def entry(self, text: str) -> tuple[int, int] | None:
++        """(characters, tokens) of the longest entry of this group that starts
++        `text`, or None."""
++        if text.startswith(self.text):
++            return self.marks[-1]
++        for pos, n in reversed(self.marks[:-1]):
++            if text[:pos] == self.text[:pos]:
++                return pos, n
++        return None
++
++
++def _ambiguous_added_tokens(tokens: list[str]) -> str | None:
++    """A pair of added tokens whose match string search could place differently
++    from the tokenizer, or None. The tokenizer takes the leftmost occurrence
++    (tokenizers 0.23, checked), so a token that starts where another starts, or
++    inside another and ends after it, is what does not fit."""
++    for a in tokens:
++        for b in tokens:
++            if a != b and (b.startswith(a) or a.startswith(b)):
++                return f"{a!r} and {b!r}"
++        for k in range(1, len(a)):
++            tail = a[k:]
++            for b in tokens:
++                if len(b) > len(tail) and b.startswith(tail):
++                    return f"{a!r} and {b!r}"
++    return None
++
++
++def _bucket_key(text: str) -> bytes:
++    return hashlib.blake2b(
++        text[:KEY_CHARS].encode("utf-8", "surrogatepass"), digest_size=16
++    ).digest()
++
++
++class PrefixTokenizeCache:
++    """Token ids of the unchanged head of a prompt, reused. See the module."""
++
++    def __init__(self, tokenizer: Any) -> None:
++        self._tok = tokenizer
++        self._added: list[str] = []
++        self._maxlen = 0
++        self._re: re.Pattern[str] | None = None
++        self._pre: list[int] = []
++        self._post: list[int] = []
++        self._lock = threading.Lock()
++        self._groups: OrderedDict[int, _Group] = OrderedDict()
++        self._buckets: dict[bytes, list[_Group]] = {}
++        self._next_gid = 0
++        self._ntokens = 0
++        self._nchars = 0
++        self._max_tokens = max(0, envs.VLLM_PREFIX_TOKENIZE_CACHE_MAX_TOKENS)
++        self._max_chars = max(0, envs.VLLM_PREFIX_TOKENIZE_CACHE_MAX_CHARS)
++        self._selfcheck_first = max(0, envs.VLLM_PREFIX_TOKENIZE_CACHE_SELFCHECK_FIRST)
++        self._selfcheck_every = max(0, envs.VLLM_PREFIX_TOKENIZE_CACHE_SELFCHECK_EVERY)
++        self._last_log = time.monotonic()
++        self.disabled_reason: str | None = None
++        # counters, changed under the lock
++        self.hits = self.misses = self.evictions = 0
++        self.tokens_reused = 0
++        self.selfchecks = self.selfcheck_failures = 0
++
++    # ---------------------------------------------------------------- setup
++    @classmethod
++    def maybe_create(cls, tokenizer: Any) -> PrefixTokenizeCache | None:
++        """A cache for `tokenizer`, or None (the reason at INFO) when the
++        tokenizer does not qualify."""
++        if tokenizer is None:
++            return None
++        cache = cls(tokenizer)
++        reason = cache._qualifies()
++        if reason is not None:
++            logger.info("Prefix tokenization cache is off for this tokenizer: %s", reason)
++            return None
++        logger.info(
++            "Prefix tokenization cache is on: %d added tokens, %d + %d special "
++            "tokens around a sequence, up to %d tokens / %d characters",
++            len(cache._added), len(cache._pre), len(cache._post),
++            cache._max_tokens, cache._max_chars,
++        )
++        return cache
++
++    def _qualifies(self) -> str | None:
++        tok = self._tok
++        if not getattr(tok, "is_fast", False):
++            return "not a fast tokenizer"
++        try:
++            decoder = tok.backend_tokenizer.get_added_tokens_decoder()
++        except Exception:  # noqa: BLE001 - older bindings: the transformers view
++            decoder = getattr(tok, "added_tokens_decoder", {})
++        added = []
++        for t in decoder.values():
++            content = t.content
++            if getattr(t, "lstrip", False) or getattr(t, "rstrip", False):
++                return f"added token {content!r} strips whitespace"
++            added.append(content)
++        if not added:
++            return "no added tokens to split on"
++        ambiguous = _ambiguous_added_tokens(added)
++        if ambiguous is not None:
++            return f"an added token starts inside another: {ambiguous}"
++        # longest first, so that at one position the longest match wins
++        self._added = sorted(added, key=lambda s: (-len(s), s))
++        self._maxlen = max(len(t) for t in added)
++        self._re = re.compile("|".join(re.escape(t) for t in self._added))
++
++        encode = tok.encode
++
++        def bare(s: str) -> list[int]:
++            return list(encode(s, add_special_tokens=False))
++
++        # the specials the tokenizer puts around a sequence must not depend on it
++        pre: list[int] | None = None
++        post: list[int] | None = None
++        for probe in ("a", "<x> b", " ", "привет", "\U0001f600"):
++            full = list(tok(probe, add_special_tokens=True)["input_ids"])
++            alone = bare(probe)
++            found = next(
++                (
++                    (full[:i], full[i + len(alone):])
++                    for i in range(len(full) - len(alone) + 1)
++                    if full[i : i + len(alone)] == alone
++                ),
++                None,
++            )
++            if len(full) < len(alone) or found is None:
++                return "the tokenizer changes the ids when specials are added"
++            if pre is None:
++                pre, post = found
++            elif (pre, post) != found:
++                return "the special tokens around a sequence depend on the text"
++        assert pre is not None and post is not None
++        self._pre, self._post = list(pre), list(post)
++
++        # the boundary itself: pieces on both sides of an added token must
++        # encode on their own, whatever surrounds them
++        rng = random.Random(0)
++        alphabet = "aA1 .,\n'\"(){}[]<>/$§слово日本語か\u0301\u1100\u1161\U0001f600"
++        pieces = list(_PROBE_PIECES) + [
++            "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 24)))
++            for _ in range(40)
++        ]
++        alone = [bare(p) for p in pieces]
++        tries = sorted({self._added[0], self._added[-1], self._added[len(self._added) // 2]})
++        for t in tries:
++            one = bare(t)
++            if len(one) != 1:
++                return f"added token {t!r} is not one token"
++            for a, ea in zip(pieces, alone):
++                for b, eb in zip(pieces, alone):
++                    if bare(a + t + b) != ea + one + eb:
++                        return f"an added token does not split the text ({a!r} {t!r} {b!r})"
++        return None
++
++    # ---------------------------------------------------------------- serve
++    def encode(
++        self,
++        text: str,
++        kwargs: dict[str, Any],
++        tokenize: Callable[[], list[int]],
++    ) -> list[int] | None:
++        """The ids of `text` as `tokenizer(text, **kwargs)` gives them, or None
++        when this call must take the usual way: a short prompt, options the
++        cache does not cover, a cache that turned itself off.
++
++        `tokenize` is the usual call; it is used on a miss and for the checks.
++        """
++        if self.disabled_reason is not None or len(text) < KEY_CHARS:
++            return None
++        add_special = kwargs.get("add_special_tokens", True)
++        truncation = kwargs.get("truncation", False)
++        max_length = kwargs.get("max_length")
++        if (
++            not _KNOWN_KWARGS.issuperset(kwargs)
++            or not isinstance(add_special, bool)
++            or not isinstance(truncation, bool)
++            or (truncation and not isinstance(max_length, int))
++        ):
++            return None
++        try:
++            return self._serve(text, add_special, truncation, max_length, tokenize)
++        except Exception as e:  # noqa: BLE001 - never fail a request because of the cache
++            self._turn_off(f"error while serving: {e!r}")
++            return None
++
++    def _serve(
++        self,
++        text: str,
++        add_special: bool,
++        truncation: bool,
++        max_length: int | None,
++        tokenize: Callable[[], list[int]],
++    ) -> list[int] | None:
++        key = _bucket_key(text)
++        with self._lock:
++            found = self._lookup(key, text)
++            check = False
++            if found is None:
++                self.misses += 1
++                _counter("misses").inc()
++            else:
++                self.hits += 1
++                self.tokens_reused += found[2]
++                _counter("hits").inc()
++                _counter("tokens_reused").inc(found[2])
++                check = self.hits <= self._selfcheck_first or (
++                    self._selfcheck_every > 0
++                    and (self.hits - self._selfcheck_first) % self._selfcheck_every == 0
++                )
++        if found is None:
++            full = tokenize()
++            if truncation and len(full) >= (max_length or 0):
++                return None  # may have been cut: the caller takes the usual way
++            core = self._without_specials(full, add_special)
++            if core is None:
++                self._turn_off("the tokenizer added other specials than at startup")
++                return full
++            self._keep(text, None, core[:] if core is full else core, 0, None, None)
++            self._log_maybe()
++            return full
++
++        # a hit: the head is known. What follows starts at an added-token
++        # boundary and is tokenized once, with the offsets that tell where
++        # its own added-token boundaries fall.
++        group, chars, n = found
++        start = chars
++        tail = text[start:]
++        enc = self._tok(tail, add_special_tokens=False, return_offsets_mapping=True)
++        rest = list(enc["input_ids"])
++        core = group.ids[:n] + rest
++        if truncation and len(core) > (max_length or 0):
++            return None
++        ids = self._with_specials(core, add_special)
++        if check:
++            self._selfcheck(text, ids, tokenize)
++        if self.disabled_reason is not None:
++            return None
++        self._keep(text, group, core, start, rest, enc["offset_mapping"])
++        self._log_maybe()
++        return ids if ids is not core else core[:]
++
++    def _with_specials(self, ids: list[int], add_special: bool) -> list[int]:
++        if not add_special or not (self._pre or self._post):
++            return ids
++        return self._pre + ids + self._post
++
++    def _without_specials(self, ids: list[int], add_special: bool) -> list[int] | None:
++        if not add_special or not (self._pre or self._post):
++            return ids
++        p, q = len(self._pre), len(self._post)
++        if len(ids) < p + q or ids[:p] != self._pre or ids[len(ids) - q:] != self._post:
++            return None
++        return ids[p : len(ids) - q]
++
++    def _selfcheck(
++        self,
++        text: str,
++        ids: list[int],
++        tokenize: Callable[[], list[int]],
++    ) -> None:
++        """One hit tokenized again in full: the ids must be the same."""
++        self.selfchecks += 1
++        _counter("selfchecks").inc()
++        full = tokenize()
++        if full == ids:
++            return
++        self.selfcheck_failures += 1
++        _counter("selfcheck_failures").inc()
++        first = next(
++            (i for i, (a, b) in enumerate(zip(ids, full)) if a != b), min(len(ids), len(full))
++        )
++        self._turn_off(
++            "SELF-CHECK FAILED: a cached result differs from the full tokenization "
++            f"of a {len(text)}-character prompt (lengths {len(ids)} and {len(full)}, "
++            f"first difference at token {first}); the full ids are used"
++        )
++
++    def _turn_off(self, reason: str) -> None:
++        if self.disabled_reason is None:
++            logger.error("Prefix tokenization cache is turning itself off: %s", reason)
++        self.disabled_reason = reason
++        with self._lock:
++            for group in self._groups.values():
++                group.dead = True
++            self._groups.clear()
++            self._buckets.clear()
++            self._ntokens = self._nchars = 0
++
++    def _lookup(self, key: bytes, text: str) -> tuple[_Group, int, int] | None:
++        """(under the lock) the group that knows the head of `text` and how
++        much of it: (group, characters, tokens), or None."""
++        bucket = self._buckets.get(key)
++        if not bucket:
++            return None
++        if any(g.dead for g in bucket):
++            bucket[:] = [g for g in bucket if not g.dead]
++        tried = 0
++        for group in reversed(bucket):  # the most recent first: the longest fit
++            tried += 1
++            entry = group.entry(text)
++            if entry is not None:
++                self._groups.move_to_end(group.gid)
++                return group, entry[0], entry[1]
++            if tried >= BUCKET_SCAN:
++                break
++        return None
++
++    def _keep(
++        self,
++        text: str,
++        group: _Group | None,
++        ids: list[int],
++        start: int = 0,
++        tail_ids: list[int] | None = None,
++        offsets: Any = None,
++    ) -> None:
++        """Leave a group for the next turn of this conversation: entries at
++        the last MARKS added-token boundaries of `text`.
++
++        `ids` are the ids of `text`, specials aside. On a hit the text from
++        `start` on - the part tokenized in this call - has the ids `tail_ids`
++        and the token `offsets` that tell where its boundaries fall. On a miss
++        the end of the text is tokenized once more for those offsets.
++        `group` is the group that was hit; its boundaries are kept.
++        """
++        assert self._re is not None
++        # the group's boundaries inside the part this prompt shares with it.
++        # Those beyond it belong to the other text and mean nothing here.
++        marks: dict[int, int] = {p: n for p, n in group.marks if p <= start} if group is not None else {}
++        if tail_ids is None:
++            # on a miss: the end of the text, from its first boundary near the end
++            low = max(0, len(text) - WINDOW)
++            m = next(iter(self._re.finditer(text, low)), None)  # ends after `low`
++            if m is None:
++                return  # no added token near the end: nothing to leave for the next turn
++            start = m.end()
++            enc = self._tok(text[start:], add_special_tokens=False, return_offsets_mapping=True)
++            tail_ids = list(enc["input_ids"])
++            offsets = enc["offset_mapping"]
++            if len(ids) < len(tail_ids) or ids[len(ids) - len(tail_ids):] != tail_ids:
++                return  # not what was tokenized before: nothing is kept
++        base = len(ids) - len(tail_ids)
++        ends = [e for _, e in offsets]
++        tail = text[start:]
++        for m in self._re.finditer(tail, max(0, len(tail) - WINDOW - self._maxlen)):
++            marks[start + m.end()] = base + bisect_right(ends, m.end())
++        if not marks:
++            return
++        last = [p for p in sorted(marks)[-MARKS:] if p >= KEY_CHARS]
++        if not last:
++            return
++        new = _Group(text[: last[-1]], ids, [(p, marks[p]) for p in last], 0)
++        chars = len(new.text)
++        if self._max_tokens < len(ids) or self._max_chars < chars:
++            return
++        with self._lock:
++            self._next_gid += 1
++            new.gid = self._next_gid
++            # the group this one grows from, and a twin a parallel request may
++            # have left: the new group knows all they knew
++            for g in self._buckets.get(_bucket_key(text), []):
++                if not g.dead and (g is group or g.text == new.text):
++                    self._forget(g)
++            bucket = self._buckets.setdefault(_bucket_key(text), [])
++            bucket[:] = [g for g in bucket if not g.dead]
++            bucket.append(new)
++            self._groups[new.gid] = new
++            self._account(new, +1)
++            # the least recently used conversation goes until the cache fits its caps
++            while len(self._groups) > 1 and (
++                self._ntokens > self._max_tokens or self._nchars > self._max_chars
++            ):
++                oldest = next(iter(self._groups))
++                self._forget(self._groups[oldest])
++                self.evictions += 1
++                _counter("evictions").inc()
++
++    def _forget(self, group: _Group) -> None:
++        """(under the lock) a group out of the books and out of its bucket."""
++        group.dead = True
++        if self._groups.pop(group.gid, None) is not None:
++            self._account(group, -1)
++        bucket = self._buckets.get(_bucket_key(group.text))
++        if bucket is not None:
++            bucket[:] = [g for g in bucket if g is not group]
++            if not bucket:
++                del self._buckets[_bucket_key(group.text)]
++
++    def _account(self, group: _Group, sign: int) -> None:
++        """(under the lock) the memory of a group."""
++        self._ntokens += sign * len(group.ids)
++        self._nchars += sign * len(group.text)
++
++    def _log_maybe(self) -> None:
++        now = time.monotonic()
++        if now - self._last_log < 300:
++            return
++        self._last_log = now
++        with self._lock:
++            state = (
++                len(self._groups), self._ntokens, self._nchars,
++                self.hits, self.misses, self.evictions, self.tokens_reused,
++                self.selfchecks, self.selfcheck_failures,
++            )
++        logger.info(
++            "Prefix tokenization cache: %d hits, %d misses, %d evictions, "
++            "%d tokens reused, self-checks %d (%d failed); %d conversations "
++            "holding %d tokens and %d characters",
++            state[3], state[4], state[5], state[6], state[7], state[8],
++            state[0], state[1], state[2],
++        )
++
++
++COUNTERS = ("hits", "misses", "tokens_reused", "selfchecks", "selfcheck_failures", "evictions")
++"""The cache's counters on the API server's /metrics, as
++vllm:prefix_tokenize_cache_<name>_total."""
++
++_counters_lock = threading.Lock()
++_counters: dict[str, Any] | None = None
++
++
++class _Nothing:
++    """A counter for where there is no registry."""
++
++    def inc(self, amount: float = 1) -> None:
++        pass
++
++
++def _counter(name: str) -> Any:
++    """This process's counter of that name. Made at its first use, not with
++    the cache: vLLM rebuilds its own collectors when the engine's stat logger
++    is made - after the renderer - and that drops every `vllm:` collector of
++    the registry, ours included (found on the first production boot,
++    2026-12-06: the cache worked, its counters were not on /metrics).
++    Without prometheus the counters count nothing."""
++    global _counters
++    if _counters is None:
++        with _counters_lock:
++            if _counters is None:
++                made = {n: _Nothing() for n in COUNTERS}
++                try:
++                    from prometheus_client import Counter
++
++                    from vllm.v1.metrics.prometheus import get_prometheus_registry
++
++                    registry = get_prometheus_registry()
++                    for n in COUNTERS:
++                        made[n] = Counter(
++                            f"vllm:prefix_tokenize_cache_{n}_total",
++                            f"Prefix tokenization cache: {n.replace('_', ' ')}.",
++                            registry=registry,
++                        )
++                except Exception as e:  # noqa: BLE001 - the counters are a convenience
++                    logger.debug("Prefix tokenization cache: no prometheus counters ({!r})".format(e))
++                _counters = made
++    return _counters[name]
 diff --git a/vllm/v1/core/block_pool.py b/vllm/v1/core/block_pool.py
 index 5932645f4b..3759c123d1 100644
 --- a/vllm/v1/core/block_pool.py

@@ -12,7 +12,7 @@ sm80/Ampere — see [cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx
 | | |
 |---|---|
 | Base | vLLM `main@f8d3513405` (`0.35.0rc1.dev290+gf8d351340`) |
-| Fork | `jump/develop` @ `7a0af7b49f` (worktree `/root/src/vllm-jump/develop-next`) = base + the fork re-ported + the tool-key parser rule with the spellings the model writes around such a body + text around tool calls kept in non-stream answers (upstream #72084) + the hyperconnection's up projection and gate mix as one Triton kernel from 32 tokens (upstream #71906) + the Marlin MoE canonical token order for every buffer length (its kernel with one warp at the block of 64 since 10:41 MSK 2026-12-06), 29 `vllm/` files. 21 feature branches on `jump/base-next`: two of the old nineteen are upstream's own on this base (#58449, the #66792 exact sampler), four are new (`qwen4-parser`, `parser-tool-key`, `parser-trailing-content`, `hc-triton-sm8x`); plus two fix branches on `jump/develop` (`fix/marlin-canonical-all-lengths`, `fix/marlin-canonical-block64-warps1`, both 2026-12-06). Published as one diff: [`patches/jump-increment-20261206.diff`](patches/jump-increment-20261206.diff) (55 files, +5,819/−166) |
+| Fork | `jump/develop` @ `a2184930ac` (worktree `/root/src/vllm-jump/develop-next`) = base + the fork re-ported + the tool-key parser rule with the spellings the model writes around such a body + text around tool calls kept in non-stream answers (upstream #72084) + the hyperconnection's up projection and gate mix as one Triton kernel from 32 tokens (upstream #71906) + the Marlin MoE canonical token order for every buffer length (its kernel with one warp at the block of 64 since 10:41 MSK 2026-12-06) + the prefix tokenization cache in the API process (since 15:03 MSK 2026-12-06), 31 `vllm/` files. 21 feature branches on `jump/base-next`: two of the old nineteen are upstream's own on this base (#58449, the #66792 exact sampler), four are new (`qwen4-parser`, `parser-tool-key`, `parser-trailing-content`, `hc-triton-sm8x`); plus three branches on `jump/develop` (`fix/marlin-canonical-all-lengths`, `fix/marlin-canonical-block64-warps1`, `feat/prefix-tokenization-cache`, all 2026-12-06). Published as one diff: [`patches/jump-increment-20261206.diff`](patches/jump-increment-20261206.diff) (58 files, +7,059/−168) |
 | Image | `vllm-jump-test:f8d35134` — the nightly of that commit + test imports ([`docker/jump-test.Dockerfile`](docker/jump-test.Dockerfile)) |
 | Config / launcher | [`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml`](configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml) / [`scripts/run-qwen38fn-jump.sh`](scripts/run-qwen38fn-jump.sh) — the overlay list is read from git |
 | KV pool | **8,522,153 tokens / 8.13×** (45.2 GiB); 8,518,855 without the Triton hyperconnection kernel, 8,513,909 on the previous base |
@@ -181,19 +181,20 @@ only proven in someone else's SGLang fork.
   [givisok/cmp-170hx-driver-fuse](https://github.com/givisok/cmp-170hx-driver-fuse).
   Every number dated before 2026-11-27 was taken on 64 GB cards with 74 SM.
 - LXC container **CT 101** (Debian, unprivileged, `nesting=1 keyctl=1`):
-  - memory 79872 (**78 GiB** since 2026-12-06 09:56 MSK, applied live with
-    `pct set 101 --memory 79872`; 72 GiB from 2026-11-29 21:40 MSK, 64 GiB
-    before that, 26 GiB until 2026-11-14 — the 47.7 GiB fp8 PLE table only
-    stays in the page cache with RAM to spare, see §6 "PLE autowarm" and §9
-    items 12 and 14 for why 78),
+  - memory 73728 (**72 GiB** again since 2026-12-06 13:30 MSK; the 78 GiB of
+    09:56 MSK that day were headroom and are withdrawn). The 47.7 GiB fp8 PLE
+    table does not depend on free RAM any more: **mlocked since 13:23:49 MSK**
+    by `ple-lock.service` ([`runs/ple-lock-20261206.txt`](runs/ple-lock-20261206.txt),
+    §6 "PLE autowarm", §9 item 12); 72 GiB from 2026-11-29 21:40 MSK before
+    that, 64 GiB earlier, 26 GiB until 2026-11-14,
     **swap: 0** (swapping only hurts inference — §9 item 1),
   - 32 cores, passthrough of `/dev/nvidia0-2`, `nvidiactl`, `nvidia-uvm*`,
     `lxc.prlimit.memlock: unlimited`, `onboot: 1`, 1.4 TB disk.
 - Node RAM budget (2026-12-06): 94.2 GiB visible (6×16 GB). Container limits:
-  CT 101 78 GiB + CT 102 (`hermes`) 8 GiB = 86 GiB — ~8 GiB stay for the host
-  even at both limits, no overcommit (the planned dev container of ~4 GiB
-  still fits), and a neighbour container cannot squeeze the PLE cache out of
-  CT 101. A limit change applies to a running container
+  CT 101 72 GiB + CT 102 (`hermes`) 8 GiB = 80 GiB — ~14 GiB stay for the
+  host even at both limits, no overcommit (a dev container of 8 GiB still
+  fits: 88, about 6 for the host), and nothing can squeeze the PLE table out
+  of CT 101: it is locked. A limit change applies to a running container
   (`pct set <vmid> --memory <MiB>`); the real numbers live in the host's
   cgroups, not in `pct status`:
   `/sys/fs/cgroup/lxc/<vmid>/memory.{max,current,events,stat}`.
@@ -400,6 +401,57 @@ identical to the day before's file; the battery around the switch is
 inside the lanes' bands, deep check 0 FAIL; the price is 0.5–1.3 % of the
 prefill on the prompt lengths that skipped the kernel before (§9.13,
 [`runs/marlin-canonical-all-lengths-20261206.txt`](runs/marlin-canonical-all-lengths-20261206.txt)).
+
+**The prefix tokenization cache, 2026-12-06** ([`runs/prefix-tokenization-cache-20261206.txt`](runs/prefix-tokenization-cache-20261206.txt)).
+In production as `jump/develop` @ `a2184930ac` since 15:03 MSK (branch
+`jump/feat/prefix-tokenization-cache`, two commits; three `vllm/` files more
+in the overlay). A growing agent conversation sends its whole history with
+every turn, and the API process tokenized all of it again each time — 146 of
+a 206 ms turn at 77k tokens, 1.9 of 2.5 s at 1M, the larger part of a cached
+turn's TTFT. Now the ids of the unchanged head come from the previous turn
+of the same conversation and only the new tail is tokenized: the long cached
+turn (76,817 tokens) reaches the headers in 8.6 ms instead of 159.6 and its
+first token in 66 ms instead of 219; offline, 970k tokens 3,066 → 29 ms.
+Exact by construction — a transformers fast tokenizer splits a text on its
+added tokens (`<|im_start|>`, `<|im_end|>`, `<tool_call>`, …) and encodes
+every piece on its own, so right after one
+`ids(text) == ids(text[:q]) + ids(text[q:])`; an entry is the text up to
+such a boundary with its ids, and a later prompt that starts with it is
+finished by tokenizing the rest — and checked three ways: per tokenizer
+before the first prompt (added tokens that strip whitespace or overlap each
+other, specials that depend on the text refuse the cache); in production,
+where the first 400 hits of a boot and then every 500th are tokenized again
+in full and compared, and on a difference the cache turns itself off (the
+full ids are used, an error is logged — no request fails); and by its gates
+— 23 tests, the served tokenizer and template offline (283 prompts of 21
+conversations, 316 hits, 262 self-checks, 0 differences), and on the live
+server (263 chat requests up to 846k tokens: a miss per conversation, a hit
+per other turn, 400 self-checks of the boot, 0 failed). One group per
+conversation (its last prompt's text, the ids and its last four boundaries),
+about 40 bytes a token, the least recently used goes first at 4M tokens /
+32M characters. Behind `VLLM_PREFIX_TOKENIZE_CACHE` (0 upstream, 1 in the
+launcher; `PREFIX_TOKENIZE_CACHE=0 ./run-qwen38fn-jump.sh` for an A/B);
+counters `vllm:prefix_tokenize_cache_*` on `/metrics` — made at the first
+hit, not with the cache: the first boot of the feature (`17cfcc4da5`,
+14:51–15:03 MSK) worked but showed no counters, because vLLM's stat logger
+rebuilds its collectors when the engine is made, after the renderer, and
+drops every `vllm:` collector of the registry. The whole usual set on the final
+tree (15:33–16:28 MSK, 4,081 requests) is green on every gate of the model
+— needles 18/18, recall 35/0/0 twice, quotations 9/9/9, deep check 0 FAIL,
+deep logprobs identical to the morning's run — with one line explained: the
+parser check's `tools_auto` failed once because that request is sampled (2
+of 180 answers pick `search_docs`; at temperature 0 it is 10 of 10). Two
+things found on the way. **A miss — a conversation's first request — costs
++20 % of its tokenization** (206 → 249 ms to the headers at 86k tokens)
+because it encodes the last 64 KiB once more; the 8 KiB tail that removes
+it is prepared, gated and not deployed (offer 9). And **one prompt's greedy
+reply is not the same on both of the engine's paths**: measured with the
+same token ids, cold (a salted prefix cache) against cached, 2 of 5
+reference prompts answered differently from the first token on (48 tokens;
+logprobs up to 0.76 apart) and 3 identically; under sampling the odds of
+a wrong tool call were 0.7 % cached against 2.6 % cold. Not of today's
+branch — it does not touch the engine; open as offer 12. The live gate
+compares both sides on the cached path.
 
 Everything below is the first move (2026-11-29) unless it says otherwise.
 
@@ -854,10 +906,16 @@ as ±15 %.
     99.5 %; `ab_run.sh`'s own warm could not bring it back. Measured on one
     boot: with 1.6 % of the table evicted the cold prefill reads 2.5–2.8 %
     slower — about 17–20 ms for every prefill step that meets a missing row,
-    the same at 0.5 % — and the warm brings it back. The limit is the lever
-    (78 GiB — done on 2026-12-06 09:56 MSK, live, [`runs/followup-20261206.txt`](runs/followup-20261206.txt): 15 GiB of
-    headroom over a fresh boot's 62.9, against 9); a restart is the
-    workaround.
+    the same at 0.5 % — and the warm brings it back. The limit was the lever
+    (78 GiB from 09:56 MSK that day, [`runs/followup-20261206.txt`](runs/followup-20261206.txt),
+    withdrawn). **The table is locked since 13:23:49 MSK** — mlock, by
+    `ple-lock.service`, [`runs/ple-lock-20261206.txt`](runs/ple-lock-20261206.txt):
+    the container filled by hand to its limit stayed at 100.0 % residency with
+    zero memory pressure (54 samples at 78 GiB, 53 at 72; unlocked, the same
+    test had left 98.4–99.5 %), and two boots ran at the 72 GiB limit with the
+    table at 100 % and no OOM event. The limit is 72 GiB again; the holder
+    releases the lock by itself if the processes' anon pages ever need the
+    room (an OOM would cost more than a slow prefill).
 13. **Identical requests were not reproducible at temperature 0** (found
     2026-11-30, [`runs/nondeterminism-20261130.txt`](runs/nondeterminism-20261130.txt);
     fixed the same day, [`runs/marlin-order-trial-20261130.txt`](runs/marlin-order-trial-20261130.txt)).
@@ -1128,8 +1186,9 @@ as ±15 %.
     prose excluding the first post-boot run) — the saving sits below what the
     gates can resolve, the bench is the evidence.
     ([`runs/cow-runs-20261204.txt`](runs/cow-runs-20261204.txt)).
-14. **A used server read cached-prefix turns slower — two causes, one of
-    them known only in part** (found 2026-12-06, §15–17 of
+14. **A used server read cached-prefix turns slower — the engine's part was
+    the PLE table, the API's part was tokenization** (found and closed
+    2026-12-06; §15–17 of
     [`runs/marlin-canonical-all-lengths-20261206.txt`](runs/marlin-canonical-all-lengths-20261206.txt);
     replayed the same day, §3 of
     [`runs/followup-20261206.txt`](runs/followup-20261206.txt)): after about
@@ -1140,21 +1199,30 @@ as ±15 %.
     part was the PLE table**: 86 ms that night against 60 on a fresh boot,
     with 0.5 % of the table evicted and 12 GB of its rows read back from
     disk on demand in ten minutes — the same 17–20 ms for a step that meets
-    a missing row as on the cold prefill (pitfall 12); the limit of 78 GiB
-    is what addresses it. **The headers' part is mostly tokenization, and
-    no engine work shortens it**: a cached 77k-token turn is 146 ms of
-    tokenization (0.54M tokens/s on two threads) and 60 ms of engine; the
-    1M needle's cached turns 1.9 s of 2.5. Not the memory limit — filled
-    to 0.1 GiB free by hand, the turn read the same — and not the CPU (the
-    tokenizer threads' hyperthread siblings idle, 3,600 MHz all day). What
-    is real and small: in an API process that has served a few thousand
-    requests the same tokenization costs 17–26 % more CPU (the long turn
-    210 → 221–225 ms); why, is not known (offer 8). The night's further
-    25–40 ms in the API process is more than that and did not come back in
-    a replay with a probe after every part of the usual set. A prefix
-    tokenization cache would take about 140 ms off every turn of a 77k-token
-    conversation and 1.8 s at 1M (offer 7). Until then: read turn TTFT on a
-    fresh boot, a ladder once per boot, with `ple_resident.py` at 100 %.
+    a missing row as on the cold prefill (pitfall 12); since 13:23 MSK that
+    day the table is locked and the limit is back at 72 GiB
+    ([`runs/ple-lock-20261206.txt`](runs/ple-lock-20261206.txt)). **The
+    headers' part was mostly tokenization, and no engine work shortens
+    it**: a cached 77k-token turn was 146 ms of tokenization and 60 ms of
+    engine, the 1M needle's cached turns 1.9 s of 2.5 — until the prefix
+    tokenization cache (15:03 MSK that day): 8.6 ms to the headers now.
+    Not the memory limit — filled to 0.1 GiB free by hand, the turn read
+    the same — and not the clock (3,600 MHz all day). What looked like
+    aging — the same tokenization 17–26 % dearer in an API process that
+    had served a few thousand requests — is the hyperthread **sibling**:
+    the same 77k tokens take 112 ms with the tokenizing thread's sibling
+    idle and 220 ms with it busy, so whatever the scheduler puts there sets
+    the price between those (`scripts/smt_side.sh`; §9 of
+    [`runs/prefix-tokenization-cache-20261206.txt`](runs/prefix-tokenization-cache-20261206.txt)
+    — the garbage collector and the size of the heap are measured out);
+    that night's "the siblings idle" was read outside the tokenizations
+    themselves. The night's further 25–40 ms did not come back in a replay
+    and is most likely the same. The cache took about 140 ms off every turn
+    of a 77k-token conversation and 1.8 s at 1M; a conversation's first
+    request — a miss — now pays +20 % of its tokenization for the cache's
+    64 KiB tail (offer 9: the 8 KiB tail is prepared). Still read turn
+    TTFTs on a fresh boot, a ladder once per boot, with `ple_resident.py`
+    at 100 %.
 
 ## 10. Reproducing from scratch (short version)
 
@@ -1218,7 +1286,7 @@ as ±15 %.
 | 12-06 | the last prefill chunk's non-reproducibility found and **fixed in production since 02:51:47 MSK** (`jump/develop` `2dce32109a`): the canonical token order of 11-30 ran only where the buffer of sorted ids was a multiple of the block size — about half of the prompt lengths — and the Marlin kernel's order dependence (upstream #52525; #52532 still open) came through everywhere else; the kernel runs for every length now — 43 of 43 prompt lengths identical over three runs, the 673k-token corpus identical run to run and its head identical to the day before, speed inside the lanes' bands, deep check 0 FAIL; the same night the whole usual set ran on it and a fresh-boot A/B beside the tree before the fix (§15–16): every gate green, the fix costs nothing the reps resolve, lone greedy replies stable across boots; upstream tracker (§12): #52525 open, the fix PRs #52532/#48032 open and unmerged — the fork's kernel stays at the next base move; prod tag `prod-mtp4-ngram-jump-f8d35134-marlin-order-hc-sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-qwen4-parser-tool-key-spellings-nonstream-text-hc-triton-marlin-all-lengths-20261206`; the same kernel with **one warp at the block of 64 in production since 10:41:05 MSK** (`jump/develop` `7a0af7b49f`, the restart 10:36:21–10:41:05): a third less GPU time at those sizes, bitwise the same output, the whole usual set green on it, the prefill's TTFT within the lanes' spread (the bound is −0.6 %: the stages overlap) ([`runs/marlin-canonical-block64-warps1-20261206.txt`](runs/marlin-canonical-block64-warps1-20261206.txt)); prod tag `prod-mtp4-ngram-jump-f8d35134-marlin-order-hc-sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-qwen4-parser-tool-key-spellings-nonstream-text-hc-triton-marlin-all-lengths-warps1-block64-20261206`; CT 101's memory limit raised 72 → 78 GiB live at 09:56 MSK and the probes' question caps raised (900/400 → 2,000/1,000 tokens), and the "used server" of that night replayed and taken
 apart — its engine half the evicted PLE table, a cached long turn 70 %
 tokenization, the memory limit not it; offers 7 (a prefix tokenization
-cache) and 8 open — on the user's «Делай все что написал» ([`runs/followup-20261206.txt`](runs/followup-20261206.txt); [`runs/marlin-canonical-all-lengths-20261206.txt`](runs/marlin-canonical-all-lengths-20261206.txt)) |
+cache) and 8 open — on the user's «Делай все что написал» ([`runs/followup-20261206.txt`](runs/followup-20261206.txt); [`runs/marlin-canonical-all-lengths-20261206.txt`](runs/marlin-canonical-all-lengths-20261206.txt)); later that day, on «Делаем вариант A … и делаем пункты 7 и 8»: **the PLE table made unevictable and CT 101 back at 72 GiB** (`ple-lock.service` since 13:23:49 MSK — the table was plain page cache and the first thing reclaim took at the limit; filled to its limit twice by hand, the container kept 100 % of it; [`runs/ple-lock-20261206.txt`](runs/ple-lock-20261206.txt)) and **the prefix tokenization cache in production since 15:03:30 MSK** (`jump/develop` `a2184930ac`: the API process had tokenized a growing conversation's whole history again on every turn — a cached 77k-token turn 159.6 → 8.6 ms to the headers and 219 → 66 ms to the first token, a conversation growing to 86k tokens 208 → 10 ms; exact by construction and checked per tokenizer, on a schedule in production with a fail-safe, and by its gates; two switches of 218 s; the whole usual set green with one explained line of the parser check, a sampled request; offer 8 closed — the tokenization's "aging" is the hyperthread sibling, 112 ms alone against 220 with it busy; offer 9 prepared and not deployed — a miss's +20 % for its 64 KiB tail; found — the engine's cold and cached runs of one prompt give a different greedy reply on 2 of 5 prompts (offer 12), and the parser check's sampled request fails 0.7 % cached, 2.6 % cold (offer 10); [`runs/prefix-tokenization-cache-20261206.txt`](runs/prefix-tokenization-cache-20261206.txt)); prod tag `prod-mtp4-ngram-jump-f8d35134-prefix-tokenize-cache-ple-mlock-marlin-order-hc-sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-qwen4-parser-tool-key-spellings-nonstream-text-hc-triton-marlin-all-lengths-warps1-block64-20261206` |
 
 Prod tags of this repo (`prod-<lane>-<date>`, annotated) mark what served
 when. The 2026-11-28 production (the rollback stack) has no tag of its own;

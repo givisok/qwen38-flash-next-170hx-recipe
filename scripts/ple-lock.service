@@ -1,0 +1,15 @@
+[Unit]
+Description=Keep the qwen38fn PLE table unevictable (mlock): the kernel never evicts it
+Documentation=file:///root/qwen38fn/tools/ple_lock.py
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /root/qwen38fn/tools/ple_lock.py --hold
+Restart=always
+RestartSec=30
+Nice=10
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

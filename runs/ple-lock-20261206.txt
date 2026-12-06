@@ -1,0 +1,174 @@
+# The PLE table made unevictable (mlock) and CT 101 back at 72 GiB — variant A
+# of the 12-06 follow-up (2026-12-06). On the rig since 13:23:49 MSK
+# (2026-12-06T10:23:49Z); the limit back at 72 GiB at 13:30 MSK. Offer 6 of
+# runs/followup-20261206.txt (the limit of 78 GiB, 09:56 MSK that day) is
+# thereby withdrawn: it was headroom, not the table's need.
+#
+# SUMMARY
+# The user's question: «нужно ли было так увеличивать память для PLE? у нас
+# она не должна вытесняться» — right: raising the limit was my offer 6, a
+# workaround. The cause was that the 47.68 GiB table is plain page cache of
+# 33 shard files: the reader mmaps them and nothing pinned them. On 12-06
+# 13:03 MSK 48.77 of the container's 50.91 GiB of file cache sat on the
+# kernel's INACTIVE file list — the first thing reclaim takes at the limit.
+# The container's unavoidable part is about 63 GiB (the table 47.68 + anon
+# 11.7-13 + kernel and shmem 2.5); everything above is other file pages
+# (2 GiB that afternoon, about 10 GiB on the test night, content not
+# identified). So 78 GiB bought room for those pages, not for the table.
+# Variant A: the table is locked with mlock by ple-lock.service (a systemd
+# unit, enabled at boot), and the limit is 72 GiB again. Proof: the container
+# filled by hand to its limit — at 78 GiB (54 samples) and at 72 GiB (53
+# samples) — the table stayed at 100.0 % with zero memory pressure; the same
+# test without the lock had left 98.4-99.5 %. Speed unchanged: the battery
+# before (78 GiB, unlocked) py 172.5 / rust 224.3 / edit 229.9 / sql 360.1
+# tok/s, after (72 GiB, locked) 171.7 / 224.0 / 229.6 / 355.0; the long
+# cached turn hdr 163.1 → 163.4 ms, ttft 223.3 → 222.6; cold 32k 3.14/3.12 →
+# 3.14/3.13 s. Rollback: `systemctl disable --now ple-lock.service` (the
+# autowarm covers the table again) and `pct set 101 --memory 79872`.
+#
+# 1. What was wrong
+# 2. The lock: tools/ple_lock.py, ple-lock.service
+# 3. The proof: runs/nd/fix/lockchain.sh (repo copy scripts/lockchain.sh)
+# 4. State, rollback, the guard
+# 5. The first restart with the table locked (the switch of offer 7)
+# 6. The node's memory with a dev container
+
+## 1. What was wrong
+
+The table: 33 files `official-fp8-ple-model-*-of-00131.safetensors` of the
+model directory, 47.68 GiB, read by the PLE reader through mmap of the page
+cache. Page cache is reclaimable, and reclaim takes the inactive file list
+first. Nothing of ours moved the table's pages to the active list or pinned
+them; the autowarm (ple-autowarm.service) only reads the pages back when the
+residency drops.
+
+Measured 2026-12-06 13:03 MSK in the container (limit 78 GiB, unlocked):
+anon 11.71, file 50.91, of which inactive_file 48.77 and active_file 0.89
+GiB; unevictable 0.00. After the lock: inactive_file 1.09 GiB — the table
+had left the reclaimable list altogether.
+
+What the container needs: the table 47.68 + the processes' anon 11.7-13
+(the API process about 3.1 GiB, the engine about 1.3 GiB, workers, the
+autowarm) + kernel 1.2 and shmem 1.25 = about 63 GiB. On the test night
+(marlin-canonical-all-lengths, §15-17) the container held 71.2 GiB at the
+72 GiB limit: about 10 GiB were other file pages, read by the tests
+(weight shards read by a tool, logs, libraries) — and the table paid.
+
+## 2. The lock: tools/ple_lock.py, ple-lock.service
+
+tools/ple_lock.py (repo copy scripts/ple_lock.py; stdlib only):
+  ple_lock.py            status only (exit 0 when held)
+  ple_lock.py --hold     the daemon: warm what is missing, lock, keep, guard
+  ple_lock.py --once     warm + lock + report + release (a test of the path)
+  ple_lock.py --unlock   the systemd unit stopped
+
+How: one PROT_READ MAP_SHARED mapping per file held by the process — a lock
+lives as long as a locked mapping does. Pages not resident are read first in
+64 MiB chunks through the read path (os.pread: full read-ahead, the speed of
+`ple_resident.py --warm`), then mlocked (libc.mlock through ctypes; Python's
+mmap has no mlock). With the table resident the lock takes 4.2 s. Nothing is
+written; the server is not touched; memlock is unlimited in the container
+(`lxc.prlimit.memlock`) and its root may lock without CAP_IPC_LOCK — tested.
+
+The daemon re-checks every 30 s: a file's (device, inode, size) changed →
+relock; anon above the guard line → release, 2 GiB below → take it again.
+Status: runs/nd/ple-lock.status (`state=locked pid=… since=… locked_gib=…
+anon=… anon_max=… unevictable=… limit=…`); log runs/ple-lock.log.
+
+/etc/systemd/system/ple-lock.service (repo copy scripts/ple-lock.service):
+`ExecStart=/usr/bin/python3 /root/qwen38fn/tools/ple_lock.py --hold`,
+`Restart=always`, `RestartSec=30`, `Nice=10`, `After=local-fs.target`,
+`WantedBy=multi-user.target`. Started 2026-12-06T10:23:44Z; enabled.
+
+## 3. The proof: runs/nd/fix/lockchain.sh
+
+Status runs/nd/lockchain.status (LOCKCHAIN1 DONE, LOCKCHAIN2 DONE), log
+runs/nd/logs/lockchain.log. All on one boot of vllm-jump-test:f8d35134 +
+jump/develop 7a0af7b49f (started 07:36:24Z), the table at 100 % throughout.
+
+Part 1, limit 78 GiB (10:20-10:29Z):
+  before, unlocked: battery py 172.5 / rust 224.3 / edit 229.9 / sql 360.1
+    tok/s, N=6 677, cold 32k TTFT 3.14 / 3.12 s, byte-identical True; sd_bench
+    N=8 940.6 / 825.1 / 1396.1 tok/s; probe: long 76,817 tokens hdr 163.1
+    (min 143.4) ttft 223.3 ms; /tokenize of it 153.1 ms.
+  L1: the service started; locked 47.68 GiB in 4.2 s at 10:23:49Z (read
+    0.00 GiB of what was missing); anon_max 23.85 GiB at that limit.
+  L2: memfill.sh — 20 weight shards read into the page cache until MemFree
+    0.1 GiB (334 s, 517 probes): 54 samples, least residency 100.0 %, least
+    unevictable 47.68 GiB; PSI memory some/full avg10 0.00/0.00; HTTP 200.
+    The cached turns at the limit: long hdr 163.6 / 172.1 ms, ttft 225.0 /
+    232.2 (two probes).
+Part 2, limit 72 GiB (from 10:30:43Z; `pct set 101 --memory 73728` on the
+live container):
+  L3: the lock stayed through the change; anon_max 17.71 GiB.
+  L4: memfill.sh at 72 GiB: 53 samples, least residency 100.0 %, PLE
+    47.68/47.68, PSI 0.00 (without the lock the same test left 98.4-99.5 %).
+  after: battery py 171.7 / rust 224.0 / edit 229.6 / sql 355.0 tok/s, N=6
+    643, cold 32k 3.14 / 3.13 s, byte-identical True; sd_bench N=8 1055.0 /
+    915.4 / 1401.5; probe: long hdr 163.4 ttft 222.6 ms.
+The N=8 lanes move ±10 % between runs on one boot (the usual); everything
+else is inside the lanes' bands.
+
+## 4. State, rollback, the guard
+
+State: limit 72 GiB (memory 73728 in /etc/pve/lxc/101.conf); the table
+unevictable 47.68 GiB; anon 11.7 GiB; anon_max 17.7 GiB; ple-lock.service
+and ple-autowarm.service active and enabled.
+
+Rollback: `systemctl disable --now ple-lock.service` — the lock ends with
+the process and the autowarm covers the table again; `pct set 101 --memory
+79872` for the old limit.
+
+The guard. With the table locked, memory the processes need beyond (limit −
+table − kernel − shmem) can no longer come out of the table: it would be an
+OOM kill of the server instead of a slower prefill. So the holder watches
+the container's anon pages and releases the whole lock when they pass
+anon_max = MemTotal − table − kernel − shmem − 4 GiB (17.7 GiB at 72; the
+server holds 11.7-13), and takes it again 2 GiB below. An eviction costs
+2.5-2.8 % of the cold prefill until the autowarm; an OOM costs a restart.
+
+Gotchas:
+  - fadvise DONTNEED cannot evict a locked page: for an experiment on a cold
+    table stop the holder first (`systemctl stop ple-lock.service`).
+  - side containers run inside CT 101's cgroup: their memory counts toward
+    the 72 GiB, of which 47.68 are locked — keep them small (about 8-10 GiB
+    are free).
+  - in the container's view /sys/fs/cgroup/memory.max reads `max`; the limit
+    is /proc/meminfo's MemTotal (72.00 GiB).
+  - `pct status` shows the configured limit, not what the kernel holds.
+
+## 5. The first restarts with the table locked (the two switches of offer 7)
+
+Two boots on 2026-12-06 with the lock held, each under the memory watcher
+of runs/nd/fix/ptcchain.sh (repo copy scripts/ptcchain.sh: every 2 s the
+container's memory, the cgroup's events, the pressure, the lock's state;
+123 samples over each switch; runs/nd/logs/ptcchain-memwatch.log):
+
+                            14:51:55-14:55:34 MSK   15:03:29-15:07:07 MSK
+  the switch                       218 s                   218 s
+  HTTP 200 after                    197 s                   197 s
+  the container's memory, max    71.88 GiB               71.88 GiB
+    anon, max                     11.73                   10.39
+    file pages, max               62.98                   63.05
+  MemAvailable, min               10.56                   12.32
+  PSI memory some/full avg10 max  1.44 %                  0.90 %
+  events high / max / oom / kill  0 0 0 0 -> 0 0 0 0     the same
+  the lock                        held, never released    held, never released
+  the table after the warm        47.68/47.68 GiB         47.68/47.68 GiB
+
+What it shows: the weight load streams the model's shards through the page
+cache, the container sat at its limit (71.86-71.88 GiB) for about a minute
+of each boot while the kernel reclaimed what the loader had read, and the
+pressure stayed under 1.5 % - the table kept its 47.68 GiB, the lock was
+never released, and the autowarm after the boot had nothing to read. Two
+boots are two boots: the guard line (anon 17.7 GiB at this limit) was not
+approached (anon max 11.7).
+
+## 6. The node's memory with a dev container
+
+Host 94.19 GiB. Limits: CT 101 72 + CT 102 (hermes) 8 = 80 GiB; a dev
+container of 8 GiB makes 88 — about 6 GiB for the host, whose own use is
+about 1.5 GiB resident. All 36 threads are assigned (CT 101 cpuset 4-35,
+hermes 0-3; hyperthread siblings X ↔ X+18), so the dev container needs cores
+taken from CT 101 — two physical cores, with a speed battery — not shared
+ones: the serving stack is host-bound. Disk: 1.0 TiB free on local-lvm.

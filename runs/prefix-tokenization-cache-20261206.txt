@@ -1,0 +1,679 @@
+# The prefix tokenization cache in the API process: the ids of a
+# conversation's unchanged head are reused and only the new tail is
+# tokenized (fork branch jump/feat/prefix-tokenization-cache 6bee85a205 +
+# 1dbf7a7319, merged --no-ff into jump/develop as 17cfcc4da5 and
+# a2184930ac), in production since 2026-12-06 15:03:30 MSK (2026-12-06T12:03:30Z). Offer 7 of
+# runs/followup-20261206.txt section 3, taken on the user's «Делаем вариант
+# A … и делаем пункты 7 и 8» (2026-12-06); variant A is
+# runs/ple-lock-20261206.txt, offer 8 is section 9 here.
+#
+# SUMMARY
+# Production = vllm-jump-test:f8d35134 + jump/develop a2184930ac in
+# /root/src/vllm-jump/develop-next: 7a0af7b49f plus the branch - three
+# vllm/ files (vllm/renderers/prefix_token_cache.py new, the hook in
+# vllm/renderers/hf.py's tokenize_prompt, five knobs in vllm/envs.py) and
+# its tests. The overlay is 31 files; the launcher passes
+# VLLM_PREFIX_TOKENIZE_CACHE=1 with the self-check at the first 400 hits of
+# a boot and then every 500th. The config is not touched.
+# Why: a growing agent conversation sends its whole history with every turn
+# and the API process tokenized all of it again each time - the larger part
+# of a cached turn's time to the first token: 146 of 206 ms at 77k tokens,
+# 1.9 of 2.5 s at 1M (runs/marlin-canonical-block64-warps1-20261206.txt,
+# section 5).
+# What it gives (the cached-turn probe, 76,817 tokens, the engine has them
+# all): to the headers 159.6 -> 8.6 ms, to the first token 219.3 -> 66.5 ms.
+# A conversation of 86k tokens growing turn by turn: to the headers
+# 208 -> 25 (its last turn resent: 10; it was 208) ms. Offline on the served tokenizer: a 970k-token
+# prompt 3,066 -> 29 ms.
+# Exact: by construction (a fast tokenizer splits on its added tokens) and
+# checked - per tokenizer before the first prompt, in production on a
+# schedule with a fail-safe, and by its gates: 23 tests; offline 283 prompts
+# of 21 conversations, 316 hits, 262 self-checks, 0 differences; on the live
+# server 263 chat requests up to 846k tokens, a miss per conversation, a hit
+# per other turn, the first 400 hits of the boot self-checked, 0 failed.
+# On the fresh boot: the reference logprobs keep their sha (14,843 of 14,843
+# bit-identical), nd_probe identical at 16-6,144 tokens, the parser check
+# 0 FAIL, the battery's solo lanes equal (py 172.4 / rust 224.1 / edit 229.8 against 172.5 / 224.2 / 229.6 tok/s).  The whole usual set on the final
+# tree (15:33-16:28 MSK, 4,081 requests) is green on every gate of the
+# model: needles 18/18, recall 35/0/0 twice, quotations 9/9/9, deep check 0
+# FAIL, deep logprobs identical to the morning's run over 757,666 positions;
+# one line of the parser check to explain - tools_auto failed once on a
+# SAMPLED request (1.1 % search_docs; section 8).
+# Offer 8 is closed: the tokenization does not age. What runs on the
+# hyperthread sibling of the tokenizing thread sets its price - 112 ms
+# alone, 220 with the sibling busy, 125 with a neighbouring core busy; the
+# collector and the heap are not in it (section 9).
+# Found on the way: a miss costs +20 % of its tokenization for its 64 KiB
+# tail (offer 9, section 10: the shorter tail is prepared and gated, not
+# deployed); the engine's cold and cached first-token logprobs differ for
+# some prompts, up to 0.23, the first token the same (section 6) - and
+# measured clean with the same ids, the greedy reply itself differs
+# between the paths on 2 of 5 prompts (offer 12); the parser check
+# samples where it should not (offer 10). The open offers: section 12.
+# Two switches, 218 s each (14:51:55-14:55:34 and 15:03:29-15:07:07 MSK):
+# the first boot of the feature had the cache working but its counters
+# missing from /metrics - vLLM rebuilds its own collectors after the
+# renderer is made and drops every `vllm:` one - fixed by making the
+# counters at their first use; the whole usual set then ran on the final
+# tree. Rollback: runs/nd/run-qwen38fn-jump.prev-7a0af7b49f.sh (the tree
+# 7a0af7b49f), or PREFIX_TOKENIZE_CACHE=0 in the launcher.
+#
+# 1. What a growing conversation cost, and where the time was
+# 2. How the cache works, and why it is exact
+# 3. The branch, the merges, the rollback, the diff
+# 4. The gates before the switch
+# 5. The two switches
+# 6. The live gate
+# 7. The fresh boot: the gates and the speed
+# 8. The whole usual set on the final tree
+# 9. Offer 8: what a full tokenization costs a fresh and a used API process
+# 10. Offer 9: what a miss costs - the shorter tail, prepared, not deployed
+# 11. What to watch; what was learned
+# 12. The offers open after this record
+
+## 1. What a growing conversation cost, and where the time was
+
+The API process renders the chat template to one text and tokenizes it
+whole on every request (vllm/renderers/hf.py, tokenize_prompt ->
+tokenizer(prompt, truncation=True, max_length=..., add_special_tokens=...)),
+on two threads of the renderer's pool at about 0.54M tokens/s. The engine
+needs only the new tokens of a repeated prefix (the KV prefix cache), so
+the API process is the larger part of a cached turn: the long turn of
+ab_batt's ladder (76,817 tokens + a 1,728-token tail) reads 146 ms of
+tokenization and 60 ms of engine.
+
+The baseline of this switch, on the tree 7a0af7b49f (the server of
+07:36:24Z, 7,135 requests behind it), runs/nd/fix/ptcchain.sh base
+(11:32:51-11:38:41Z = 14:32-14:38 MSK):
+  battery: py 172.5 / rust 224.2 / edit 229.6 / sql 355.2 tok/s, N=6 643,
+    cold 32k TTFT 3.11 / 3.12 s, byte-identical True; sd_bench N=8 1037.0 /
+    996.1 / 1422.0 tok/s.
+  the cached-turn probe: tiny (19 tokens) hdr 4.6 ttft 113.1 ms; mid
+    (3,755) hdr 15.5 ttft 125.2; long (76,817) hdr 159.6 (min 142.0) ttft
+    219.3; /tokenize of the long prompt 160.5 ms.
+  a conversation growing turn by turn (chat_turns_probe.py, thinking off,
+    max_tokens 8), the time to the headers of its later turns:
+    plain, 57,950 -> 85,989 tokens: 136.9 -> 204.8 ms; the last turn resent
+      x10 hdr 208.6 / ttft 352.7 ms;
+    tools, 57,490 -> 84,578 tokens: 143.2 -> 209.7 ms; resent x10 hdr 212.3
+      / ttft 388.8 ms.
+    (Two instrument fixes on the way: py-spy was handed an int for --rate;
+    the probe gave a tool call's arguments as an object where the API takes
+    a JSON string, and formatted a missing ttft as a number. Both by hand
+    afterwards, on the same server.)
+
+## 2. How the cache works, and why it is exact
+
+vllm/renderers/prefix_token_cache.py (558 lines). The hook: hf.py's
+tokenize_prompt takes an optional prefix_cache; BaseHfRenderer makes one
+per API process when VLLM_PREFIX_TOKENIZE_CACHE is on and passes it with
+every prompt; with offsets wanted (the ladders that measure tokenization)
+or special-token masks the usual way is taken.
+
+Exact by construction. A transformers fast tokenizer (the `tokenizers`
+library) splits a text on its ADDED tokens first - special or not:
+`<|im_start|>`, `<|im_end|>`, `<tool_call>`, `<think>`, ... - normalizes,
+pre-tokenizes and encodes every piece between them on its own, and puts the
+template's special tokens at the ends. So right after an added token,
+
+    ids(text) == ids(text[:q]) + ids(text[q:])       q = end of an added token
+
+merges never cross a pre-token and a pre-token never crosses a piece. An
+entry is the text up to such a boundary with its ids; a later prompt that
+starts with that text is finished by tokenizing the rest once
+(return_offsets_mapping=True, to learn where the rest's own boundaries
+fell). The prefix check is a string comparison: a conversation whose
+history was edited, or any other text, misses and is tokenized in full -
+today's behaviour, nothing else.
+
+One group per conversation. The next prompt continues the last one only as
+far as the chat template repeats it (the generation prompt of one turn is
+not always the head of the assistant turn in the next: thinking on or off,
+thinking kept or dropped). So a prompt leaves entries at its last MARKS=4
+added-token boundaries over one text and one list of ids; the next prompt
+takes the longest that fits, and the group it leaves replaces the old one.
+A prompt served from a shorter entry keeps only the boundaries inside the
+part it shares with the cached one - beyond it they belong to the other
+text (found by reading the code again before the switch, one test: without
+the rule a fork near the end could take such a boundary for its own).
+
+What would break it, and what refuses the cache for such a tokenizer:
+added tokens with lstrip/rstrip; an added token that starts where another
+starts or inside another and ends after it (the tokenizer takes the
+leftmost match - tokenizers 0.23, checked); a post-processor whose specials
+differ between texts. All of it is checked once per tokenizer, on the
+vocabulary and on about 70 x 70 x 3 boundary probes, before the first
+prompt is served; the served tokenizer qualifies: 33 added tokens, 0 + 0
+special tokens around a sequence.
+
+The self-check in production: the first VLLM_PREFIX_TOKENIZE_CACHE_
+SELFCHECK_FIRST hits of a process and then every SELFCHECK_EVERYth are
+tokenized again in full and compared; on a difference the cache turns
+itself off (ERROR in the log), the full ids are used for that request and
+every next one. Any exception inside the cache does the same. No request
+fails because of it. Caps: VLLM_PREFIX_TOKENIZE_CACHE_MAX_TOKENS (4M) and
+_MAX_CHARS (32M); the least recently used conversation goes first. About
+40 bytes a token: 72 MiB of Python objects at 1.69M tokens (measured in
+the offline gate). Prompts under 4096 characters never come to it.
+What a miss costs beyond the full tokenization: one more encoding of the
+prompt's last WINDOW = 64 KiB, for the offsets of its boundaries - about
+20 % of the tokenization of an 86k-token prompt (+42 ms). The entries it
+leaves are the last four boundaries inside that window. Section 10 has
+the shorter tail, prepared and not deployed.
+
+Counters on /metrics: vllm:prefix_tokenize_cache_{hits,misses,
+tokens_reused,selfchecks,selfcheck_failures,evictions}_total, and an INFO
+line every 300 s under traffic. The counters are made at their first use,
+not with the cache - see section 5.
+
+## 3. The branch, the merges, the rollback, the diff
+
+Branch jump/feat/prefix-tokenization-cache in the fork repo
+(/root/src/vllm-jump/feat-prefix-tok), from 7a0af7b49f:
+  6bee85a205  the feature: vllm/renderers/prefix_token_cache.py (new),
+    vllm/renderers/hf.py (+28/-2), vllm/envs.py (+26),
+    tests/renderers/test_prefix_token_cache.py (new)
+  1dbf7a7319  the counters at their first use (one test more)
+Merged --no-ff into jump/develop as 17cfcc4da5 (14:51:51 MSK) and
+a2184930ac (15:03:25 MSK), by the chain itself, seconds before each stop:
+the running container binds the files of develop-next by path, and the
+processes have their modules imported, so the tree may change under a
+running server - it is only the next boot that sees it.
+Rollback: the tree 7a0af7b49f in the worktree
+/root/src/vllm-jump/prev-7a0af7b49f and a copy of the launcher whose one
+differing line points at it, runs/nd/run-qwen38fn-jump.prev-7a0af7b49f.sh:
+    cd /root/qwen38fn && setsid nohup bash runs/jump-next/scripts/switch-to.sh runs/nd/run-qwen38fn-jump.prev-7a0af7b49f.sh run-qwen38fn-jump.sh >/dev/null 2>&1 </dev/null &
+Not exercised (both switches went through). The cache alone, without a
+tree change: PREFIX_TOKENIZE_CACHE=0 ./run-qwen38fn-jump.sh (one restart).
+The launcher lives twice on the rig - /root/qwen38fn/run-qwen38fn-jump.sh
+(the one switch-to.sh was given) and runs/jump-next/scripts/
+run-qwen38fn-jump.sh (the one the repo copy mirrors); both carry the knob
+now, and they should stay the same file.
+The fork's published diff, regenerated for a2184930ac:
+`git -C /root/src/vllm-jump/develop-next diff f8d3513405 HEAD` -
+patches/jump-increment-20261206.diff, 58 files, +7,059/-168 (was 55,
++5,819). Verified on the rig: on a pristine f8d3513405 `git apply --check`
+passes, and after applying, the tree's diff against the base is identical
+to the published one line for line (8,383 lines without the index lines),
+blob for blob for every modified and added file; no key and no private
+address in it.
+
+## 4. The gates before the switch
+
+Tests: tests/renderers/test_prefix_token_cache.py, offline tokenizers
+built with `tokenizers` (BPE, the Qwen pre-tokenizer, optional template
+specials, optional stripping and overlapping added tokens): conversations
+against the full tokenization, forks, the template's specials, truncation
+and other options, short prompts, a text ending on an added token, the
+self-check turning the cache off, the self-check schedule, the eviction's
+books, parallel requests, fuzz chains, what a group holds, the fork near
+the end, refusals, the library's leftmost match, a disabled cache, threads,
+the counters at first use; and three through vLLM itself (tokenize_prompt
+takes the cache; the renderer makes one only when asked; the renderer's
+sync and async paths serve from it). 23 pass in the test image (35 s).
+Development copies: /home/givis/Projects/vllm/prefix-tok-cache-20261206
+(the same module and tests, a venv with tokenizers 0.23.3 and transformers
+5.25.1, stubs for vllm; 20 pass there without vLLM). The rewrite of the
+storage (from four entries with a text each to one group) was caught by
+the tests three times: a twin left in the books, a forget-while-iterating,
+a pop before the accounting - and the fork case by reading.
+
+The gate on the served tokenizer and template (scripts/ptc_gate.py,
+scripts/ptc_shapes.py; a side container, the test image, the fork tree as
+/work, the tokenizer files at /extra/model; every hit checks itself):
+  the tokenizer: TokenizerPoolCachedQwen2Tokenizer, 33 added tokens,
+    0 + 0 special tokens around a sequence.
+  21 conversations - prose with thinking kept or dropped at two efforts
+    (4 variants x 3), tool calls (4: declared tools, calls with arguments,
+    results of many tokens), one of about 77k tokens, one of about 970k
+    (with --big) - 283 prompts: hits 316, misses 21, tokens reused
+    17,185,302, self-checks 262, 0 differences; evictions 0; the cache
+    then: 21 groups, 1,691,394 tokens, 9,274,645 characters, about 72 MiB.
+  the time, the last prompt of a shape, the best of three:
+        tokens      full tokenization     from the cache
+        35-48k          99-160 ms               1 ms
+        55,520            160                    1
+        970,216         3,066                   34
+  Run three times on 2026-12-06 (the last on the final commit), PASS each.
+  It writes live-ref.json (with tree_run.sh's EXTRA_RW): the rendered text
+  and the ids of five prompts, made outside of the server, for the live
+  gate's model check.
+
+## 5. The two switches
+
+Switch 1, runs/nd/fix/ptcchain.sh switch (14:51:27-14:56:10 MSK): the
+preconditions, the idle gate, the merge (17cfcc4da5; overlay 31 files; the
+merge brings vllm/envs.py, vllm/renderers/hf.py,
+vllm/renderers/prefix_token_cache.py), the memory watcher, switch-to.sh
+with the fallback - PREFLIGHT ok, HTTP 200 after 197 s, SWITCHED in 218 s
+(14:51:55-14:55:34), the warm nothing to read (47.68/47.68), the
+container started 11:51:57Z with 36 binds, the API process's line
+"Prefix tokenization cache is on: 33 added tokens, 0 + 0 special tokens
+around a sequence, up to 4000000 tokens / 32000000 characters". Memory
+over the boot: runs/ple-lock-20261206.txt section 5.
+  The live gate at once said "no cache counters at /metrics: the cache did
+not start" - wrong in its verdict, right in its reading: the log line said
+on, /metrics had nothing of vllm:prefix_tokenize_cache_*. The cache's
+counters were made with the cache, in the renderer - and
+vllm/v1/metrics/loggers.py's PrometheusStatLogger.__init__ calls
+unregister_vllm_metrics() (every collector whose name starts with `vllm:`
+is dropped from the registry), in the API process, when AsyncLLM makes its
+StatLoggerManager - after the renderer. So the counters had been
+unregistered seconds after they were made. In a side container there is no
+stat logger, which is why the offline gate saw them. Fixed in
+1dbf7a7319: the counters are made at their first use (the first hit or
+miss, after startup); the live gate expects them from the first request on;
+one test. The after part of the chain, three minutes in, was stopped.
+Switch 2 (15:02:59-15:07:43 MSK): 23 tests in the test image, the same
+path - a2184930ac, HTTP 200 after 197 s, SWITCHED in 218 s
+(15:03:29-15:07:07), the container started 12:03:30Z, 36 binds, the same
+line at 12:04:13Z. Downtime of the day for this: 2 x 218 s.
+  The first run of the live gate on this boot (15:07-15:12 MSK) then fell
+over its own data: the tool-call conversations got HTTP 400 - on the wire
+a tool call's arguments are a JSON string; the objects I hand the template
+in the offline gate are what the server hands it after parsing. Fixed in
+the live gate (wire()), the conversations given another seed so that they
+are new to the server, the chain's after part started again at 15:14:58
+MSK.
+
+## 6. The live gate (scripts/ptc_live.py, 15:15:23-15:19:48 MSK)
+
+263 chat requests in 18 conversations (with --big: the million-token
+conversation's last three prompts, 845,825-971,778 tokens; seed 7),
+thinking on and off, tools declared, every prefix a request can end with,
+turn by turn as an agent sends them - then all of them once more.
+  pass 1: 263 requests, 8,508,632 prompt tokens, 181 s; the cache: hits
+    245, misses 18, self-checks 147 (0 failed), tokens reused 6,823,504;
+    the slowest request 50.0 s (the cold 845,825-token prompt).
+  pass 2: 263 requests, 83 s; hits 245, misses 18, evictions 18 (the
+    seed-5 groups of the stopped run went), tokens reused 6,823,504.
+  A miss per conversation and pass, a hit per other turn - as designed: a
+  pass starts again at the conversation's first prompt, and its later turns
+  have replaced what that prompt left. (The gate's first wording expected a
+  miss per conversation only, and so printed FAIL at 36 against 18; the
+  wording is fixed, the numbers are the design's.)
+  The counters over the boot after it: hits 785, misses 72, self-checks
+  400, self-check failures 0, evictions 18.
+  The gate's model check (the rendered text tokenized by the server against
+  the ids made outside of it, through /v1/completions) did not run in the
+  chain - the reference file was one directory off (EXTRA_RW writes beside
+  the script; the gate looked in the script's directory). By hand after
+  the chain:
+  16:38-16:43 MSK, seed 11: the cache part as before (263 requests, hits 245
+    and misses 18 in each pass, 0 failed self-checks); the model check
+    FAILED on one of five prompts - prose v2 c1 (47,876 tokens): the first
+    token the same, one of the top-5 logprobs 0.127 apart - and was
+    identical on the other four, the million-token one included.
+  Why (scripts/ptc_model_check.py, 16:49 MSK): the check had put the text's
+    request - a cold prefill - against the ids' request - a cached one.
+    The ids are not in question: /tokenize of the five texts on the server
+    gives the ids made outside, list for list (as a hit of the cache in
+    that probe, as a miss in the next run); and with both requests on the
+    engine's cached path the text and the ids give the same first token and
+    the same top-5 logprobs, bit for bit, on all five. It is the engine: a
+    cold prefill and a cached one are not one computation - a cached prompt
+    resumes from the state at the last block boundary - so with ids the
+    same by construction (six fresh copies of three prompts) the cold and
+    the cached first-token logprobs were identical four times and differed
+    twice, by up to 0.23, the first token the same each time. Three of
+    eleven prompts over both probes. Not of today's change: the branch
+    touches three files of the API process and none of the engine. What it
+    means: a greedy reply can differ between a cold and a cached run of one
+    prompt where its top two are within that of each other; here the first
+    token was the same in all eleven. An open point of the engine, to
+    measure on its own - how far into a reply the difference goes, and
+    whether the recall gates' "resume" answers already are that.
+  The gate's check is rewritten accordingly (scripts/ptc_live.py): the ids
+    by /tokenize against the outside ones, list for list; the text and the
+    ids through the model, both on the cached path; the cold against the
+    cached printed as information, not a gate.
+  16:51-16:56 MSK, seed 13: PTC LIVE PASS - 263 requests in 176 s and 82 s,
+    hits 245 / misses 18 / self-checks 1 (0 failed) in each pass, evictions
+    17 + 5; the ids equal to the outside ones as misses, list for list;
+    through the model identical on all five.
+  The engine's two paths, measured clean (scripts/ptc_cold_cached.py,
+  17:28-17:32 MSK; the same ids on both - the cold path is the same request
+  with another `cache_salt`, which changes the first block's hash and
+  nothing else; temperature 0, the top-5 logprobs of every position of a
+  48-token reply):
+    each path is true to itself: the cached path twice - identical to the
+    last logprob; the cold path with three different salts - identical;
+    cold against cached: identical on prose v0 c0 (42,421 tokens), tools c0
+    (52,190) and 77k (55,520); NOT the same on prose v2 c1 (47,876) - the
+    first token's top-5 differ by up to 0.127, then 48 of 48 positions,
+    the largest difference 0.763 - and on the million-token prompt: up to
+    0.647 at the first token, 15 of 15 positions (the reply ends there),
+    0.116 at the most.
+    the million-token prompt adds a distinction: its un-salted runs - the
+    first a cold prefill of 56 s, the second on the cached blocks - were
+    identical to each other, and the salted cold one differed from both.
+    So it is not "cached against cold" as such: the salt changes no token
+    and no length. What differs is most likely whether the hybrid state is
+    taken from a stored snapshot at a block boundary or computed in the
+    one pass - an un-salted request may find such a snapshot of an earlier
+    run of its prompt even where usage says that no token was cached -
+    that is a reading, not a measurement.
+  Under sampling the two paths give a prompt different odds: the parser
+  check's tools request, the same ids (section 8): 4 of 600 off the
+  criterion on the cached path, 11 of 420 on the cold one.
+  What it means for the rig: a lone greedy reply is reproducible for one
+  cache state, not across cache states - the fresh-boot A/B's "cold ==
+  cold2" compared like with like. The quality gates pass on both paths
+  (the usual set's turns run cached, its logprob references cold). Which
+  path is nearer the model is not known: offer 12.
+
+## 7. The fresh boot: the gates and the speed
+
+On a2184930ac, from 15:14:58 MSK (runs/nd/fix/ptcchain.sh after):
+  the reference prompt's logprobs: sha256 882fad510bc0d6c3 - the reference's
+    (runs/nd/marlin-all.ref.json); 14,843 of 14,843 positions: the same
+    top-1 token, bit-identical logprobs, 0 differ.
+  nd_probe (shape, length): identical at 16-6,144 tokens, 0 differ.
+  the parser check (sw-parser.sh): 0 FAIL.
+  the cached-turn probe: tiny hdr 4.8-5.0 ms; mid hdr 4.9-5.7 (was 15.5);
+    long (76,817 tokens) hdr 8.6 / 8.7 ms (was 159.6), ttft 66.5 / 67.5
+    (was 219.3) - the turn 239.8 -> 87.0 ms; /tokenize of the long prompt
+    143.7 / 163.0 / 150.9 ms (a full tokenization, as before).
+  the battery: py 172.4 / rust 224.1 / edit 229.8 / sql 366.5 tok/s (before: 172.5 / 224.2 / 229.6 / 355.2), N=6 657 (643), acceptance 65.3 % (62.0), cold 32k TTFT 3.20 / 3.13 s (3.11 / 3.12), byte-identical True; sd_bench N=1 242.6 / 181.9 / 286.4 (243.3 / 183.0 / 283.9), N=4 519.0 / 617.1 / 930.3 (562.9 / 714.5 / 450.2), N=8 1021.7 / 907.1 / 1389.5 tok/s (1037.0 / 996.1 / 1422.0; on the old boot alone that day the N=8 lanes read 825-1,055 / 825-996 / 1,389-1,422).
+  a conversation growing turn by turn (chat_turns_probe.py):
+    plain, 85,989 tokens: the growing turns' time to the headers 24.6-25.7 ms
+      (was 136.9-204.8); the last turn resent x10 hdr 10.2 ms (was 208.6),
+      ttft 151.7 (was 352.7); B resent x5 hdr 9.9 (was 206.6).
+    tools, 84,578 tokens: the growing turns 24.5-27.7 ms (was 143.2-209.7);
+      resent x10 hdr 12.3 (was 212.3), ttft 185.6 (was 388.8); B resent x5
+      hdr 12.2 (was 209.5).
+    B, C, D - conversations new to the server, the misses: hdr 248.8 /
+      244.8 ms (was 206.4 / 211.3): +20 %. A miss encodes the last 64 KiB of
+      the prompt once more, to learn where its boundaries fall among the
+      tokens (offer 9, section 10). Their ttft (4.87 s: the whole prompt is
+      prefilled) did not move.
+  the cached-turn probe once more (fresh-used): long hdr 8.7 ms, ttft
+    67.9 ms; /tokenize 146.0 ms.
+  tokage on the fresh process: the API process 24 minutes old, 1,808 requests behind it - a full tokenization 163.5 ms of CPU per call (n 40; py-spy had stopped at once with UNW_EBADREG, so the pass was clean), the same prompt without its changing first line 136.2 ms. Section 9.
+  after the whole usual set (section 8), the same probes on the used
+  process - 83 minutes old, 4,081 requests behind it:
+    the cached-turn probe (end-used): tiny hdr 5.2 ttft 110.8; mid hdr 5.5
+    ttft 114.4; long hdr 8.8 ms, ttft 67.4; /tokenize 154.4 ms.
+    the battery: py 171.2 / rust 223.2 / edit 229.2 / sql 354.3 tok/s,
+    acceptance 66.7 %, N=6 740, cold 32k 3.13 / 3.12 s, byte-identical True;
+    sd_bench N=1 243.3 / 183.1 / 284.0, N=4 560.0 / 564.5 / 724.0, N=8
+    970.7 / 989.8 / 1650.2 tok/s.
+    a conversation growing turn by turn (end): plain, 86k tokens - the
+    growing turns hdr 25.6-28.8 ms (ttft 704-857: each turn's new 5k tokens
+    are prefilled), the last turn resent x10 hdr 10.1 / ttft 159.0 ms, a
+    new one x5 hdr 10.1 / 153.6; tools, 84.6k - growing 27.3-29.8, resent
+    hdr 12.4 / ttft 186.4, new x5 12.4 / 189.5. The misses (three
+    conversations new to the server): hdr 252-264 ms - 206-211 before the
+    cache: +22-27 %, the 64 KiB of section 10 on the used process too.
+    tokage on the used process: 184.5 ms of CPU a call with another first
+    line, 151.5 with the same prompt. Section 9.
+  the cache over the boot at the chain's end (16:35 MSK): hits 1,211,
+  misses 524, 41.5M tokens reused, self-checks 401, failures 0, evictions
+  258; the lock held throughout (anon 11.9 GiB against the line at 17.8).
+
+## 8. The whole usual set on the final tree
+
+runs/nd/fix/fullchain.sh ptc, 12:33:02-13:28:56Z = 15:33-16:28 MSK, on the
+server of 12:03:30Z, idle before it (load 0, 1,871 requests finished on the
+boot), PLE 47.68/47.68 from start to end, 4,081 requests, HTTP 200, nothing
+in the log at its end. The same set ran the night before on the tree without
+the cache, 7a0af7b49f (runs/marlin-canonical-block64-warps1-20261206.txt).
+
+A, quality (1,946 s, 647 requests):
+  needle_1m: 18 of 18 (six stations x three rounds), the control's negative
+    answer right; the cold million-token prompt TTFT 58.4 s. Its 17 turns on
+    the cached document 2.5-2.8 s - as before the cache, and by the design:
+    the probe asks another question at the end of the same document every
+    round, the change lies inside the last message, before the generation
+    prompt's boundaries, so no entry fits and the prompt is tokenized in
+    full. (An agent's next turn appends after the generation prompt and
+    does fit: the next lines.)
+  a conversation growing turn by turn (ptc-arm-turns; first message 40k
+    tokens, replies up to 600): turn 1, 59,248 tokens - a miss - hdr 113 ms,
+    ttft 3.42 s; turns 2-6, 60,556-69,363 tokens: hdr 28 / 18 / 18 / 19 / 18
+    ms, ttft 335 / 408 / 399 / 413 / 415 ms (each turn's new 1,300-2,400
+    tokens prefilled).
+  recall: codes resume 35/0/0 and cold 35/0/0 (right / hallucinated /
+    missed), FIRST/LAST 6/6 and 6/6, exact sentence quotations 9 / 9 / 9 of
+    9, summary overlap resume-cold 0.550 against cold-cold2 1.000.
+  sd_bench N=8: code 1012.3 / prose 902.5 / structured 1651.5 tok/s, three
+    passes out of three each.
+  the deep check: 0 FAIL (the tools, /v1/messages, the n-gram copy at 2.24x
+    free text, depth 64k / 262k / 1.04M: TTFT 3.68 / 13.65 / 60.33 s, decode
+    154 / 137 / 135 tok/s, the prefix cache's turnaround).
+  deep logprobs - ru 16,307, prose 68,093, code 673,266 positions - those of
+    the morning's run on the tree before the cache (another boot): 0 differ;
+    and the code corpus twice in this run: 0 differ.
+B, speed (360 s, 449 requests): py 172.2 / rust 224.7 / edit 230.1 / sql
+  355.6 tok/s, acceptance 64.4 %, N=6 744 tok/s, cold 32k TTFT 3.14 / 3.12 s,
+  byte-identical True; sd_bench N=1 243.7 / 183.2 / 286.0, N=4 580.5 / 467.5
+  / 725.2, N=8 997.7 / 908.3 / 1388.3 tok/s. The morning, before the cache:
+  172.5 / 224.2 / 229.6 / 355.2, N=6 643, 3.11 / 3.12 s; N=1 243.3 / 183.0 /
+  283.9, N=4 562.9 / 714.5 / 450.2, N=8 1037.0 / 996.1 / 1422.0 (over that
+  boot's runs the N=8 lanes read 825-1,055 / 825-996 / 1,389-1,422).
+C, conversation (713 s, 519 requests): six lone sd_bench runs 243.1-244.9 /
+  182.6-183.6 / 284.6-287.4 tok/s, 51.5-53.1 steps/s, 19.4 ms a step at the
+  most; nd_probe 0 of 862 differ; four greedy tasks; needle_1m once more 18
+  of 18 with its control; the battery acceptance 63.4 %, N=6 653 tok/s, cold
+  TTFT 3.14 / 3.15 s.
+D: nd_probe identical everywhere (sixty identical prompts: one distinct
+  result); the reference prompt's logprobs sha256 882fad510bc0d6c3 - the
+  reference's; verify16 (sixteen parallel turns of 900 tokens): 901.7 tok/s
+  over 14.2 s; the cold prefill 8k 1.20 / 1.16 s, 32k 3.17 / 3.17 s, 64k
+  5.94 s.
+  The parser check (16:26 MSK): 1 FAIL - tools_auto: "auto, non-stream:
+  HTTP 200, finish tool_calls, 1 call(s), content 51 chars:
+  search_docs({"query": "Paris weather current"}) -> FAIL" - after seven
+  runs of the check on 12-05 and 12-06 that all answered get_weather; its
+  other lines PASS (the fixed bodies through the live parser; 120
+  hermes-style answers, all parsed). The wrapper exits 0 whatever the
+  check says, so the chain did not stop: read its last "over:" line.
+  Not production and not the cache: the request carries no temperature, so
+  it is sampled at the server's default, and its prompt is a few hundred
+  tokens - under the cache's 4,096 characters. Measured after the chain.
+  scripts/tools_auto_rate.py (16:36 MSK): the same request 180 times - 178
+  one get_weather call naming Paris (the check's criterion), 2 search_docs
+  with a line of text beside the call (1.1 %); at temperature 0, 10 of 10
+  get_weather. The check once more by hand (17:14 MSK): 1 FAIL again, and
+  another kind of sample - finish stop, no call, 110 chars of text (the
+  check keeps the length, not the text). Two failures in two runs against
+  one in a hundred measured, so the request was sampled on both paths of
+  the engine with the same token ids (scripts/tools_auto_cold_cached.py:
+  the cold path made with another `cache_salt` a time - 0 of 120 found
+  their blocks cached, 120 of 120 did without): cached 119 get_weather / 1
+  search_docs, cold 118 / 2, a text answer without a call on neither path;
+  300 more of each (17:26 MSK): cached 299 get_weather / 0 search_docs / 1
+  text answer; cold 291 / 7 / 2 - over the day 600 on the cached path, 4
+  without the criterion (0.7 %), and 420 cold, 11 (2.6 %). The engine's
+  two paths give this prompt different odds under sampling - the cold one
+  nearly four times as often off the criterion (section 6, and
+  scripts/ptc_cold_cached.py). (A first form of that probe changed the question's text
+  instead of salting the cache, and the model asked back for a
+  clarification in 6 of 80 - the text's doing.) The check's flaw: it asks
+  a sampled question and wants one particular answer; it should ask at
+  temperature 0, as its next section does (offer 10).
+  Beside it, the model's sampling with thinking off: 3 of the 180 calls
+  carried doubled keys ({"city": "Paris", "city_": "Paris", "unit":
+  "celsius", "unit_": "celsius"}) - a client that validates arguments
+  strictly would refuse those; at temperature 0 none of 10. Not in the
+  records before; whether it is new, nothing on the rig can say - the tree
+  before is not running, and a sampled request cannot tell.
+
+What the set says about the cache: the solo lanes and the cold prefill are
+the morning's - the cache is not on their path; a turn that grows a
+conversation is 18-28 ms to the headers inside the set as outside it; the
+model gives what it gave on the tree before (the deep logprobs); no request
+failed.
+
+## 9. Offer 8: what a full tokenization costs a fresh and a used API process
+
+The question (runs/followup-20261206.txt, section 3): the same full
+tokenization of a 77k-token prompt cost an API process that had served a
+few thousand requests 17-26 % more CPU than a fresh one - the long turn 210
+against 145-152 ms to the headers - and why.
+
+What a /tokenize call of tokage's prompt is (scripts/tokprobe_side.py, a
+side container on the production tree; scripts/tokage_spy.py, py-spy's
+Python frames over the living process - `--native` fails on the rig): the
+prompt (ab_batt's ladder text, 76,806 tokens) has no added token at all, so
+the prefix tokenization cache keeps nothing of it - both of tokage's passes
+are plain full tokenizations, on any tree. In the API process one call is
+135-140 ms in the tokenizer and about 9 ms in the answer's JSON, and its
+CPU time equals its wall time (0.97-0.98): the thread is on a core all
+along.
+
+The readings, the same call, one process:
+  the fresh process (12:31Z, 24 minutes old, 1,808 requests): 163.5 ms of
+    CPU a call with another first line, 136.2 with the same prompt;
+  after the usual set (13:29Z, 83 minutes, 4,081 requests): 184.5 and
+    151.5 - the 11-13 % that looked like aging;
+  by hand (13:57Z, 110 minutes): 152.0 and 146.5.
+Not monotonic, and as large between two passes of one process as between a
+fresh and a used one.
+
+The garbage collector and the size of the heap are not in it
+(scripts/tokage_side.py: a side container, the served tokenizer, the same
+prompt): the tokenization 156-160 ms a call in every state - the fresh
+process, the collector off, one and five million live lists kept (5.76
+million tracked objects: a used server's heap in number), gc.freeze(), the
+generation-0 threshold at 100,000 - with 0.00 ms of collector time and no
+collection in any pass; the answer's JSON 56 ms throughout. One pass of
+that fresh, small-heap process read 199 ms (+25 %).
+
+It is the hyperthread sibling (scripts/smt_side.py, scripts/smt_side.sh:
+the same tokenization by the served tokenizer, pinned to one CPU inside a
+side container, twice):
+                                   the thread's own time a call
+    the sibling idle                     110-112 ms
+    a busy loop on the sibling           216-220 ms   (+96 %)
+    a busy loop on a neighbouring core   125-128 ms   (+13 %)
+The thread is on its core the whole time either way - which is why its CPU
+time grew with its wall time in the API process - but with the sibling
+busy it has about half a core. Whatever the scheduler puts on the sibling
+of the tokenizing thread - other threads of the API process, the engine's,
+a client, a probe, a side container - sets the price of a tokenization
+between those two. That is the night's 17-26 % and today's 11-13 %: not
+aging. (The night's refutation, "the siblings idle, 3,600 MHz all day",
+was read outside the tokenizations themselves.)
+
+What it is worth now. With the cache in production a full tokenization
+happens on a conversation's first request and on a changed head. A miss
+costs 210-225 ms of tokenization at 86k tokens, of which 10-30 % can be
+the sibling. Offer 11: keep the tokenizing threads off busy siblings - the
+four CPUs 18-21 of CT 101 have theirs in CT 102 - and measure; the bound is
+a few per cent of a miss and next to nothing of a hit (8.6 ms to the
+headers, under a millisecond of it the tokenizer). The same mechanism sits
+under every host-bound lane of this rig (the step preparation on every
+stage), so a CPU placement of the server's processes is a larger piece of
+work than an afternoon, and a line of the speed lanes' spread (N=8 reads
+825-1,055 on one boot) may be it too.
+
+The instruments: scripts/tokage.py (the passes), scripts/tokage_spy.py
+(their profile), scripts/make_tokage_prompt.py (tokage's prompt to a
+file), scripts/tokprobe_side.py (the parts of a call), scripts/
+tokage_side.py (the collector and the heap), scripts/smt_side.py and
+smt_side.sh (the sibling); their lines in runs/nd/ptcchain.status and
+runs/nd/logs/tokage-*, tokprobe-*, tokage-side*, smt-*.
+
+## 10. Offer 9: what a miss costs - the shorter tail, prepared, not deployed
+
+What a miss costs on the production tree: the cache encodes the prompt's
+last 64 KiB once more, for the offsets of its boundaries. Three
+conversations new to the server, 84-86k tokens: to the headers 206.4 / 211.3
+-> 248.8 / 244.8 ms on the fresh process (section 7), 252-264 ms on the used
+one (section 7); the offline gate's last section on the production tree says
+the same: 55,520 tokens 164 -> 199 ms (+21 %), 47,876 tokens 159 -> 177
+(+11 %), 970,216 tokens 3,107 -> 3,104 - nothing against a million. A
+conversation's first request pays it, and so does anything with a changed
+head; a miss's TTFT (the whole prompt prefilled: 4.87 s) does not move.
+
+The change (jump/feat/prefix-tokenization-cache 40276fac5f, on the branch -
+not merged, not deployed; the module +21/-8, its tests +63/-2):
+  MISS_TAIL = 8 KiB. On a miss the tail starts at the first edge of an
+  added token inside the last 8 KiB of the prompt - the end of the prompt
+  is encoded once more, not its last 64 KiB. Where no added token is that
+  near the end (not a chat prompt), where it always did: at the end of the
+  first one of the last 64 KiB.
+  The entries are of the same kind - the last four boundaries - but a miss
+  leaves those inside its tail now: for a chat prompt the generation
+  prompt's and, when the last message is shorter than the tail, the
+  boundaries before it. A boundary further back is not an entry of that
+  prompt: a fork before the tail - an edited last message of more than 8
+  KiB - is tokenized in full, as without the cache. The next turn of a
+  conversation, which appends after the generation prompt, finds its entry
+  as before.
+Gates (runs/nd/fix/ptc9.sh, repo copy scripts/ptc9.sh; 17:03-17:10 MSK):
+  24 tests in the image - one new: the first prompt's extra encoding is at
+  most 8 KiB, a hit encodes only the new turn, the far case as in
+  production, a prompt without an added token near its end leaves nothing;
+  with the 64 KiB window as the tail the test fails.
+  the offline gate PASS on the served tokenizer: 283 prompts, 316 hits, 21
+  misses, 262 self-checks, 0 differences - the counts of the production
+  tree - and a miss at the price of the full tokenization:
+                       full tokenization     the cache on a miss
+      47,876 tokens        141 ms                 140 ms
+      55,520 tokens        162                    164
+      970,216 tokens     3,052                  3,069
+What it would take: one restart (218 s) and the gates after it. What it
+gives: 20-45 ms off a conversation's first request and off any other miss
+of 35-90k tokens (of 250: 8-18 %); nothing on a hit, nothing at a million
+tokens. To take with the next restart that comes anyway, or as its own
+switch if the first requests of long conversations matter to the rig's
+agents.
+
+## 11. What to watch; what was learned
+
+  - /metrics: vllm:prefix_tokenize_cache_selfcheck_failures_total must stay
+    0; "Prefix tokenization cache is turning itself off" in the container's
+    log means the cache gave up (the reason follows); the INFO line every
+    300 s gives hits, misses, evictions, tokens reused.
+  - what the cache does not do: short prompts (under 4,096 characters), a
+    conversation's first request, a prompt whose head changed, ladders that
+    ask for token offsets. They cost what they did.
+  - the counters of a fork feature must not be made before the engine's
+    stat logger (vLLM drops every `vllm:` collector when it rebuilds its
+    own) - make them at first use.
+  - on the wire a tool call's arguments are a JSON string; Jinja's
+    `arguments|items` in this template gets the parsed object.
+  - py-spy 0.4.3 --native does not work on the rig (UNW_EBADREG).
+  - the launcher exists twice on the rig (section 3).
+  - the parser check's tools_auto is a sampled request: a FAIL there is a
+    sample (1 %), not a regression; scripts/tools_auto_rate.py tells (offer
+    10: temperature 0 there).
+  - sw-parser.sh exits 0 whatever its check says: the chain's rc does not
+    carry a FAIL of the parser check - read its "over:" line.
+  - a cold prefill and a cached one are not one computation in the engine
+    (section 6): a gate that compares logprobs must keep both sides on one
+    path.
+  - the side container's clock is the rig's: a tokenizer measured beside a
+    busy server read 181 ms for what it reads at 110-160 alone (section 9).
+    Time kernels and tokenizers on an idle rig, or pin them.
+  - the N=8 spread and the tokenization's spread have one candidate:
+    the hyperthread sibling (section 9, offer 11).
+
+## 12. The offers open after this record
+
+  9. The shorter tail of a miss (section 10): prepared on the branch
+     (40276fac5f), gated, not merged. One restart (218 s) and the gates
+     after it; 20-45 ms off a conversation's first request and every other
+     miss of 35-90k tokens. To take with the next restart that comes
+     anyway.
+  10. The parser check: tools_auto at temperature 0, as its next section
+     already asks; and sw-parser.sh's exit status should carry a FAIL of
+     its check - today the chain reads rc=0 whatever it says. Half an
+     hour. No speed in it: the usual set's one red line of the day was
+     this.
+  11. The tokenizing threads off busy hyperthread siblings (section 9):
+     CT 101's CPUs 18-21 have theirs in CT 102. The bound is a few per
+     cent of a miss; the larger piece is a CPU placement of the server's
+     processes, since the step preparation of every stage is host-bound
+     too. Measure first: a pass of tokage with the API process pinned.
+  12. The engine's two paths for one prompt (section 6): the greedy reply
+     differs cold against cached on 2 of 5 reference prompts, the sampled
+     odds on the parser check's request by a factor of four. To find
+     which is nearer the model - the first token's logprobs against a
+     reference with the snapshot path off - and then to decide whether
+     anything is to unify. A day; nothing in it for speed.
+  And the dev container the user wants (8 GiB): runs/ple-lock-20261206.txt
+  section 6 has the node's budget; it needs two physical cores taken from
+  CT 101, with a speed battery before and after.
