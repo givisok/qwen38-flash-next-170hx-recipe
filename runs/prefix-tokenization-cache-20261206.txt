@@ -50,6 +50,13 @@
 # measured clean with the same ids, the greedy reply itself differs
 # between the paths on 2 of 5 prompts (offer 12); the parser check
 # samples where it should not (offer 10). The open offers: section 12.
+# Offer 12 searched upstream on the user's word (section 13): known, root-
+# caused there on 12-05 (PR #45819) - every fix an open PR (#69488, #55868,
+# #52522; none on Ampere, none with MTP), nothing to take, the rig not
+# touched. What it does to quality (section 14): the facts come out the
+# same on both paths - the recall gate asks every question cold and cached
+# (35/0/0 both ways), 17 of the 18 needles ride the cached document - the
+# wording does not (summary overlap 0.55 against 1.00 of two cold runs).
 # Two switches, 218 s each (14:51:55-14:55:34 and 15:03:29-15:07:07 MSK):
 # the first boot of the feature had the cache working but its counters
 # missing from /metrics - vLLM rebuilds its own collectors after the
@@ -70,6 +77,8 @@
 # 10. Offer 9: what a miss costs - the shorter tail, prepared, not deployed
 # 11. What to watch; what was learned
 # 12. The offers open after this record
+# 13. Offer 12 upstream: searched, nothing to take
+# 14. What offer 12 does to quality
 
 ## 1. What a growing conversation cost, and where the time was
 
@@ -673,7 +682,99 @@ agents.
      odds on the parser check's request by a factor of four. To find
      which is nearer the model - the first token's logprobs against a
      reference with the snapshot path off - and then to decide whether
-     anything is to unify. A day; nothing in it for speed.
+     anything is to unify. A day; nothing in it for speed. Searched
+     upstream the same day - known, every fix an open PR, nothing to take
+     (section 13); what it does to quality is section 14.
   And the dev container the user wants (8 GiB): runs/ple-lock-20261206.txt
   section 6 has the node's budget; it needs two physical cores taken from
   CT 101, with a speed battery before and after.
+
+## 13. Offer 12 upstream: searched, nothing to take (2026-12-06 17:45-18:15 MSK)
+
+  On the user's «Поищи может быть есть исправлнения этого ? Открытый PR
+  или еще че»: the vLLM tracker read through the GitHub search API
+  (unauthenticated: 10 searches a minute, 60 reads an hour), the deployed
+  tree read for the fixes it already has. Nothing to cherry-pick, nothing
+  changed on the rig (health 200 at 17:51 MSK / 14:51 UTC).
+    The difference itself is known upstream and was root-caused there one
+    day earlier, on 2026-12-05, in PR #45819 (open since 06-16, needs a
+    rebase; H100, Qwen3.5-0.8B, VLLM_BATCH_INVARIANT=1): with prefix
+    caching off a batch of 1 and a batch of N are bitwise identical; with
+    it on, the GDN prefill-checkpoint/continuation path activates
+    (_forward_triton_prefill_with_checkpoints, checkpoints every 1,728
+    tokens) and is not invariant - their WORST 3.26, deltas of 0.6-0.85 in
+    the first GDN layers on prompts of about 2,000 tokens. "I didn't
+    attempt a fix." That is the rig's path on a hit, by a reading.
+    The fix being built is batch invariance for the GDN layers, and every
+    piece of it is open: PR #69488 (11-23; H100; speculative decoding and
+    ReplaySSM refused at start), #55868 (WIP: batch invariance with prefix
+    caching on GDN; 2x L20; MTP not tested), #60033 (WIP), #52522 (batch
+    invariance for speculative decoding, open since 08-16). None of them
+    on Ampere, none with MTP.
+    Not what is left on the rig: the sparse indexer's top-k ties - issue
+    #54521, PRs #55122, #55872 and #67044, all open, none merged (#67044 in
+    conflict on 12-02). The fork's own canonical top-k
+    (ops/qsa_topk_tiefix.py; QSA_CANONICAL=1, QSA_SORTED=1) is that, and it
+    is in production. When #67044 merges, the fork's gives way to the
+    upstream flag at the next base move.
+    VLLM_BATCH_INVARIANT=1 is no lever here: it does not start for this
+    model class (upstream 09-16; runs/nondeterminism-20261130.txt, the rig,
+    11-30).
+    #53912, "prefix caching + MTP still corrupts output on hybrid Mamba/GDN
+    models": the reports are from v0.28 and v0.31, the last of 10-14. Its
+    merged fixes are in the base f8d3513405 - #50729 and #53388, both read
+    in the tree's log; the unmerged one, #48375, is moot: drop_eagle_block
+    does not exist in the deployed tree.
+    Looked at, and not it: PR #68337 (float32 ssm state by default - the
+    GDN state is unchanged there, and the rig's own A/B of 11-30 was not
+    adopted, runs/ssm-fp32-ab-20261130.txt); RFC #70917 (reproducible per
+    request: a stack of four PRs not opened as of 12-05; dense models on
+    FLASH_ATTN and TRITON_ATTN; H100 -13 % of throughput at 100 % such
+    requests; an A100 check 8 of 8 bitwise); #71610 (the last token's GDN
+    output against the prefill split, under FlashInfer GDN context
+    parallelism, H200); #59926 (tool-call format failures with prefix-cache
+    reuse on DeepSeek-V4-Flash).
+    The doubled argument keys of section 8: no report of them in the
+    tracker.
+    What it means: offer 12 stays as it is, and there is nothing to deploy.
+    At the next base move read the state of #69488, #55868, #52522 and
+    #45819 first; if one of them has merged, run scripts/ptc_cold_cached.py
+    and scripts/tools_auto_cold_cached.py on the new base against today's
+    numbers (2 of 5 prompts; 0.7 % against 2.6 %) before calling it closed.
+
+## 14. What offer 12 does to quality (answered 2026-12-06, 18:00-18:05 MSK)
+
+  On the user's «как это влияет на качество?». Nothing new was measured for
+  it: the usual set of section 8 already asks the question, because the
+  recall gate (tools/ab_recall.py) sends every question twice on the same
+  tokens - resume, a prefix cache hit, and cold, the same request salted -
+  and needle_1m rides the cached document for 17 of its 18 answers.
+    The facts come out the same on both paths: recall codes 35/0/0 resume
+    and 35/0/0 cold, FIRST/LAST 6/6 and 6/6, exact quotations 9 of 9 on
+    every run; needles at 1M 18 of 18, 17 of them answered on the cached
+    document (the first is the cold prefill of 58.4 s).
+    The wording does not. The summary answers overlap by 0.550 resume
+    against cold, where two cold runs of one prompt overlap by 1.000. The
+    greedy reply differs on 2 of 5 long reference prompts, from the first
+    token on (section 6; 3 of 11 fresh copies in the first probe, by up to
+    0.23 in the logprobs, the first token the same there), and is bitwise
+    the same on the other 3.
+    Under sampling, on the parser check's tools request (section 8): 4 of
+    600 off the criterion on the cached path (0.7 %; 95 % interval
+    0.26-1.70 %), 11 of 420 on the cold one (2.6 %; 1.47-4.63 %); Fisher,
+    two-sided, p = 0.015. One prompt. It does not make the cached path the
+    worse one, and it does not make it the better one either.
+    How to read it. Both paths are computations of the same ids - on the
+    million-token prompt the unsalted cold prefill equalled the cached run
+    and the salted one differed from both (section 6) - so no path is "the"
+    model. The first token's logprobs are 0.1-0.65 apart on some prompts
+    and equal on the rest; what can turn is a close choice - a tool call or
+    a text, two first tokens - the 1-3 % of samples of offer 10. Nothing is
+    corrupted: no garbled text, MTP acceptance as before (64-67 %), the hard
+    checks green on both paths.
+    Not measured: which path is nearer the model (there is no reference
+    here); a battery of tasks scored for correctness per path (the rig's
+    battery measures speed).
+  13. Offered, not started: the same tasks twice, cold and cached, to count
+      how many answers differ. About 30-40 min of load on the production
+      server, no restart; it counts, it does not score the differences.
