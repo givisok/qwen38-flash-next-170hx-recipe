@@ -1,0 +1,79 @@
+# followup 2026-12-06: the six offers of runs/marlin-canonical-all-lengths-20261206.txt
+# section 13, taken on the user's "Делай все что написал" (2026-12-06 09:55 MSK).
+#
+# SUMMARY
+# Offer 1 DONE: commit 67d2e38 = origin/master (23 paths; --no-verify for the
+#   three known false-positive lines of the patch - `tool_key = _qwen3_tool_
+#   key_body(...)` - the hook's other patterns and the key scan clean by
+#   hand), annotated prod tag prod-mtp4-ngram-jump-f8d35134-marlin-order-hc-
+#   sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-qwen4-parser-tool-key-
+#   spellings-nonstream-text-hc-triton-marlin-all-lengths-20261206 pushed.
+# Offer 6 DONE 09:56:02 MSK (06:56:02Z): CT 101's memory limit 72 -> 78 GiB
+#   live (`pct set 101 --memory 79872`): memory.max 72.00 -> 78.00 GiB,
+#   the container and its processes untouched (current 62.92 GiB, max 0,
+#   oom_kill 0). Limits now 78 + 8 = 86 of 94.2 GiB. Section 1.
+# Offer 4 DONE: the question caps of the stress probe 900 -> 2,000 tokens,
+#   the recall probe's codes question 900 -> 2,000 and its quotation
+#   questions 400 -> 1,000 (tools/ab_stress.py, runs/nd/pub/stress_texts.py
+#   and tools/ab_recall.py on the rig, scripts/ in the repo). Three runs
+#   after it: 24/0/0 and 40/0/0 each, and one answer of 1,146 tokens that
+#   lists all ten codes - the old cap would have cut it and counted a miss.
+#   Section 2.
+# Offer 2 (num_warps=1 at block 64): its own record,
+#   runs/marlin-canonical-block64-warps1-20261206.txt.
+# Offer 5 (the used server's cached-prefix turns): section 3.
+# Offer 3 (the fork's kernel over #52532 at the next base move): nothing to
+#   do until then; written there.
+#
+# The times below are UTC; MSK = UTC + 3.
+
+## 1. Offer 6: CT 101's memory limit 72 -> 78 GiB, live
+  Why: section 17 of the 12-06 record. After an hour of test traffic the
+  container held 71.2 of 72 GiB and the 47.68 GiB PLE table fit only to
+  99.5 %; with 1.6 % of it evicted the cold prefill read 2.5-2.8 % slower
+  (about 17-20 ms for every prefill step that meets a missing row), and
+  ab_run.sh's own warm could not undo it on a full container.
+  Before: pct config memory 73728; cgroup memory.max 72.00 GiB, memory.high
+         71.88, memory.current 62.92; memory.events: high 350,005, max 0,
+         oom 0, oom_kill 0.
+  Done   06:56:02Z = 09:56:02 MSK: `pct set 101 --memory 79872` on the PVE
+         host (pve-manager 9.3.1). No restart of anything.
+  After:  memory 79872; memory.max 78.00 GiB, memory.high 77.88, current
+         62.92; the serving container kept its boot of 02:49:23Z (restarts
+         0), HTTP 200.
+  What it buys: a fresh boot holds 62.9 GiB - anon 10.5, kernel 1.1, shmem
+  1.0, file pages 50.2 of which the table 47.68. The room for everything
+  that fills the page cache later is 15.1 GiB against 9.1 at 72 GiB; the
+  night's load needed about 9.5 to evict the table's first 0.24 GiB.
+  Node budget: CT 101 78 + CT 102 (hermes) 8 = 86 of 94.2 GiB; about 8 GiB
+  stay for the host; the planned dev container of ~4 GiB still fits, nothing
+  after that without rebalancing. Swap of CT 101 stays 0.
+  Rollback: `pct set 101 --memory 73728` (live as well).
+  Not shown: that the table now stays whole under that load - it takes the
+  same hour of traffic to see. `ple_resident.py` and the hourly tripwire's
+  PLE= column will tell; the autowarm still re-warms only below 98 %.
+
+## 2. Offer 4: the probes' question caps
+  The question turns are sent with a token cap, thinking on. Some greedy
+  reasonings count where every code occurs and then list them - 3,000 and
+  more characters - and the cap cut the answer: no text, or the last code
+  truncated, while the reasoning had them all (12-06 record, sections 15-16:
+  four answers of 64 on the fixed tree, two of 64 on the tree before it).
+                          before    since 2026-12-06
+  stress probe, turn 2 (the six codes)      900    2,000
+  stress probe, turn 4 (all ten)            900    2,000
+  recall probe, the codes question          900    2,000
+  recall probe, the quotation questions     400    1,000
+  (turn 1 and turn 3 keep 7,000 and 6,000; the recall probe's summary
+  question keeps 1,800. Whether the 400 ever cut a quotation was not
+  measured - the recall probe's exact-quotation count is 4-6 of 10 on every
+  tree; raised in the same spirit, it shows in the next gates.)
+  Files: scripts/ab_stress.py, scripts/stress_texts.py, scripts/ab_recall.py
+  in the repo; tools/ab_stress.py, runs/nd/pub/stress_texts.py and
+  tools/ab_recall.py on the rig (the rig's copies were byte-equal to the
+  repo's before).
+  Three runs of the stress probe after the change (capcheck-s1..s3, four
+  agents each, 06:58-07:01Z, the server idle): turn-2 codes 24/0/0 and
+  turn-4 40/0/0 in all three, 0 errors. Turn-2 answers 278-821 tokens,
+  turn-4 240-264 - and one of 1,146 tokens (s2 agent 2) listing all ten
+  codes: above the old cap, a miss before, correct now.

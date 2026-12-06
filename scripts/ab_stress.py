@@ -72,7 +72,7 @@ def run_agent(a, results):
     codes1 = set(codes_of(r1["text"]))
     end1 = r1["prompt_tokens"] + (r1["completion_tokens"] or 0)
 
-    r2 = turn(Q_CODES, 900, label="turn2-codes")
+    r2 = turn(Q_CODES, 2000, label="turn2-codes")  # 2,000 since 2026-12-06; 900 cut answers whose reasoning counts every occurrence
     a2 = set(codes_of(r2["text"]))
     out["check2"] = {"ok": len(a2 & codes1), "hall": len(a2 - codes1), "miss": len(codes1 - a2),
                      "seq_end_before": end1, "not_reused": end1 - r2["cached_tokens"]}
@@ -84,7 +84,7 @@ def run_agent(a, results):
     end3 = r3["prompt_tokens"] + (r3["completion_tokens"] or 0)
     out["codes3_count"] = len(codes3)
 
-    r4 = turn(Q_ALL, 900, label="turn4-all")
+    r4 = turn(Q_ALL, 2000, label="turn4-all")
     a4 = set(codes_of(r4["text"]))
     allc = codes1 | codes3
     out["check4"] = {"ok": len(a4 & allc), "hall": len(a4 - allc), "miss": len(allc - a4),

@@ -184,7 +184,9 @@ def main():
         first, last = (order[0], order[-1]) if order else (None, None)
         seq_end = r1["prompt_tokens"] + (r1["completion_tokens"] or 0)
 
-        res_c, cold_c, _ = both(msgs + [{"role": "user", "content": Q_CODES}], 900, f"{i}-codes")
+        # the question caps grew on 2026-12-06 (900 and 400 before): a reasoning that counts every
+        # occurrence of every code ran out of tokens and the answer came back empty or cut
+        res_c, cold_c, _ = both(msgs + [{"role": "user", "content": Q_CODES}], 2000, f"{i}-codes")
         res_s, cold_s, cold2_s = both(msgs + [{"role": "user", "content": Q_SUM}], 1800, f"{i}-sum")
         # exact quotation of the sentence around a code (first and a middle code)
         quotes = []
@@ -194,7 +196,7 @@ def main():
                 f"In your own previous answer, find the sentence that contains the secret code {code}. "
                 "Repeat that one sentence exactly as it was written, with nothing else."
             )
-            r_q, c_q, c2_q = both(msgs + [{"role": "user", "content": q}], 400, f"{i}-q-{code}")
+            r_q, c_q, c2_q = both(msgs + [{"role": "user", "content": q}], 1000, f"{i}-q-{code}")
             quotes.append(
                 {
                     "code": code,
