@@ -39,15 +39,38 @@
 #   DEADLINE_MIN         hard budget from the start (default 300)
 #   BOOT_TIMEOUT         seconds to wait for a serving stack (default 1500)
 #   KEEP_NEW=1, SKIP_CPU=1, SKIP_GPU=1, CPUS (per suite container, default 10)
+#   SUITES_ONLY=1         phase 3 beside the serving stack, then exit
+#   PARALLEL=0            with SUITES_ONLY=1: the CPU suites one container at
+#                         a time (the stock tree, then the candidate) instead of
+#                         both in parallel. Beside a serving stack whose PLE
+#                         table is mlocked: the holder's guard counts every
+#                         container's anon pages (scripts/ple_lock.py).
+#   MEM                   passed to jump-test.sh: the memory limit of a suite
+#                         container (default there: none).
+#   J, S                  where the logs go (default runs/jump-next), and the
+#                         directory of jump-test.sh (default runs/jump/scripts);
+#                         the upstream watch sets both to its own directory.
+#   AGAIN_ONLY=<regex>    with SUITES_ONLY=1: not the whole set but a second
+#                         look - one tree (AGAIN_TREE = fork, the default, or
+#                         stock), the suites whose name matches, one container
+#                         at a time; logs <AGAIN_TAG or again-<stamp>>-<suite>.log;
+#                         no comparison is written.
+#   RESUME_DIR=<dir>    with SUITES_ONLY=1: <dir> holds earlier runs of the
+#                         same day (<stamp>/suites/). A suite of the same side
+#                         whose newest complete log is there is not run again:
+#                         its log is taken as it is (the upstream watch: a run
+#                         the server's traffic stopped goes on from where it
+#                         stopped). Complete = pytest's last line in the log
+#                         and nothing of a broken run.
 # Logs (in runs/jump-next/): trial.log (the narrative), trial.status (one line
 # per mark; the last is the verdict: RESTORED 200 … | KEPT … | DOWN …),
 # trial-<stamp>.* (launch outputs, boot logs, compare, per-run copies),
 # suites/<tag>-summary.txt, gpu-<tag>.log
 set -u
 RUN=/root/qwen38fn
-J=$RUN/runs/jump-next
+J=${J:-$RUN/runs/jump-next}
 T=$RUN/tools
-S=$RUN/runs/jump/scripts
+S=${S:-$RUN/runs/jump/scripts}
 DEEP=$RUN/runs/jump/deep
 OUT=$RUN/runs/mnbt-ab
 NEW_BASE=${NEW_BASE:?}
@@ -161,14 +184,35 @@ SUITES=(
   "fork|$FORK_CPU|0"
   "fork-interp|tests/models/qwen4_exp/test_qsa_topk_tiefix.py tests/v1/spec_decode/test_ngram_gpu.py tests/models/qwen4_exp/test_marlin_moe_token_order.py|1"
 )
+# pytest's own last line, undecorated with -q and with the wall clock in
+# brackets ("18 failed, 291 passed in 362.29s (0:06:02)", "no tests ran in
+# 0.00s"); and what marks a log of a suite that did not really run
+SUMMARY_RE='^(=+ )?([0-9]+ [a-z]+.* |no tests ran )?in [0-9.]+s( \(0:?[0-9:]+\))?( =+)?$'
+BROKEN_RE='^(=+ )?no tests ran|Interrupted:|INTERNALERROR|ImportError while loading test module|ERROR: (file or directory )?not found'
 run_suites() {  # $1 = tree, $2 = tag, $3 = only the suites matching this regex
-  local tree=$1 tag=$2 only=${3:-.} entry name args interp rc
-  local L=$J/suites
+  local tree=$1 tag=$2 only=${3:-.} entry name args interp rc f done
+  local L=$J/suites side=${tag%%-*}
   mkdir -p "$L"
   : > "$L/$tag-summary.txt"
   for entry in "${SUITES[@]}"; do
     IFS='|' read -r name args interp <<< "$entry"
     [[ "$name" =~ $only ]] || continue
+    # RESUME_DIR: the newest complete log of this suite, of this side, from an
+    # earlier run of the same day is taken as it is, and the suite is not run
+    # again - only what an earlier run finished.
+    done=""
+    if [ -n "${RESUME_DIR:-}" ]; then
+      for f in $(ls -t "$RESUME_DIR"/*/suites/"$side"-*-"$name".log 2>/dev/null); do
+        [ "$(readlink -f "$f")" = "$(readlink -f "$L/$tag-$name.log")" ] && continue
+        if grep -qE "$SUMMARY_RE" "$f" && ! grep -qE "$BROKEN_RE" "$f"; then done=$f; break; fi
+      done
+    fi
+    if [ -n "$done" ]; then
+      cp -f "$done" "$L/$tag-$name.log"
+      echo "$name resumed :: $(tail -n 1 "$L/$tag-$name.log" | cut -c1-140)" >> "$L/$tag-summary.txt"
+      say "  suites $tag/$name not run again: the log of an earlier run of the day is taken ($(basename "$done"))"
+      continue
+    fi
     if [ "$interp" = 1 ]; then export INTERP=1; else unset INTERP; fi
     # shellcheck disable=SC2086
     IMG="$NEW_IMAGE" CPUS="$CPUS" TMO=3000 HF_CACHE=$RUN/runs/jump/hf-cache \
@@ -301,14 +345,38 @@ fi
 # SUITES_ONLY=1: phase 3 beside the serving stack (CPU containers only), so
 # the server-down run needs SKIP_CPU=1; then exit.
 if [ "${SUITES_ONLY:-0}" = 1 ]; then
-  say "suites only: stock and candidate trees in parallel, beside the serving stack"
-  mark "PHASE suites (beside the serving stack)"
+  PARALLEL=${PARALLEL:-1}
+  if [ -n "${AGAIN_ONLY:-}" ]; then
+    # the upstream watch's second look: one tree, the suites whose name matches
+    # the regex, one container at a time - a failure that does not repeat is not
+    # the port's (2026-12-05: the parser suite's 10 failing ids, 0 on the rerun)
+    case "${AGAIN_TREE:-fork}" in
+      fork) atree=$NEW_FORK ;;
+      stock) atree=$STOCK ;;
+      *) fail "AGAIN_TREE must be fork or stock (got $AGAIN_TREE)" ;;
+    esac
+    atag=${AGAIN_TAG:-again-$STAMP}
+    mark "PHASE again (the tree $atree, the suites matching $AGAIN_ONLY, one container at a time)"
+    say "suites once more: the tree $atree, the suites matching $AGAIN_ONLY, one container at a time"
+    run_suites "$atree" "$atag" "$AGAIN_ONLY" > "$J/suites-again-$STAMP.out" 2>&1
+    say "suites run once more: $(tail -n 1 "$J/suites/$atag-summary.txt" 2>/dev/null | cut -c1-200)"
+    mark "AGAIN done: $(tail -n 1 "$J/suites/$atag-summary.txt" 2>/dev/null | cut -c1-200)"
+    exit 0
+  fi
+  mark "PHASE suites (beside the serving stack, parallel=$PARALLEL)"
   t0=$(date +%s)
-  run_suites "$STOCK" "stock-$STAMP" > "$J/suites-stock-$STAMP.out" 2>&1 &
-  p1=$!
-  run_suites "$NEW_FORK" "fork-$STAMP" > "$J/suites-fork-$STAMP.out" 2>&1 &
-  p2=$!
-  wait "$p1"; wait "$p2"
+  if [ "$PARALLEL" = 0 ]; then
+    say "suites only: the stock tree, then the candidate, one container at a time, beside the serving stack"
+    run_suites "$STOCK" "stock-$STAMP" > "$J/suites-stock-$STAMP.out" 2>&1
+    run_suites "$NEW_FORK" "fork-$STAMP" > "$J/suites-fork-$STAMP.out" 2>&1
+  else
+    say "suites only: stock and candidate trees in parallel, beside the serving stack"
+    run_suites "$STOCK" "stock-$STAMP" > "$J/suites-stock-$STAMP.out" 2>&1 &
+    p1=$!
+    run_suites "$NEW_FORK" "fork-$STAMP" > "$J/suites-fork-$STAMP.out" 2>&1 &
+    p2=$!
+    wait "$p1"; wait "$p2"
+  fi
   say "suites done in $(( ($(date +%s) - t0) / 60 )) min"
   compare_suites
   mark "SUITES done in $(( ($(date +%s) - t0) / 60 )) min: $(tail -n 1 "$J/suites/compare-$STAMP.txt")"

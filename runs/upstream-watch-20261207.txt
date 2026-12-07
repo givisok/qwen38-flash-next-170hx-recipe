@@ -1,0 +1,614 @@
+# Upstream watch: main on a schedule, a candidate base prepared and tested beside
+# production - built 2026-12-07 from 16:25 MSK and rehearsed to the end on
+# 2026-12-08 at 01:53 MSK, on «Да записывай в память.
+# Давай автоматизируем чтоб проверяло main ветки и тянуло тестило если что то норм
+# есть» (about 10:00 MSK) and the plan approved at 16:25 MSK.
+# Production untouched from the first read to the last: vllm-jump-test:f8d35134
+# started 2026-12-07T05:29:45Z (08:29:45 MSK), restarts 0, health 200, jump/develop
+# a2184930ac clean, the launcher and the yml as they were. What the rig was given:
+# two images (the nightly 899943466f and its test image vllm-jump-test:89994346),
+# two worktrees (watch-20261207-stock and watch-20261207-fork on jump/watch-20261207),
+# and the watch's own directory runs/nd/watch/. Nothing of production's was written.
+#
+# ANSWER: the sweep is a scheduled run now. A tick (scripts/upstream-check.py, the
+# workstation, 2 s, no GitHub API call) reads main and the newest nightly, lays
+# the commits since production's base out by the sweeps' lanes, names the fork
+# files upstream touched and the watch-list PRs that merged, runs the real dry
+# run, and gives one of five verdicts. On "pull" scripts/upstream-run.sh takes the
+# local pre-flight's diff to the rig, where scripts/upstream-prep.sh (detached)
+# makes the nightly's image and its test image, two worktrees, and runs - beside
+# the serving container, which it never stops, switches or writes - ruff, the
+# production yml against the new base, the CPU suites stock against the fork one
+# container at a time under a watchdog, and the QSA warm check. Rehearsed on the
+# real host: the image, the trees, ruff, the yml, the warm check and the retention
+# ran to the end; of the suites, the stock tree's eight ran to the end (22 min,
+# the hand trial's numbers) and the fork tree's were stopped by the watchdog
+# when the server was used again - a stop, not a verdict. Nine more starts by
+# night, each stopped the same way, the furthest five suites into the fork
+# tree's side. The whole of it: the fourteenth, with the suites made
+# resumable, ran to the end in 24 minutes and gave the base its verdict.
+# The first candidate, 899943466f: on the rig with both trees, the warm check
+# passes on it, and its port is not clean - four tests of the fork fail on it
+# that pass on the stock tree, all with #72081's error (the retention interval
+# a hybrid Mamba model may no longer have), and the production yml is refused
+# for the same reason.
+# A trial with the server down stays the user's word: nothing here switches.
+
+## 1. The rule
+- "pull" when the dry run is clean and a PR of scripts/upstream-watchlist.txt is
+  in the nightly, or EVERY_DAYS (7) passed since the last tested base, or nothing
+  was tested yet. A nightly that was tested is not tested again until the fork's
+  increment changes (the patch's sha256 is part of the record).
+- Anything else that conflicts is "port-by-hand": nothing goes to the rig.
+- A tick commits nothing. The watch's state, reports and diffs live outside the
+  repository, in ~/Projects/vllm/upstream-watch/ (state.json, reports/, diffs/,
+  runs/, rig.conf).
+- Production's base and the increment are read from the repository, never typed:
+  the launcher's BASE default (checked against docker/jump-test.Dockerfile) and
+  the newest patches/jump-increment-*.diff. What production must look like on the
+  rig (its image, the launcher's and the yml's sha256, the tree's head) is in
+  rig.conf, read from the rig by `upstream-run.sh --learn-prod` (and the first
+  time); the image tag and the launcher are checked against the repository at
+  every run.
+
+## 2. Read on the rig before a line was written (16:26-16:31 MSK)
+- Disk: 1.4 TB, 290 GB used, 1,018 GiB free. Images: vllm-jump-test:f8d35134
+  36.5 GB (the serving one), vllm/vllm-openai:nightly-f8d35134 36.5 GB (shares
+  its layers), vllm-jump-test:70b67cf8 52.2 GB, vllm-sm80:q38fn 33.4 GB; 43.5 GB
+  of build cache.
+- Memory: the limit 72.0 GiB; anon 11.9 GiB (the API server 3.3, the three PP
+  workers 2.6 + 2.5 + 2.3, the engine core 1.3); the PLE table mlocked by
+  ple-lock.service, 47.68 of 47.68 GiB; the holder's guard line anon_max 17.7
+  GiB (limit - table - kernel 1.36 - shmem 1.25 - margin 4). So 5.8 GiB between
+  what the serving stack holds and the line at which the holder lets the table
+  go. Every side container's anon pages count there.
+- The earlier hand-made runs beside the server (12-05: two suite containers in
+  parallel, 34 min) predate ple-lock.service (12-06 13:23 MSK): with the holder
+  on, nothing had run beside the server but one warm check.
+- Network from CT 101: github.com, api.github.com, pypi.org, auth.docker.io and
+  hub.docker.com answer (200; registry-1.docker.io 401 as it should without a
+  token). `docker pull` itself loses layers there (12-05); scripts/oci-fetch.py
+  does not.
+- The fork repository on the rig has an `upstream` remote (vllm-project/vllm,
+  knew upstream/main at 281bfa5e31) and git 2.43.0. There is no checkout of this
+  repository on the rig: no scripts/ and no docker/ - its files were always
+  pushed one by one.
+- GitHub's unauthenticated quota: 22 of 60 left after one read of the watch-list
+  (33 calls) - the reason the tick spends none.
+- This boot: prefix cache 113.9M queries, 104.4M hits, preemptions 0; by 17:08 MSK
+  3,192 finished requests against 2,828 in the morning - the rig is in use by day.
+
+## 3. The first tick (16:41:02 MSK) and the pre-flight
+- main 45efe472b5 (6c22c50e23 by 17:03); the nightly 899943466f (07:08:33Z =
+  10:08 MSK; 9.3 GiB compressed, the amd64 one), 86 commits past production's
+  base f8d3513405, main 49 past the nightly (52 by 17:03). The count is
+  GitHub's own compare (86 ahead, read at the plan).
+- Fork files touched upstream since the base: 3 of 58 -
+  models/qwen4_exp/nvidia/hyperconnection.py (#71906),
+  v1/core/sched/scheduler.py (#69905, #68866), v1/worker/gpu/spec_decode/mtp/
+  config.py (#71967) - the three of the 12-06 sweep, none touched between its
+  nightly and this one.
+- By lane (commits past the base in the nightly): warmup/jit/compile 16,
+  pp/dist 15, qwen4_exp 11, env/config 7, mamba/gdn 6, sched/core 6, ple/embed 5,
+  runner/worker 5, spec/mtp/ngram 5, attention 5, moe/marlin/quant 4,
+  entry/openai 3. The watch-list: none in the nightly.
+- The dry run: one conflict, hyperconnection.py - the same the 12-06 sweep
+  settled by hand. Under the rule as first written that was "port-by-hand", and
+  nothing would have gone to the rig. The conflict is of one narrow kind, and the
+  kind is now recognised (section 4).
+- The pre-flight (16:47-16:52 MSK; 3 s): the on-main diff of the merged tree,
+  58 files, +7,055/-168 - the 12-06 hand pre-flight to the line; py_compile 57 of
+  57 (the 58th file is the deleted vllm/parser/inkling.py); ruff 0.17.2 (the
+  version the tree's own pre-commit pins, read from .pre-commit-config.yaml): 75
+  findings, all in three files new to the fork (tests/renderers/
+  test_prefix_token_cache.py 61, vllm/renderers/prefix_token_cache.py 12,
+  tests/models/qwen4_exp/test_marlin_moe_token_order.py 2), none in the 38 stock
+  files the fork changes; ruff format would rewrite 3 files; no secret, no
+  private address. All of it the 12-06 record's numbers.
+
+## 4. A conflict of the known kind
+Three conditions, all of them, and nothing else is accepted:
+1. with the fork's side preferred (`git merge-tree -X theirs`) nothing conflicts;
+2. in every conflicted file that result is byte for byte production's file (the
+   fork's blob);
+3. upstream's change to the file since the base is already carried by the fork:
+   every line upstream added is in the fork's file, and every line it removed is
+   gone from it.
+Such a resolution loses no upstream line. For hyperconnection.py on 899943466f:
+the base a0a15d55f752, upstream c7c576d48f7e, the fork 2486c1fcc911 = the
+resolved file; upstream added 3 lines since the base (all in the fork's) and
+removed none; upstream's file here is the 12-06 nightly's (c0e35334b8), so it is
+the same conflict with the same answer. With upstream's side preferred instead
+the file is 8e7e2ac23a8b, not production's (+7,045/-168 overall). The rule has
+its tests: the kind accepted, and refused when upstream's line is not in the
+fork's file, and refused when the fork's side preferred is not production's file.
+
+## 5. What was built
+- scripts/ct.sh - the workstation's way to CT 101 through the PVE host (push,
+  pull, exec, launch, host). The host's address and the VMID are in
+  ~/.config/qwen38fn/ct, not in the repository. A command travels base64-encoded:
+  a quote inside it broke the plain form.
+- scripts/upstream-check.py (the tick, the pre-flight, the rule, the state) and
+  tests/test_upstream_check.py (20 tests on a small fixture repository:
+  `scripts/upstream-check.py --selftest`).
+- scripts/upstream-run.sh (the workstation's half of a pull) and
+  scripts/upstream-prep.sh (the rig's half, detached).
+- scripts/upstream-watchlist.txt: 30 PRs, each with its title; all open on
+  2026-12-07 (states read that day). The two RFCs of the sweeps (#71747, #70917)
+  are issues: they never reach main as "(#NNNNN)", so they are not in the list.
+- Knobs in three scripts of the base move, all of them with yesterday's behaviour
+  as the default: `MEM` in scripts/jump-test.sh and scripts/tree_run.sh (the
+  container's memory limit); `PARALLEL=0`, `J` and `S` in scripts/base-trial.sh
+  (the suites one container at a time; where the logs go; where jump-test.sh
+  lives).
+- scripts/README.md, the section "Upstream watch"; §6 of both READMEs.
+- tests/upstream-prep-watchdog-test.sh - the watchdog, the second look and
+  suites() of scripts/upstream-prep.sh on stubs, on any machine (29 scenarios,
+  50 s): the functions are taken out of the script itself, and anon, the
+  holder's status, the server's load and request counter, /health, docker and
+  base-trial.sh are stand-ins.
+- The resumable suites: what an earlier start of the day finished on the same
+  image and the same two trees is taken as it is (scripts/base-trial.sh with
+  RESUME_DIR; scripts/upstream-prep.sh passes it by the day's marker), and only
+  the missing suites run. tests/base-trial-resume-test.sh holds it down.
+- The second look: the test ids that fail on the fork tree and not on the stock
+  one are not taken as they come. Every suite with such ids is run once more on
+  the fork tree (scripts/base-trial.sh with AGAIN_ONLY), and only the ids that
+  fail again count against the port; the others are said in the report as ones
+  that did not repeat. The 12-05 hand trial read its parser suite as "10 failed
+  -> 0 (1)" - ten such ids, none on the rerun.
+
+## 6. The rehearsal of the retention (16:58-17:00 MSK)
+The one place in this repository that removes images, so it was rehearsed first
+and on a throwaway: a tag of hello-world registered as an older candidate. The
+code path the retention uses removed it; hello-world, the serving image, the
+70b67cf8 image and every launcher were untouched; the registry was left empty.
+The retention runs only under RETAIN_BELOW_GB (400 GiB) free; with 974 GiB free
+after today's image it will not run for months. It removes only tags the watch's
+own registry.txt lists, only candidates older than the newest tested one, never
+the serving image, never a tag a container or a launcher names; their worktrees
+and branches go with them.
+
+## 7. The rehearsals of the whole run on the real host
+First run, 17:03:54-17:24:13 MSK - everything but the suites:
+- Preconditions at 17:07:56 after two quiet minutes (4 min: five samples): health
+  200, production as rig.conf says, PLE 47.68/47.68 GiB, anon 11.90 GiB of the
+  line 17.7, 1,017 GiB free.
+- The image: fetched in 566 s (9.33 GiB in 40 blobs), loaded in 329 s, the test
+  image built in 9 s (36.6 GB; python 3.14.10, torch 2.14.0+cu130,
+  transformers 5.25.1, triton 3.8.0, vllm 0.35.0rc1.dev376+g899943466). Free
+  space 1,017 -> 974 GiB.
+- The trees: stock at 899943466f; fork on jump/watch-20261207 at e8f223a020, 58
+  files, +7,055/-168; production's tree untouched. The worktree commands go
+  through the repository's common git directory, never through the production
+  checkout (the form was tried first on a scratch repository in /tmp).
+- The QSA warm check on GPU 1: WARMCHECK OK in 23 s (the fork on the new base;
+  "knob: none in this tree", as production has no BF16-Q switch).
+- The CPU suites did not run: base-trial.sh's own preflight asks for
+  jump-deepcheck.sh and deep-logprob.sh beside jump-test.sh, and they were not in
+  the watch's directory. The run said so, marked the base "tested: failed" in the
+  state - which was wrong, nothing had been tested - and production was as before
+  (anon 11.90 -> 11.91, PLE 100 % -> 100 %, restarts 0, health 200).
+- Two more mistakes of that run, read in its outputs: the lint count was 0 (the
+  image's ruff, 0.17.6 - the Dockerfile installs "ruff" unpinned - prints the
+  full format, counted as the concise one); and the config check refused the yml
+  for a reason of its own making: the container had no VLLM_ALLOW_LONG_MAX_MODEL_LEN,
+  which the launcher gives the serving one.
+
+What was changed after it (17:25-17:38 MSK):
+- the two scripts base-trial.sh asks for travel with the watch;
+- the config check runs in the serving container's own VLLM_ entries (read from
+  `docker inspect`, the CUDA-compatibility and build ones left out, never
+  printed, the file deleted after) - and so reaches the true refusal of this
+  base: "prefix_cache_retention_interval (17280) must be 0 or None for Mamba and
+  hybrid Mamba models", #72081 of the 12-06 sweep;
+- the lint count reads both output formats and names the image's ruff version;
+- suites that did not run are a stop ("WATCH STOPPED", the pull stays pending),
+  not a verdict about the port;
+- a retry of the same day reuses its worktrees when they are exactly what the run
+  makes (the stock tree at the nightly; the fork one commit on it whose patch-id
+  is the pre-flight diff's);
+- `upstream-run.sh` does not start a run the rig already holds finished (its
+  follower died): a dry run is not a finished run - the first form of that check
+  took the dry run's "WATCH DONE: DRY" for one, and the second attempt (17:31)
+  did not start;
+- the state and the rig's registry were set back by hand (the base is not
+  tested; one "created" line).
+Each of these was checked on the rig by hand at 17:30 MSK against what the first
+run left: the reuse condition holds on the worktrees (patch-id equal), the
+preflight's files are there, the lint count 78 findings and 3 files by ruff
+0.17.6, the config check's line is #72081's.
+
+Second attempt, 17:31 MSK - did not start: the new check against a run the rig
+already holds finished took the dry run's "WATCH DONE: DRY" for one. Corrected
+(a dry run is not a verdict about the base).
+
+Third attempt, 17:38:18-17:53:21 MSK - stopped by the quiet gate, as it should
+be: from the start the server was in use (one request after another; 3,375
+finished requests at 17:54 against 3,192 at 17:08), the gate waited its fifteen
+minutes and said "the rig is in use", nothing was made, the pull stayed pending.
+That is the gate's first real case: the suites take ten of the CT's 32 threads
+for an hour, and every lane of this server is host-bound - nothing of the kind
+beside traffic. After it the wait grew from 15 to 30 minutes, and a start is
+refused from 02:00 MSK: the host updates itself between 04:00 and 08:00, and a
+run that began at three could still be in its suites when it goes down.
+
+What a reading of the suites' path found before the fourth (18:05-18:25 MSK) -
+two gaps and three bugs, the three by the stand-in on the workstation:
+- The gate looked at the start only. The suites take ten of the CT's 32 threads
+  for an hour; used again meanwhile, the server would have carried them to the
+  end. The watchdog now stops the whole set when the server is in use again - a
+  request running or waiting for 30 s, or three finished in 30 s (one canary
+  request an hour is not use) - and when production's /health fails twice.
+- The first form of the watchdog killed the one container that was running, and
+  base-trial.sh started the next suite; the plan says the suites stop. The first
+  trip ends the set now - the container and base-trial.sh - and the run says
+  WATCH STOPPED: a stop, not a verdict, the pull stays pending, and what the run
+  left comes back like a finished run's.
+- The stand-in found what the reading had not. The watchdog is a copy of the
+  shell, made before base-trial.sh's pid existed, so it could not end it:
+  base-trial.sh is started first now. "A suite that did not run" was looked for
+  by pytest's decorated summary line, and jump-test.sh runs pytest with -q, where
+  the line is bare - "18 failed, 291 passed, 127 skipped, 1 warning, 20 errors in
+  362.29s (0:06:02)" (the 12-05 logs): every suite of the first real run would
+  have been called broken. And the fork's two suites (fork, fork-interp) have
+  nothing, or not everything, to run on the stock tree by nature ("no tests
+  ran", "file or directory not found"): said in the report now, not counted
+  against the port. The suite logs of a day also went to one directory, where an
+  earlier run's half-written logs waited: each run has its own.
+- The memory margin went from 1.5 to 1.0 GiB. The cap is cut to whole GiB, and
+  1.5 gave 3g at 11.89 GiB of the 17.14 line - the size a side container that
+  imports vLLM takes; 1.0 gives 4g, 0.3 GiB above where the watchdog stops.
+- Checked on the rig with the final script: the retention again (18:23 MSK, ok)
+  and the dry run (18:24:07 MSK: the preconditions hold, cap 4g, 974 GiB free,
+  the server quiet).
+- While the fourth run was in its suites, its own record of the 12-05 hand trial
+  (runs/base-jump-next-20261205.txt) was read again: "parser ... 10 failed ->
+  0 (1)" - ten ids failing on the candidate tree only, none on the rerun; and
+  the comparison of that day ends "TOTAL failing ids only on the fork: 48",
+  38 of them the fork's own suite, whose two files had no business in a CPU
+  container. Taken as they came, the watch would have written "tested: failed"
+  on that base. So the second look (section 5) was built while the suites ran,
+  and the stand-in found one more thing on its way: an assignment that comes
+  out of "$@" is not one to bash - it looked for a command named
+  `AGAIN_ONLY=^(parser)$` (rc 127) - base-trial.sh is started through env now.
+  The fourth run itself went without the second look: what its comparison
+  says is read by hand below.
+- And a second start of the same day took the running one's status file from
+  under it (the rename came before the preconditions): refused now before
+  anything is touched.
+
+Fourth attempt, 18:25:45-19:02:13 MSK - the first with the final watchdog, and
+its first real stop. The gate let it through at 18:34:48 (requests had come
+until 18:32:17; then the counters stood still and nothing ran). The image and
+the two worktrees were the first run's - the reuse rule held on the rig: the
+stock tree at the nightly, the fork one commit on it with the patch-id of the
+diff. Lint: 78 findings by the image's ruff 0.17.6. The yml in 40 s under the
+4g cap: refused for #72081's interval, as by hand at 17:30. The suites from
+18:35:33, one container at a time.
+- The stock tree, to the end in 22 min: parser 1938 passed, 2 errors (249 s);
+  core-cache 765 passed, 37 errors (396 s); sched 387 passed (209 s); spec 29
+  failed, 191 passed, 167 skipped (233 s); qwen4exp 98 passed, 371 skipped
+  (190 s); config 6 failed, 12 passed, 1 error (44 s); fork and fork-interp "no
+  tests ran", as on the stock tree they must. The durations are the hand
+  trial's of 12-05 (274, 415, 222, 253, 208, 49 s): the cap and the single
+  container cost nothing.
+- Anon: 11.92 GiB at the start, 15.15 at the most - the spec suite, 13.57 to
+  15.15 in 17 s at 18:51:23 with the server idle; the other suites stayed under
+  1.7 GiB over the start. The guard line itself moved between 17.07 and 17.18
+  while the run went (the holder recomputes it from the kernel's own memory),
+  and the watchdog read it every sample.
+- Two single requests arrived in the 26 minutes (3,528 to 3,530 finished): the
+  watchdog let them be, as a canary is not use.
+- At 19:01:57 the server was used again: three requests finished in 30 s. The
+  watchdog said so at 19:02:11, killed the running container (the fork tree's
+  parser suite, four minutes in) and base-trial.sh (rc 143), and the run ended
+  "WATCH STOPPED: the suites are stopped after 26 min, not judged: the server
+  was in use again". Nothing was left running: one container on the rig, the
+  serving one. PLE 100 % before and after, the holder's lock never taken again
+  in the whole run, restarts 0, health 200. The follower brought the run's
+  files back (the tarball a stop now makes), marked the state "aborted" and
+  left the pull pending.
+So the stop is proven on the real host, end to end: the rule, the kill, the
+mark, the files, the state. What the fourth run did not reach: the fork tree's
+suites to the end, the comparison, the second look (built while it ran), the
+warm check after them, the verdict.
+
+What the fourth run changed (19:03-19:12 MSK):
+- The suites need a 4g cap: the spec suite takes 3.23 GiB, and the 3g the first
+  margin gave would have killed it. So a run does not start under 5 GiB of
+  headroom below the line (HEADROOM_MIN_GIB was 3): the cap and the margin.
+- Someone at work sends a request every few minutes - never three in 30 s, and
+  under 30 s each - and would have been served slowly for the rest of the hour
+  (ten of the 32 threads). The rule got its third leg: three requests finished
+  in ten minutes is use too. The hourly canary still is not.
+- Checked again with the final scripts: the dry run on the rig (19:05:23 MSK:
+  the preconditions hold under the new minimum, cap 4g) and the stand-in (28
+  scenarios).
+- The fifth attempt is left to a waiter on the workstation (two equal reads of
+  the counters five minutes apart, then scripts/upstream-run.sh; it gives up at
+  01:30 MSK).
+
+The waiter's eight starts, 19:18-00:09 MSK - the same end every time. The
+waiter (two equal reads of the counters five minutes apart, then
+scripts/upstream-run.sh) found the rig quiet eight times, the gate let each
+start through in two minutes, and the watchdog stopped each one when the
+server was used again: three requests finished within 30 s, never later than
+43 minutes in.
+
+  start     gate ok   suites ran   stopped by
+  19:18:40  19:20:41  3 min        3 requests in 30 s
+  19:51:36  19:53:37  15 min       3 in 30 s, 3 in ten minutes
+  20:31:44  20:33:46  1 min        3 in 30 s
+  21:07:35  21:09:37  14 min       both
+  21:30:32  21:32:34  5 min        3 in 30 s
+  21:55:24  21:57:26  43 min       both
+  22:53:14  22:58:16  20 min       both
+  23:25:35  23:27:37  40 min       both
+
+Each ended as the fourth had: the container and base-trial.sh killed, "WATCH
+STOPPED", the files back, the pull pending; in all nine stops of the day the
+table stayed at 47.68 of 47.68 GiB, restarts 0, health 200, and the holder
+never took its lock again. The rig was in use from the afternoon to past
+midnight - a request every one to forty-three minutes.
+What they reached, taken together: the stock tree's eight suites three times
+to the end (22 min each; the same numbers each time), and on the fork tree
+parser (2074 passed, 2 errors - the stock tree's 1938 and the fork's own),
+core-cache and sched (387 passed). The anon peak over all of them: 15.29 GiB,
+in the spec suite each time.
+And the first thing the watch has to say about a base. On the fork tree
+core-cache ends "4 failed, 773 passed, 37 errors" where the stock tree has
+"765 passed, 37 errors" - in both runs that reached it (21:58 and 23:28). The
+four ids are the fork's own, tests/v1/core/prefix_cache/
+test_decode_resume_fine_hash_unit.py: test_a_short_reply_resumes_at_the_prompt
+and test_turn2_resumes_on_the_newest_closed_boundary, each in its case with
+the retention interval of 192, with and without the MTP lookahead. All four
+with one error: "ValueError: prefix_cache_retention_interval (192) must be 0
+or None for models with Mamba KV cache groups" (vllm/v1/core/
+kv_cache_coordinator.py, line 43) - #72081 again, the change the 12-05 sweep
+said would break at the next base move. The test builds a hybrid manager with
+an interval the new base refuses; the cases without the interval pass. Read by
+hand, as these runs went without the second look: the error is one line of
+validation, the same in both runs - it would fail a second time too, and a
+complete run would end "FAILED: 4 failing test id(s) only on the fork" with
+their names. That is the watch working: the port onto this base takes one
+thing more than the yml's interval, and this is where it is said.
+
+The thirteenth start, 00:26:46-01:19:45 MSK (the waiter's count was spent; one
+more by hand) - the furthest, and the same end. The gate at 00:28:48, the
+suites from 00:29:33. The stock tree's eight in 22 min, the fourth time with
+the same numbers. The fork tree: parser 2074 passed, 2 errors (328 s);
+core-cache 4 failed, 773 passed, 37 errors (392 s); sched 387 passed (206 s);
+spec 29 failed, 204 passed, 167 skipped (248 s) - the stock tree's 29 failures
+to the id, and none other; qwen4exp 166 passed, 409 skipped (243 s). At
+01:19:43, with the fork tree's config suite running, three requests finished
+in 30 s: stopped like the rest (50 min of suites; anon peak 15.30 GiB, the
+table 100 % before and after, restarts 0, health 200). By hand over the five
+suites both trees finished: 4 ids fail on the fork tree only, the four of
+core-cache; parser, sched, spec and qwen4exp none. Not reached: the fork
+tree's config, fork and fork-interp, the comparison, the second look, the
+warm check, the verdict.
+
+So ten of the day's thirteen starts were stopped by the server's traffic, and
+the longest quiet stretch was 50 minutes against the 70 a whole run needs. On
+a rig that is used in bursts, a run that begins again from nothing each time
+never ends. The suites of a day are made resumable (01:15-01:25 MSK):
+- scripts/base-trial.sh, run_suites: given RESUME_DIR (the day's earlier
+  runs), a suite whose newest complete log of the same side lies there is not
+  run again - its log is taken as it is. Complete = pytest's last line in the
+  log and nothing of a broken run; a suite a stop cut in half runs, "no tests
+  ran" runs, the other side's log is never taken, a run never takes its own.
+- scripts/upstream-prep.sh passes RESUME_DIR when the day's marker (the image
+  and both trees' heads, written after the trees are made) is the same: a day
+  that changed its base resumes nothing. The report says how many suites were
+  taken.
+- tests/base-trial-resume-test.sh: 5 scenarios on a stand-in jump-test.sh.
+- The dry run on the rig with it (01:24:16 MSK): the preconditions hold.
+The evening tick now finishes what the morning one began, as the plan meant
+it to.
+
+The fourteenth start, 01:29:52-01:53:21 MSK (2026-12-08) - to the end, in 24
+minutes, with the suites made resumable. The rig had been quiet for five
+minutes; the gate let it through at 01:31:54.
+- The suites from 01:32:39: "the suites an earlier run of today finished are
+  taken as they are (the image and both trees are the same); only the missing
+  ones run". Taken, eleven: the stock tree's six, and on the fork tree parser,
+  core-cache, sched, spec and qwen4exp - all from the start of 00:29. Run: the
+  stock tree's fork and fork-interp ("no tests ran", as there they must), the
+  fork tree's config (6 failed, 12 passed, 1 error - the stock tree's), fork
+  (4 failed, 273 passed, 131 skipped; 213 s) and fork-interp (85 passed, 6
+  skipped; 222 s). Nine and a half minutes, against the 57 the whole set takes.
+- The comparison, base-trial.sh's own: parser, sched, spec, qwen4exp and
+  config the stock tree's result to the id; core-cache 4 ids only on the
+  fork; the fork's own suite 4 more - the same four, for its file
+  tests/v1/core/prefix_cache/test_decode_resume_fine_hash_unit.py is collected
+  by both (the core-cache suite takes the directory, the fork suite the file).
+  "TOTAL failing ids only on the fork: 8."
+- The second look at 01:42:05: both suites run once more on the fork tree
+  under the watchdog, one container at a time (core-cache 403 s, fork 213 s).
+  8 of the 8 fail again: none is flaky. Each with "ValueError:
+  prefix_cache_retention_interval (192) must be 0 or None for models with
+  Mamba KV cache groups."
+- The QSA warm check on GPU 1: WARMCHECK OK in 22 s - the fork on the new
+  base.
+- MEASURES: anon 12.03 GiB at the start, 13.78 at the most (the spec suite
+  was not run again), 12.04 at the end, of the line 17.17; the table 47.68 of
+  47.68 GiB before and after; 974 GiB free before and after; restarts 0,
+  health 200; the holder's lock never taken again.
+- "WATCH DONE: FAILED: 8 failing test id(s) only on the fork: ..." with the
+  note of the yml's refusal; a "tested:failed" line in the registry; the
+  results tarball (148 KB) back on the workstation; the state: 899943466f is
+  the last tested base, nothing pending. The follower ended with rc 0.
+Production was never touched in any of it: the same container since 12-07
+08:29:45 MSK, restarts 0, health 200.
+
+So the rehearsal is complete: every step of the pull has run on the real host,
+in fourteen starts - one that did not start (a check that took a dry run for a
+finished run), one stopped by its own preflight (the suites' files), one
+refused by the gate, ten stopped cleanly by the server's traffic, and the last
+to the end.
+
+What the verdict says, and what was corrected after it. The base 899943466f is
+on the rig as vllm-jump-test:899943466f with both trees, the warm check
+passes on it, and its port is not clean: four tests of the fork fail on it
+that pass on the stock tree, all with #72081's error. The number was written
+as 8 - the same four tests counted once per suite. The count was changed after
+the run (01:55 MSK): per test, the suite entries said beside it - "4 test(s)
+..., 8 of the 8 suite entries failing again on the second run". The stand-in
+has the case (29 scenarios), and the changed script's start was checked on the
+rig (the retention test, 01:58 MSK); its counting has run on the stand-in only.
+Not run at all: scripts/base-trial.sh SELFCHECK=1 - its GPU containers carry a
+48g limit and no watchdog, and the path it checks is the one the fourteen
+starts ran.
+
+## 8. The thresholds, as the rehearsals left them
+- The suite containers' cap is computed at every run: anon_max (the holder's own
+  line) - anon now - MEM_MARGIN_GIB (1.0), at most MEM_MAX (6g), cut to whole
+  GiB. The first form of the margin (1.5) gave 4g at 11.90 of 17.7 GiB in the
+  afternoon and 3g at 11.89 of 17.14 after the image was loaded: the line moved
+  by half a GiB with the kernel's own memory (1.36 -> 1.91 GiB), and 3g is the
+  size a side container that imports vLLM takes. With 1.0 it is 4g at 11.92 of
+  17.15. No run starts under HEADROOM_MIN_GIB (3) below the line.
+- The watchdog, while the suites run, every 2 s: the CT's anon pages against the
+  holder's line (read every sample), the whole set stopped at GUARD_STOP_GIB
+  (0.7) below it - the holder itself looks every 30 s; the server in use again
+  (a request for 30 s, three requests in 30 s or in ten minutes); /health
+  failing twice.
+- Measured in the fourth run: the suites take 3.23 GiB at the most - the spec
+  suite, 13.57 -> 15.15 GiB in 17 s with the server idle - and under 1.7 GiB
+  in every other suite. The peak stayed 1.3 GiB below where the watchdog stops
+  and 2.0 below the line. With a 3g cap that suite would have died, and the run
+  would have called the port broken for it.
+- The image steps need MIN_FREE_GB (120) free: today's nightly took 43 GiB all
+  told (1,017 -> 974 GiB: 9.3 GiB of blobs, 36.5 GB loaded, the test layer).
+- The quiet gate: two quiet minutes before anything, again before docker load;
+  up to IDLE_WAIT_MIN (30) minutes of waiting, then a stop that leaves the pull
+  pending. No start between 02:00 and 08:00 MSK.
+- What a tick costs when nothing is to be done: 2 s.
+
+## 9. The PLE holder under the image steps (a finding, not of this watch alone)
+The holder's log (runs/ple-lock.log) shows that during the first run's fetch and
+load, at 17:16:36, 17:18:05 and 17:19:15 MSK, it found 0.076, 0.010 and 0.061 GiB
+of the locked table "not resident - impossible while locked", and each time took
+its whole lock again - reading 18.28, 29.06 and 7.51 GiB of it back (24 s, 37 s,
+14 s). The same lines are in the log at every server start since the service
+began: 12-06 22:17-22:29Z and 22:44-22:46Z (the BF16-Q night), 23:48Z, and
+05:14-05:31Z today (the reference evening's first switches) - never between
+starts. So it is not the watch's doing: heavy page-cache traffic - a server
+reading 135 GB of weights, or docker load writing 36 GB - costs the table a few
+mlocked pages, and the holder's answer to a few is to unlock all of it, which the
+same traffic then evicts by the tens of GiB until it is locked again. The table
+was back at 100 % by 17:20:02 MSK, five minutes before anything else ran, and
+the server was idle throughout.
+What the watch does about it now: the server must be quiet again before
+`docker load` (the same two minutes as at the start), and the run's status says
+how many times the holder took its lock again during the image steps and during
+the run. Offered as offer 23 (section 11), not done.
+
+## 10. What the candidate 899943466f means for the rig
+- What the move takes, said by the config check on this base: the production yml
+  is refused for its `prefix-cache-retention-interval: 17280` - #72081 of the
+  12-06 sweep, "must be 0 or None for Mamba and hybrid Mamba models". The
+  candidate yml of that sweep (configs/jump-1m-fp8-ssmbf16-mtp4-ngram-rnone.yml)
+  is the starting point; probes/retention-branch.sh decides between 0 and None.
+- The parser accepts every other key of the yml (in the launcher's environment).
+- What else is in it for this rig, by reading (the 12-06 record's sections 3
+  and 9, and the commits since): #71947 the PP intermediate tensor specs ("the
+  fork's int8 hop keeps working, by reading": tests/models/qwen4_exp/
+  test_pp_hop.py on free cards decides), #71967 the MTP draft's quantization
+  config, #71992 no Triton JIT during serving for three kernels, #72079
+  hc_combine_norm one tile per stream, #70454 MultiprocExecutor RPCs tagged with
+  call_id (PP with the multiproc executor is this rig's path), #70301 the
+  preload daemon reorganised (the API server's start path, where the fork's
+  prefix tokenization cache lives), #68540 the builtin LMCache MP connector
+  synced with v0.5.8, the KV-offload and tiering commits.
+- What the suites say the port breaks (the comparison of the fourteenth start,
+  the second look on top of it): four tests, all in the fork's own
+  tests/v1/core/prefix_cache/test_decode_resume_fine_hash_unit.py - the cases
+  with the retention interval of 192 - with "prefix_cache_retention_interval
+  (192) must be 0 or None for models with Mamba KV cache groups". The same
+  four in two suites, for the file is collected by core-cache and by the
+  fork's own suite; failing again on the second run. So at the move that
+  test's retention cases go, or are marked as what the base no longer allows,
+  beside the yml's interval (the first bullet). Everything else is the stock
+  tree's result to the id: parser's 2 errors, core-cache's 37 errors, spec's
+  29 failures, config's 6 failures and 1 error; sched 387 passed; the fork's
+  fork-interp 85 passed. The server-down trial says the rest.
+- Nothing of the watch-list is in it.
+
+## 11. Offers (the user's word; nothing started)
+23. The PLE holder's reaction to a few lost locked pages: re-read and
+    re-lock only what is missing, never unlock the whole table. Today it turns
+    tens of MB into 18-47 GiB of re-reading at every server start and under any
+    heavy file traffic (section 9). A change to scripts/ple_lock.py, the
+    autowarm's test on a scratch file first, one restart of the holder (not of
+    the server).
+24. The ticks against the rig's hours. The plan's are 12:30 and 18:30 MSK; the
+    rig was in use from the afternoon past midnight on 12-07, and ten of the
+    day's starts were stopped by its traffic. With the suites resumable a
+    pull finishes across the day's quiet stretches - but only while the UTC
+    day lasts, and only as often as a tick comes. A tick later in the night,
+    or a tick that tries again after a stop, would finish more of them: which,
+    is the user's word.
+
+## 12. Lessons
+- An infrastructure stop is not a verdict: "the suites did not run" must leave
+  the pull pending and say why, not mark the base tested.
+- A check that must say what the server would say needs the server's
+  environment: the yml alone refused a length the launcher allows.
+- A script's preflight asks for its files even in the mode that does not use
+  them (base-trial.sh: jump-deepcheck.sh, deep-logprob.sh).
+- A follower can die before it marks the state: before starting a run, read
+  whether the rig already holds a finished one - and a dry run is not one.
+- ruff's output format is not one: `concise` prints a line per finding, the full
+  format a " --> path:line:col" line and a diff; and the image's ruff is not the
+  tree's (0.17.6 against 0.17.2 pinned).
+- The hook's KEY= pattern takes any 20-character word for a value: the line of
+  the fork's parser that assigns a tool key from a call (the value is the name
+  `_qwen3_tool_key_body`) stopped the first pre-flight three times. The watch's
+  scan wants a quoted string, or a bare word of 24 that is not a call.
+- The key scan before the commit caught the same in the scan's own test: the
+  sample held a real private address (the PVE host's) as "a private address",
+  and the three shapes above as whole strings. A public repository: the samples
+  are joined from parts now, so the file itself has none of them.
+- bash and zsh differ where it hurts: `${a[*]##*/}` is per element in bash and
+  once over the joined string in zsh; the user's grep is ugrep, where a `$` in
+  the middle of a pattern is not the character; a heredoc inside a heredoc with
+  the same delimiter breaks. Check a bash idiom with bash.
+- A command line with a quote does not survive `pct exec` as it is: ct.sh sends
+  it base64-encoded. `pct push` needs the parent directory to exist.
+- The idle gate costs four minutes (five samples of 30 s and three reads of
+  /metrics); `docker load` is gated again. The guard line is not fixed: it was
+  17.7 GiB in the morning and 17.14 after the image was loaded (kernel 1.36 ->
+  1.91 GiB), so the suite containers' cap is computed at every run (4g, then 3g
+  with the margin at 1.5; 4g with it at 1.0).
+- Never edit a bash script while it runs (the follower): it is read as it goes.
+- A background copy of the shell does not see what the parent learned after the
+  fork: a watchdog that must end a job is started after the job's pid exists.
+- Know the shape of the real log before matching it: pytest with -q ends bare
+  and with the wall clock in brackets, with no "=" on either side.
+- A stand-in on the workstation is worth an hour of reading: of the five finds
+  before the fourth run, three were the stand-in's, a quarter of an hour after it
+  was written, and the reading had missed all three. It is in the repository now
+  (tests/upstream-prep-watchdog-test.sh).
+- The suite logs' names carry a stamp between the side and the suite
+  (stock-<stamp>-fork.log): two fields off, not one.
+- A hand trial's way of reading is part of the measure: "10 -> 0 (1)" of the
+  12-05 record is a second run. An unattended run has to make it itself, or it
+  reports flakiness as a failure.
+- An assignment that comes out of "$@" is not one to bash: `X=1 "$@" cmd` with
+  "$@" = `Y=2` looks for a command named `Y=2`. Through env.
+- One run a day at a time: the status file is the day's, so a second start is
+  refused before it touches anything.
+- A run beside a rig that is used in bursts has to be resumable: ten starts
+  of the day were stopped by traffic and the longest quiet stretch was 50
+  minutes. Each stop was clean and cost the server nothing - but nothing
+  finished either, until the finished part could be kept.
+- Count what the reader counts: a test file collected by two suites is two
+  suite entries and one test. The first verdict said 8 where a hand would say
+  four.
+- A waiter that will start a run pushes the scripts at that moment: nothing is
+  edited in them while one is armed.
+- A script launched by its path needs its execute bit first (twice tonight).
+- An apostrophe inside `${var:+ ...}` within double quotes is not a character:
+  the parser takes it for a quote and reports the error a page later.

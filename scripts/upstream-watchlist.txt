@@ -1,0 +1,43 @@
+# upstream-watchlist.txt - the PRs of vLLM whose MERGE is news for the rig.
+# Read by scripts/upstream-check.py: one PR number per line; "#" starts a
+# comment. A merged PR reaches main as a commit whose subject ends with
+# "(#NNNNN)", so the list costs no GitHub API call.
+# When one of them is in a nightly image and the fork's increment still merges
+# cleanly, the tick's verdict is "pull": the candidate is prepared and tested
+# on the rig beside production (scripts/upstream-prep.sh). A PR that closed
+# unmerged, or stopped mattering, is removed here. RFCs are issues, not PRs:
+# they never appear as "(#NNNNN)", so they are not listed (#71747 deferred GDN
+# state stores, #70917 per-request reproducible inference - read by hand).
+# All of the below were open on 2026-12-07 (states read that day).
+#
+# Sources: runs/upstream-sweep-20261206.txt sections 5 and 10,
+# runs/prefix-tokenization-cache-20261206.txt section 13.
+72080    # [Perf][Qwen4Exp] Split-K Triton HC down+SiLU for decode batches on SM8x (touches hyperconnection.py)
+70958    # [Bugfix][Core] Fix Mamba prefix-caching prefill stall with a draft model (next to the FN12 cap)
+72073    # [Bugfix][Spec Decode][MRV2] Overlay prompt_embeds for MTP and EAGLE drafters
+72096    # [Bugfix][Spec Decode] Honor speculative_config.kv_cache_dtype in hybrid block alignment
+71989    # [Bugfix][Parser] Qwen3: keep literal </parameter> inside tool call parameter values
+71944    # [Bugfix][Parser] Handle CRLF in Qwen4 tool-call arguments
+71946    # [Bugfix][Parser] Preserve trailing delta_text in TokenIDScanner._recover_holdback_text
+72049    # [Spec Decode][Perf] Optimize ngram_gpu Triton scan with right-to-left early exit
+69899    # [Bugfix][Core] Track unmaterialized blocks in BlockPool to prevent same-step CoW hazards
+70254    # [Core] Reject prefix match units off the Mamba checkpoint alignment
+72022    # [Bugfix][Sampler] Keep both tied leaders at top-p 0.5 in the Triton tier
+70469    # [Core][Mamba] Support internal checkpoints in all prefill chunks
+71326    # [Qwen4Exp][Spec Decode] Support adaptive verification for Qwen3.8-Flash-Next
+71835    # [Feature][WIP] Add a scheduler-side PLE connector for prefill
+63670    # [Core][Mamba] Drop the align-mode prefill chunk split
+67590    # [Spec Decode][Mamba] RecoverSSM for Qwen GDN alongside KDA (port of #58863 stack)
+69488    # [Feature] Batch invariance for the Qwen GatedDeltaNet (GDN_ATTN) layers
+55868    # [WIP][Kernel] Enable GDN batch-invariant prefix caching
+52522    # [Feature] Batch-invariant support for speculative decoding
+45819    # [Feature] Add batch invariance support to GDN_ATTN backend (the root cause of offer 12)
+60033    # [WIP][Model] Share recurrent arithmetic for Qwen GDN batch invariance
+67044    # [Determinism] Canonical sparse-indexer top-k behind VLLM_DETERMINISTIC_SPARSE_TOP
+55122    # [Kernel] persistent_topk: deterministic select, faster than the exact-topk workaround
+55872    # [Feat][Kernel] Add an opt-in deterministic FlashInfer TopK backend
+59740    # [MRV2][Spec Decode] Context Aware Sparse LM Head
+56577    # [Spec Decode][Perf] Add opt-in FP8 proposal head for Qwen4Exp MTP
+47584    # [Spec Decode][Perf] Rowwise-fp8 draft lm_head for DSpark (opt-in)
+72098    # [Core] Opt in to reserving KV blocks for running prefills at admission
+72058    # [Bugfix][Spec Decode] Drop the skip_drafts vote when DP coordination is skipped

@@ -11,6 +11,9 @@
 # another container, the tree only read.
 # On CT 101: LOGDIR = where <tag>.log and <tag>.out go (default
 # /root/qwen38fn/runs/nd/logs); the command file goes beside them.
+# IMG = the image (default vllm-jump-test:f8d35134). MEM = the container's
+# memory limit (default 16g); beside a serving stack with the PLE table
+# mlocked, keep it under the holder's guard line (scripts/ple_lock.py).
 set -u
 TAG=$1; TREE=$2; GPU=$3; shift 3
 L=${LOGDIR:-/root/qwen38fn/runs/nd/logs}; mkdir -p "$L"; T="$L/$TAG"
@@ -18,7 +21,7 @@ L=${LOGDIR:-/root/qwen38fn/runs/nd/logs}; mkdir -p "$L"; T="$L/$TAG"
 printf '%s\n' "$@" > "$L/$TAG.sh"
 IMG=${IMG:-vllm-jump-test:f8d35134}
 echo "$(date -u +%FT%TZ) tree $TREE, GPU $GPU, image $IMG" > "$T.out"
-timeout 1500 docker run --rm --gpus "device=$GPU" --cpus 4 --network none --memory 16g \
+timeout 1500 docker run --rm --gpus "device=$GPU" --cpus 4 --network none --memory "${MEM:-16g}" \
   -v "$TREE:/src:ro" -v "$L/$TAG.sh:/cmd.sh:ro" \
   ${EXTRA:+-v "$EXTRA:/extra:ro"} \
   ${EXTRA_RW:+-v "$EXTRA_RW:/extra-rw:rw"} \

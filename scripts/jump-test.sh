@@ -17,6 +17,11 @@
 #             /models/qwen38fn-awq-g32). Unset = not mounted.
 #   env INTERP  1 = Triton's interpreter on CPU (TRITON_INTERPRET=1), for the
 #             kernel tests of a machine without a GPU.
+#   env MEM    memory limit of the container (docker --memory; default: none).
+#             Give one beside a serving stack whose PLE table is mlocked: the
+#             table's holder releases its lock when the CT's anon pages pass a
+#             line (scripts/ple_lock.py, the guard), and a suite's pages count
+#             there (2026-12-07: 11.9 GiB anon, the line at 17.7).
 # Prints the pytest summary line and the first FAILED/ERROR lines; the whole
 # output goes to <logfile>. Exit status = pytest's.
 #
@@ -39,6 +44,7 @@ mkdir -p "$(dirname "$LOG")"
 M=()
 [ -n "${HF_CACHE:-}" ] && M+=(-v "$HF_CACHE:/hf/hub:ro" -e HF_HOME=/hf)
 [ -n "${MODELS_DIR:-}" ] && M+=(-v "$MODELS_DIR:/models:ro")
+[ -n "${MEM:-}" ] && M+=(--memory "$MEM")
 # INTERP=1: run the Triton kernels through Triton's interpreter on CPU
 # tensors (slow, but it needs no GPU).
 [ "${INTERP:-0}" = 1 ] && M+=(-e TRITON_INTERPRET=1)
