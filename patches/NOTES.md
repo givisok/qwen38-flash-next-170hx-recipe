@@ -1028,3 +1028,67 @@ jump/develop back; the ref jump/prod-parser-markers-20261202 keeps the merge),
 then runs/ssm-ab/switch-config.sh without arguments (216 s). The worktree may
 stay. At the v0.35.0 rebase the engine file and the two upstream test files
 arrive verbatim when #61217 merges, and only our 153 canary lines stay ours.
+
+## BF16 Q in the QSA attention carried onto f8d35134 — TRIED AND ROLLED BACK (2026-12-06/07)
+
+`qsa-bf16-q-sm80-f8d35134.diff` (7 files, +516/-38) = the port of the 11-30 switch
+(the section "BF16 Q for QSA below sm_89" above) onto the production base f8d35134:
+commit 9a5ef06f1d in the workstation clone = 875fd16299 on the rig (branch
+`jump/feat/qsa-bf16-q-sm80` off `jump/develop` a2184930ac).
+`qsa-bf16-q-warmup-fp8q.diff` (2 files, +32/-5) = the warmup fix, 4e2b135844 =
+dec8cf310b (`jump/fix/qsa-bf16-q-warmup-fp8q`). Merged `--no-ff` into `jump/develop`
+as a57d9f05ed (in production 00:07:15-01:09:38 MSK 2026-12-07) and 7d74024980 (the
+control boot of the night only); `jump/develop` is back at a2184930ac, and the
+trial's merges stay reachable on `jump/prod/qsa-bf16q-trial-20261207`. **Neither
+patch is in production.** `qsa-bf16-q-sm80-launcher.diff` = the trial launcher's
+changed lines against the repo's scripts/run-qwen38fn-jump.sh (the knob, passed as
+VLLM_QWEN4_QSA_FP8_Q). After the rollback (02:51 MSK) the whole usual set on
+a2184930ac repeated the baseline bit for bit: 2,216 requests, 0 errors, the
+teacher-forced files and the reference logprob sha those of the baseline. Record:
+runs/qsa-bf16-q-sm80-20261206.txt.
+
+WHY IT WAS TRIED: #70349 came in with the base move of 12-05: with an FP8 KV cache
+the QSA attention casts its query to FP8-e4m3 (unit scale). Below sm_89 there is no
+FP8 matrix multiply and the kernel upcasts that Q again - nothing gained, 3 mantissa
+bits instead of BF16's 8 on every Q.K product. The Triton cache shows the kernel's Q
+pointer as `tt.ptr<i8>` in every build since 12-05T10Z and `bf16` in all 42 builds
+before. At the kernel the BF16 path is 169-240 times nearer a float32 reference
+(tests/models/qwen4_exp/test_qsa_bf16_q_kernel.py).
+
+WHY IT IS NOT IN PRODUCTION: the model's likelihood says the opposite. Teacher-forced
+logprobs (runs/jump/deep, the same corpora and token ids; mean logprob per token,
+higher = the model predicts the text better):
+
+    old base 70b67cf805, Q BF16 (12-05 11:23 and 14:35 MSK):  code -0.5073  prose -2.0268  Russian -1.7287
+    new base f8d35134, Q FP8 (prod since 12-05; 12-06 w1):   code -0.4988  prose -2.0340  Russian -1.7252
+    new base, Q BF16 (this port, 12-07 00:38 MSK):           code -0.4986  prose -2.0645  Russian -1.7295
+
+With BF16 Q prose loses 0.030 nat/token (+3.1 % perplexity), Russian 0.004, code
+nothing - and the new base with BF16 Q is below the old base, which had BF16 Q. The
+files are bit-reproducible for fixed numerics (12-06 08:41 and 23:23 MSK: identical
+over 757,666 positions), so these differences are the change itself, not the boot.
+The hard gates are equal (needles 18/18, recall 30/0/0, deep check 0 FAIL), the speed
+inside the lanes' bands, the tests green - none of it matters once the purpose fails.
+The q-norm weights (max 1.4 in the language layers, 6.3 in the MTP layer; 0 % below
+2^-9) rule out range effects of e4m3: what the FP8 path adds is mantissa rounding,
+and the model predicts prose better with it. Why is open (offer 19 of the record).
+
+WHAT THE PORT HAD THAT THE 11-30 VERSION DID NOT: the FlashInfer guard (its prefill
+takes Q in the cache's dtype), the Blackwell guard (qsa_fp8's kernel decodes Q as e4m3
+pairs), and - after the incident - `_warmup_q_dtype`: below sm_89 FP8 Q reaches the
+kernel as raw bytes, so the warm-up builds its Q tensor as uint8 there, not as an FP8
+pointer. The 11-30 version built float8_e4m3fn: at the first boot with knob = 1
+(2026-12-07 01:09-01:28 MSK) the workers died with `type fp8e4nv not supported in
+this architecture` and the rig was down 18 min 41 s.
+
+VALIDATED, as far as the trial went: CPU 54 + 2 tests; the kernel test on GPU 1 (8/8;
+BF16 Q 4.5e-7 against FP8 Q 7.6e-5 mean squared distance to the reference at head_dim
+128); the suites A = B (parser 2074 passed and the same 2 errors, the fork's files 277
+passed / 131 skipped, failing ids only on B: 0); the warmup check beside the serving
+container (the tree without the fix fails on FP8 Q, with it OK on all three dtypes);
+the whole usual set on the candidate (2,207 requests, 0 errors) and on the control.
+
+AT THE NEXT BASE MOVE: the port does not ride along. #70349's numerics stay - they
+are upstream's, and on this model the better ones. If offer 19 is ever taken up, the
+patches here are the starting point: they apply to a pristine f8d3513405, and their
+tests are tests/models/qwen4_exp/test_qsa_q_dtype.py and test_qsa_bf16_q_kernel.py.

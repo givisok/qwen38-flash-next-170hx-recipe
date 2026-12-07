@@ -1,0 +1,500 @@
+# The reference evening of 2026-12-07: where production's numerics stand, the
+# dead-engine rule in switch-to.sh, and three arms that need no second boot.
+# Taken on the user's «Делай» (about 07:50 MSK) after the recommendation that
+# followed runs/qsa-bf16-q-sm80-20261206.txt: offer 18, offer 15 in a lean
+# form (the teacher-forced set is bit-reproducible, so an arm needs a boot and
+# 72 seconds, not the whole usual set), offer 16, and the question 19a.
+# Production was switched four times between 08:12 and 08:33 MSK (14 min 5 s
+# down in all) and is back on the state of the morning, checked; the whole
+# usual set ran on it afterwards (qref-return, section 6): the baseline's
+# numerics bit for bit, the speed in its bands, the parser check's known
+# sampled item failing once and clean on the rerun.
+#
+# SUMMARY
+# 1. Offer 18 is done and live (scripts/switch-to.sh, 41ce34b614a4d429): the
+# wait for a new stack ends when the engine's log says twice that the engine
+# died in its start-up (DEAD_LINE, DEAD_AFTER). Six scenarios in a local
+# harness, then on the rig: a boot made to fail was given up 20 s after it
+# started, and the fallback was serving 3 min 22 s later. In the night's
+# incident the fallback would have started at 01:15:28 MSK instead of
+# 01:25:05: 9 min 37 s of the 18 min 41 s.
+# 2. By the rig's quality measure - teacher-forced logprobs on three fixed
+# corpora, mean per token, higher = the model predicts the text better -
+# production's numerics are the best of the five states this base can run
+# (H is equal within 0.0013), and nothing on the serving side is left to
+# gain. Only the old base scores higher, by 0.0072 on prose, 0.0085 behind
+# on code:
+#
+#     state (all on main f8d35134 + a2184930ac)     Russian    prose     code
+#     PROD: FP8 KV, FP8 Q, int8 hop, YaRN x4       -1.7252   -2.0340   -0.4988
+#     H: the int8 PP hop off                       -1.7252   -2.0328   -0.5002
+#     R: BF16 KV, BF16 Q, hop off                  -1.7247   -2.0409   -0.5034
+#     Y: no YaRN override                          -1.7225   -2.0765   crashed
+#     BF16 Q on the FP8 cache (the night's)        -1.7295   -2.0645   -0.4986
+#     old base 70b67cf805: FP8 KV, BF16 Q          -1.7284   -2.0268   -0.5073
+#
+# The int8 hop costs nothing (0.0000 / +0.0013 / -0.0013 against prod). A
+# BF16 KV cache gains nothing (-0.0069 on prose, -0.0046 on code). Without
+# YaRN prose loses 0.0425, nearly all of it between 4k and 50k tokens - and
+# the server dies on any prompt past 262,143 tokens.
+# 3. Offers 15 and 16 are closed by this, 19a is answered (keep FP8 Q), and
+# the only quality lever left is the weights (offer 17). What the measure
+# does not say: section 7.
+#
+# Timeline (MSK): about 07:50 «Делай»; 07:55-08:12 the reading, the harness,
+# the warm-up check with a BF16 cache, the files of the arms; 08:12:24 the
+# series starts; 08:12:27-08:16:06 the test of the dead-engine rule and arm
+# H's boot (219 s); 08:17:11-08:18:25 H measured; 08:18:26-08:21:49 arm Y's
+# boot; 08:22:57-08:23:41 Y measured (the code corpus kills its worker);
+# 08:23:43-08:27:22 arm R's boot; 08:28:28-08:29:42 R measured;
+# 08:29:44-08:33:08 back to production (switched 08:33:28, checked 08:33:29);
+# 08:35:14-09:31:46 the whole usual set as qref-return: DONE, 2,207 requests, 0
+# errors; 09:39 the parallel turns once more; 09:45 the parser check once more
+# (0 FAIL).
+
+## 1. The question, and why three boots are enough
+
+The night left production on the query of the sparse attention in FP8
+(#70349) with two unexplained numbers: with Q in BF16 prose lost 0.030 a
+token on the new base, and the new base with Q in BF16 stood 0.038 below the
+old one, which had BF16 Q too. Two readings: the base move cost prose in
+every path and FP8 Q gives 0.030 back, or the BF16-Q path on the new base
+differs from the old base's somewhere. Either way something worth 0.03-0.04
+a token on prose was sitting somewhere, and it could be in production.
+
+The cheapest way to learn how far production is from the best numerics the
+server can do, and which serving-side term costs what: arms that differ from
+production in one term each, switched one after another, each measured with
+the teacher-forced set (runs/jump/scripts/deep-logprob.sh: code 673,266
+positions, prose 68,093, Russian 16,307; the same token ids since 12-05) and
+the reference prompt (logprob_ref.py). That is enough because those files do
+not fluctuate: in the night the control arm, another boot and another tree,
+equalled the baseline at every position. An arm is one boot and 72 seconds;
+the whole usual set (56 minutes) is needed only on the state production ends
+on.
+
+The terms (runs/upstream-sweep-20261206.txt section 11, offers 15 and 16):
+
+- the int8 PP handoff (VLLM_QWEN4EXP_PP_INT8_HOP, in production since
+  10-28): its quality evidence was three greedy prompts of a day when
+  greedy was not reproducible;
+- the KV cache's dtype (fp8_e4m3; with it Q in FP8 on this base) against
+  the checkpoint's own numerics: a BF16 cache, Q in BF16;
+- YaRN x4 over 262,144, on at every length as the card asks for 1M.
+
+## 2. Offer 18: switch-to.sh sees an engine that died in its start-up
+
+What the night showed (switch-20261206T220936Z-failed.dockerlog): the API
+process starts the engine core again by itself when it dies during the
+start-up, inside a container that stays "running". Five starts died, at
+22:12:41, 22:15:28, 22:18:21, 22:21:11 and 22:24:01Z, each about 2 min 50 s
+after the last (the weights load first, the warm-up kills it); each death
+logs one line in the API process's log:
+
+    RuntimeError: Engine core initialization failed. See root cause above. Failed core proc(s): {}
+
+switch-to.sh read only the container's state, so its wait saw a live
+container and ended at 22:25:05Z, a minute after the container's own
+restart policy had restarted it - 9 min 37 s after the second death, in a
+stack that was not going to come up.
+
+The change (scripts/switch-to.sh = the rig's runs/jump-next/scripts/
+switch-to.sh, 41ce34b614a4d429):
+
+    DEAD_LINE=${DEAD_LINE:-Engine core initialization failed}
+    DEAD_AFTER=${DEAD_AFTER:-2}
+    deaths() { docker logs qwen-intel 2>&1 | grep -cF "$DEAD_LINE"; }
+
+    # in try(), after the HTTP-200 check of every poll:
+    if [ "$DEAD_AFTER" -gt 0 ]; then
+      dead=$(deaths)
+      if [ "$dead" -ge "$DEAD_AFTER" ]; then
+        mark "$2: the engine died in its start-up $dead times after N s"
+        return 1
+      fi
+    fi
+
+It applies to both attempts of a switch, the launcher asked for and the
+fallback: a fallback whose engine dies twice is reported DOWN at once instead
+of after BOOT_TIMEOUT. DEAD_AFTER=0 is the old behaviour. What it does not
+cover: an engine that dies later, while serving (section 5, offer 21). The
+wait_healthy() function, unused before this record, is unused still.
+
+The line is safe to key on: in the saved logs of 12-05/06/07 it is in the one
+failed boot (five times) and in none of the 23 healthy ones.
+
+Tested three ways:
+
+1. A local harness (/tmp, not in the repo): the script with its RUN, its key
+   line and its health probe replaced, a fake docker whose log carries one
+   more death line per call, fake launchers. The engine dies twice: the new
+   script gives up at the second poll and falls back; the old one (HEAD's
+   copy) waits for BOOT_TIMEOUT. Never serves, no death line: both wait for
+   BOOT_TIMEOUT. DEAD_AFTER=0: the old path. Healthy: SWITCHED. Both die:
+   DOWN at the second poll of the fallback.
+2. The line against the saved logs (above).
+3. Live, as the first switch of the series (switch-20261207T051225Z): the
+   launcher runs/nd/qref-fail.sh = a container of the serving name, of the
+   serving image, that logs the line at once and again 20 s later and never
+   serves (no GPU, no port, no restart policy, nothing mounted), with arm H
+   as the fallback:
+
+    05:12:25Z PREFLIGHT ok: runs/nd/qref-fail.sh = vllm-jump-test:f8d35134 + /root/src/vllm-jump/develop-next (a2184930ac, jump/develop), overlay 31 files; fallback runs/nd/qref-H.sh
+    05:12:27Z stopped the serving container
+    05:12:47Z go: the engine died in its start-up 2 times after 20 s
+    05:12:47Z falling back to runs/nd/qref-H.sh
+    05:16:06Z fallback: HTTP 200 after 198 s (vllm-jump-test:f8d35134)
+    05:17:10Z WARM rc=0 resident=47.68/47.68GiB (100.0%)
+    05:17:10Z FELL BACK to runs/nd/qref-H.sh in 285 s
+
+   One death did not trigger it, the second did; the fallback's boot cost
+   what a boot costs, and the test itself 20 s.
+
+Corrected from the night's record: it said the fallback "would have started
+about 01:19"; the second death is logged at 22:15:28Z = 01:15:28 MSK.
+
+## 3. The arms
+
+Each arm is production with one term taken off or swapped (R with the
+handoff off as well), so that the switch script's fallback (the production
+launcher) is a true fallback for all three. Built on
+the rig by runs/nd/fix/qref-prep.sh (the repo's scripts/qref-prep.sh) from
+the production launcher and yml by exact-string replacement, the yml's key
+lines copied and never printed:
+
+- runs/nd/qref-H.sh (94035f65cacf261d) = run-qwen38fn-jump.sh with
+  PP_INT8_HOP's default 0.
+- configs/qref-yarn-off.yml (9df68af79dbd0b59) = the production yml without
+  the hf-overrides rope_parameters block (8 lines: rope_type yarn, factor
+  4.0, ...): the checkpoint's own rope_parameters (rope_type default).
+  max-model-len stays 1,048,576 - a mistake, section 5.
+  runs/nd/qref-Y.sh (4568b6e48ee54531) serves it.
+- configs/qref-bf16kv.yml (5b66597e9c9998b7) = the production yml with
+  kv-cache-dtype auto; runs/nd/qref-R.sh (325601df6909f3a8) serves it with
+  the hop off.
+
+Before any switch, the path R had never run on this base was warmed beside
+the serving container: scripts/qsa_warmcheck.sh CACHE=bf16 (the check now
+takes the cache's form) on the production tree - WARMCHECK OK, the kernel
+compiled in 11.9 s.
+
+runs/nd/fix/qref-series.sh (the repo's scripts/qref-series.sh) ran it end to
+end, detached: the test above; then for each arm switch-to.sh with
+BOOT_TIMEOUT=480, a check that what serves is the arm (the hop's value in the
+server's environment, the yml's sha inside the container), the teacher-forced
+set, the reference prompt, the request counters at both ends (a foreign
+request shows in their difference); then back to production, checked the same
+way against production's own values; then the whole usual set. On any exit
+before the end it puts production back first. Status: runs/nd/qref-series.status.
+
+The four switches (UTC):
+
+    05:12:27 stopped -> 05:16:06 HTTP 200 (219 s: the test 20 s + H's boot)
+    05:18:26 stopped -> 05:21:49 HTTP 200 (203 s: Y)
+    05:23:43 stopped -> 05:27:22 HTTP 200 (219 s: R)
+    05:29:44 stopped -> 05:33:08 HTTP 200 (204 s: back to production)
+    14 min 5 s down in all. GPU KV pool: H 8,489,178 tokens, Y 8,515,558,
+    R 4,367,417 (a BF16 cache is twice the bytes), production 8,522,153.
+    The teacher-forced set took 72 s on H and on R (code 62, prose 7,
+    Russian 3); 3 requests each, the reference prompt 1: no foreign request.
+
+The numbers (scripts/qcmp.py; mean logprob per token, top-1 accuracy in
+brackets; d = arm - production, over the valid positions; windows of 4,000
+positions):
+
+    state                                        Russian            prose              code
+    PROD (qb16q-before, 12-06 23:23 MSK)         -1.7252 64.36 %    -2.0340 57.80 %    -0.4988 87.98 %
+    H                                            -1.7252 64.36 %    -2.0328 57.84 %    -0.5002 87.92 %
+    R                                            -1.7247 64.40 %    -2.0409 57.76 %    -0.5034 87.81 %
+    Y                                            -1.7225 64.38 %    -2.0765 57.43 %    (crashed)
+    BF16 Q on the FP8 cache (the night, 00:38)   -1.7295 64.32 %    -2.0645 57.49 %    -0.4986 87.96 %
+    old base 70b67cf805 (12-05 14:35 MSK)        -1.7284 64.25 %    -2.0268 57.94 %    -0.5073 87.69 %
+
+    against production:      d        windows up/down   median    min       max      |d|    top-1 flips
+    H    Russian          +0.0000     1 /  4 of  5    -0.000   -0.014   +0.003   0.096     5.1 %
+         prose            +0.0013    10 /  8 of 18    +0.000   -0.028   +0.015   0.135     6.8 %
+         code             -0.0013    80 / 89 of 169   -0.000   -0.046   +0.017   0.048     1.9 %
+    R    Russian          +0.0006     2 /  3 of  5    -0.001   -0.015   +0.008   0.131     6.4 %
+         prose            -0.0069     7 / 11 of 18    -0.004   -0.042   +0.032   0.195     9.1 %
+         code             -0.0046    78 / 91 of 169   -0.000   -0.231   +0.023   0.063     2.5 %
+    Y    Russian          +0.0027     2 /  3 of  5    -0.001   -0.023   +0.009   0.211    10.2 %
+         prose            -0.0425     4 / 14 of 18    -0.025   -0.131   +0.011   0.328    14.4 %
+    night's candidate
+         Russian          -0.0043     1 /  4 of  5    -0.003   -0.017   +0.002   0.131     6.7 %
+         prose            -0.0304     1 / 17 of 18    -0.017   -0.128   +0.005   0.201     9.5 %
+         code             +0.0002    90 / 79 of 169   +0.000   -0.061   +0.065   0.062     2.4 %
+
+    prose, window by window, against production (4,000 positions each):
+    H   +0.001 +0.000 -0.007 -0.008 +0.001 +0.015 +0.015 -0.010 +0.002 +0.006 +0.009 -0.001 -0.001 +0.000 +0.003 -0.003 -0.001 -0.028
+    R   -0.002 -0.014 -0.042 -0.036 -0.038 +0.002 +0.032 -0.019 -0.004 -0.009 +0.002 -0.003 +0.003 +0.002 +0.006 +0.007 -0.005 -0.018
+    Y   +0.005 -0.038 -0.058 -0.090 -0.112 -0.079 -0.131 -0.068 -0.021 -0.082 -0.030 -0.014 -0.007 +0.002 -0.007 +0.011 -0.006 +0.006
+
+    code, bands of 50,000 positions, against production:
+    H   -0.001 -0.006 -0.014 -0.000 +0.003 +0.000 +0.002 -0.000 +0.001 -0.002 +0.000 +0.001 -0.001 -0.001
+    R   -0.003 -0.032 -0.013 -0.013 -0.006 +0.000 +0.002 +0.000 +0.001 +0.001 +0.000 +0.000 +0.000 +0.001
+    the night's candidate, against production:
+        +0.001 -0.005 -0.001 +0.002 +0.005 -0.000 +0.001 -0.000 -0.001 +0.000 -0.000 +0.001 +0.000 +0.002
+
+    the reference prompt (14,843 logprobs), sha256 of the file's first 16:
+    production 971508e72fca6efb, H 1b3cc4c28795e56a, R 3f5e2f2f4e64c63c,
+    the night's candidate f3ae799880cad743, Y not obtained: every term
+    changed it, so every arm's change took.
+
+## 4. Reading, term by term
+
+a) The int8 PP handoff costs nothing measurable: +0.0000 / +0.0013 / -0.0013,
+   windows up and down alike on all three corpora, the worst band of code
+   -0.014 and the best +0.003. Its price in quality was never measured
+   before; now it is: none. Its price in speed off is -13...18 % on a cold
+   long prefill (10-28). It stays on.
+b) The KV cache in FP8 with Q in FP8 loses nothing to the checkpoint's own
+   numerics: R (BF16 cache, BF16 Q, hop off) is 0.0069 below production on
+   prose, 0.0046 on code, 0.0006 above on Russian - and loses on code in the
+   50k-200k bands (-0.032, -0.013, -0.013, -0.006), equal elsewhere. Twice
+   the bytes of KV pool (8.5M against 4.4M tokens) buy nothing here.
+c) YaRN stays. Without the override, prose loses 0.0425 - window by window:
+   the first 4k equal (+0.005), 4k-50k tokens -0.038 to -0.131, from 52k on
+   equal again - and Russian is a wash (+0.0027, 2 windows up 3 down). And
+   the state cannot serve what production serves: section 5.
+d) The night's candidate is the outlier, and now it can be seen from two
+   sides: BF16 Q on the FP8 cache is 0.0304 below production on prose, and
+   0.0235 below R, which has the same BF16 Q on a BF16 cache. Against R the
+   candidate is -0.0048 on Russian and +0.0048 on code; against the old
+   base, which ran the same path (BF16 Q on an FP8 cache) at -2.0268, it is
+   -0.0376. So it is not "BF16 Q" that costs 0.030 on prose: it is BF16 Q
+   against the FP8 cache as the new base's kernel serves it. Production does
+   not run that path.
+e) The old base keeps 0.0072 on prose over production (0.0141 over R) and is
+   0.0085 behind on code - the base move's own trade, as its day read it
+   ("code better, prose neutral").
+
+By this measure, then, production is where the serving side should be: every
+term taken off or swapped costs likelihood or nothing.
+
+## 5. The YaRN arm's crash: no rope scaling, no prompt past 262,143 tokens
+
+Arm Y was built with max-model-len 1,048,576 so that the code corpus (673k
+tokens) would score in full - on the thought that a model without rope
+scaling would merely extrapolate past its native window. It does not
+extrapolate; it dies. The Russian (16k) and prose (68k) corpora scored; 34 s
+into the code corpus (switch-20261207T052341Z-before.dockerlog):
+
+    IndexKernel.cu:111: Assertion `-sizes[i] <= index && index < sizes[i] && "index out of bounds"` failed.
+    vllm/v1/worker/model_runner.py:2153 execute_model
+      vllm/models/qwen4_exp/nvidia/model_state.py:115 prepare_inputs
+        vllm/models/qwen4_exp/nvidia/ngram_embedding.py:923 stage_host_rows
+    Worker proc VllmWorker-0 died unexpectedly (exit code: None), shutting down executor.
+    "POST /v1/completions HTTP/1.1" 500 Internal Server Error
+
+The assert is a CUDA one and is reported at the next synchronisation, which
+is that line of the fork's PLE staging; the index out of bounds is the
+rotary cache's. Without the override the QSA layers' rotary embedding is
+built with max_position = the checkpoint's 262,144 and rope_type default
+(nvidia/qsa.py:811-812), so its table covers 262,144 positions; with YaRN x4
+it covers four times that. The reference prompt, sent next, got "Connection
+reset by peer"; the API process stayed up on a dead engine until the next
+switch replaced the container (offer 21).
+
+So the arm's code corpus was not measured, and offer 16's config, if ever
+taken up, has to carry max-model-len 262,144 as it was written - and by (c)
+there is no reason to take it up. scripts/qref-prep.sh, as it ran, still
+carries the guess in its comments and in the yml's header; it is kept as the
+script of the evening, so a rerun of the arm has to change max-model-len
+first.
+
+## 6. Back to production, and the usual set
+
+    05:29:44Z stopped the serving container
+    05:33:08Z go: HTTP 200 after 203 s (vllm-jump-test:f8d35134)
+    05:33:28Z SWITCHED to run-qwen38fn-jump.sh in 225 s
+    05:33:29Z 3. production is back: health 200, VLLM_QWEN4EXP_PP_INT8_HOP=1, config 1e44a8e476a768c8, restarts 0
+
+    05:35:14Z the whole usual set launched as qref-return (+329 s after the boot)
+    06:31:46Z FULLCHAIN DONE in 56 min 7 s: 2,207 requests (644 + 449 + 519 +
+             145 + 1 + 428 + 16 + 5 by parts), errors in the log 0, restarts 0,
+             PLE resident 47.68 of 47.68 GiB
+    06:32:18Z the series packed /tmp/qref-all.tgz (127 files) and ended:
+             QREF SERIES DONE
+
+What it says, against the night's chains of production's numerics (before =
+the baseline of the trial, rollback = the state of the 02:51 return; the
+columns are the same extraction as the night's table):
+
+                                         return        before        rollback
+    teacher-forced files, 4 corpora      the baseline's, sha256 for sha256
+    reference logprob sha16              971508e72fca6efb, 14,843 positions
+    logprob gate, 7,469 / 29,040 pos.    -2.9225 / -2.5668 in all three
+    needles at 1M, 6 depths x 3 runs     18/18         18/18         18/18
+    recall ok / hall / miss, resume      30/0/0        30/0/0        36/0/0
+    recall ok / hall / miss, cold        30/0/0        30/0/0        36/0/0
+    FIRST/LAST both right (res, cold)    10,8          9,10          12,12
+    exact quotations r/c/c2              5/6/6 of 8    7/8/8 of 9    11/10/10 of 11
+    nd_probe, run to run                 0/862         0/862         0/862
+    deep check                            0 FAIL
+    parser check                          1 FAIL (tools_auto); again at 06:45Z: 0 FAIL
+    code battery: acceptance / a step    64.4 % / 3.58 in all three
+    std_battery: acceptance / aggregate  63.4 % / 671  63.4 % / 777  63.4 % / 729
+    resend of a 77k turn, header ms      157.7         9.6 *         145.8
+    solo lanes py / rust / edit / sql    172.9/225.5/231.1/356.7
+                                         172.9/225.1/230.5/356.2
+                                         172.0/224.4/230.0/355.3
+    N=6 aggregate tok/s (acceptance)     647 (66.2)    703 (67.2)    669 (64.9)
+    sd_bench 1, N=1 median: code / prose / structured
+                                         245.0/183.2/288.5
+                                         244.4/183.7/287.5
+                                         244.0/183.0/283.4
+    sd_bench 1, N=4 aggregate            556.6/469.7/726.7
+                                         513.9/449.4/723.1
+                                         517.6/444.6/700.3
+    N=8 aggregate, every reading: code   1001-1088     1020-1089     942-1097
+      prose                               833-996       831-998       832-989
+      structured                          1385-1405     1404-1646     1354-1404
+    parallel turns N=4 / N=8, s          2.256/4.011   2.316/3.808   2.305/3.897
+      ten more groups a level, 06:39Z    2.324/3.824   -             -
+    cold TTFT 8k / 32k / 120k / 256k, s  1.25/3.24/10.98/23.91
+                                         1.26/3.24/10.90/23.77
+                                         1.24/3.24/10.98/23.99
+    conversation, 6 runs, N=1 medians:
+      code                               243.3-245.2   243.3-245.5   243.0-245.0
+      prose                              182.3-184.1   182.6-184.2   182.6-183.8
+      structured                         284.6-287.7   284.9-287.0   285.3-286.7
+      verification step, ms              18.37-19.05   18.66-19.04   18.67-19.18
+      acc_len                            4.09-4.12     4.07-4.09     4.06-4.08
+    TTFT at 32k, two runs, s              3.13/3.14     3.14/3.14     3.15/3.18
+    * a server 7.5 hours in use; the night's other fresh chains: 147.2, 155.9
+
+Three lines of it were read a second time before this was written.
+
+The parser check's one FAIL is the known sampled item (offer 10 of
+runs/prefix-tokenization-cache-20261206.txt, where 0.7 % of the samples on
+the engine's cached path and 2.6 % on the cold one came off the criterion):
+its first tools request goes at the server's default temperature, and this
+time the call came back without its city - get_weather({"unit":
+"celsius"}) - where the night's four chains and the
+same set's own deep check 35 minutes earlier got {"city": "Paris", "unit":
+"celsius"}. Sent 60 times at 06:45Z: 60/60 by the check's criterion, and 5/5
+at temperature 0. The whole check again at 06:45:48Z: 0 FAIL, its other
+sections equal (120 answers parsed, p(name) 0.961). The chain logged the
+step as rc=0 - the wrapper's exit status does not carry its FAIL, offer 10's
+second half.
+
+The parallel turns' wall at N=8 read 4.011 s (five groups: 3.88 4.01 4.23
+4.18 3.99) against 3.804-3.897 in the night's three fresh chains, with N=4
+faster than all three (2.256). Ten more groups a level at 06:39Z, the server
+quiet: N=8 3.71 3.73 3.74 3.80 3.82 3.83 3.92 3.98 4.06 4.18, median 3.824 s;
+N=4 2.324. Every group of both runs lies in the night's own spread
+(3.69-4.20): a median of five groups moves by 3 %, and the server did not.
+
+The recall gate's softer lines - FIRST/LAST 10,8 of 12, quotations 5/6/6 of
+8 - sit at the low edge of the night's spread (9,10 / 9,10 / 12,10 / 12,12;
+7/8/8 of 9, 8/7/7 of 8, 10/9/9 of 12, 11/10/10 of 11), and the reason is in
+the gate, not in the server. Its first turn has the server write a report,
+and that prompt carries the run's tag ([session <tag>-<i>]), so every run
+asks for six new reports and the codes to recall are new (the gate's own
+requests are greedy). In this run the third report (6,231 tokens) came
+without a single code - as the third did in the night's before arm and the
+fifth in its after arm - so that conversation had nothing to recall (0/0/0,
+no FIRST/LAST to check, no sentence to quote), and the other five gave 6/6
+with 0 hallucinated and 0 missed on both paths. With a new fixture every
+run, FIRST/LAST and the quotations cannot be compared run to run;
+ok/hall/miss can, and it is clean (offer 22).
+
+So the returned server is production as the morning measured it: four
+teacher-forced corpora over 757,666 positions and the reference prompt's
+14,843 logprobs equal to the baseline's bit for bit, nd_probe identical,
+the solo and conversation lanes within 0.7 % and 1.8 % of the night's
+medians.
+
+## 7. What the measure says, and what it does not
+
+It says: on three fixed corpora the model's likelihood is highest, among the
+states this server can run, in the one production runs. It is
+bit-reproducible, so the ranking is not noise.
+
+It does not say that the answers are better. Three things in one evening
+point the same way:
+
+- The YaRN arm moved prose by 0.04-0.13 in one range of positions and by
+  nothing in another: likelihood responds strongly to what an attention
+  scale does, not only to how exact the computation is.
+- In the night the draft head - trained by the model's authors against their
+  own target - agreed with the target's next token 5.5 points more often
+  with Q in BF16 than with the rounded Q production runs.
+- The kernel test puts the BF16-Q path 169-240 times nearer a float32
+  reference, and its likelihood is lower.
+
+So "higher likelihood" and "nearer the model as its authors ran it" are not
+the same thing, and neither is "better answers on the rig's tasks". The
+hard gates (needles, recall, parser, deep check) were equal in every state
+that ran them. A change of numerics is worth making for a gain in answers,
+and the rig has no measure of answers: offer 20.
+
+## 8. Lessons
+
+1. A bit-reproducible measure makes experiments cheap: one boot and 72
+   seconds per arm replaced the 56-minute set, and four fits of downtime
+   answered three offers.
+2. An arm that changes one term needs the production launcher as its
+   fallback - true only while the tree and the image are production's; a
+   tree with a different default (the night's trial) needs its own.
+3. Check that what serves is the arm before measuring it (the environment
+   variable and the yml's sha inside the container): a launcher whose change
+   did not take would have measured production and called it something else.
+4. "The model will merely extrapolate past its native window" was a guess;
+   the rotary cache is sized by the config, and a candidate that cannot
+   serve the corpus must not be sent the corpus. The arm's own result (two
+   corpora scored before the third killed it) is what a wrong guess costs.
+5. A switch script that waits on the container's state cannot see a dead
+   engine; it now reads the log. The next step is the same eye at run time
+   (offer 21).
+6. A here-document nested in another with the same delimiter ends the outer
+   one early: the rest of a script of this evening ran as commands in the
+   outer shell. Every write outside the scratch directory was refused.
+
+## 9. Offers
+
+Closed by this record:
+
+- 15 (the reference evening): done in the lean form; the hop costs nothing,
+  a BF16 cache gains nothing, production stands.
+- 16 (YaRN off below 262,144): worse by 0.0425 on prose, and the server dies
+  past 262,143 tokens without rope scaling. Not to be taken up.
+- 18 (switch-to.sh's blind wait): done, in production's copy of the script.
+- 19a (which Q to keep): keep FP8 Q. 19b and 19c asked why the BF16-Q path
+  on an FP8 cache lost 0.038 against the old base: production does not run
+  that path and R shows BF16 Q itself is not the cost. Recommended closed;
+  if ever wanted, it is a question for upstream (the kernel's BF16-Q-on-
+  raw-e4m3 path on sm_80 between 70b67cf805 and f8d3513405).
+
+New:
+
+20. A measure of answers for the rig. Every quality decision now rests on
+    the likelihood of three corpora (section 7). A fixed set of tasks with
+    checkable answers - multiple-choice accuracy through logprobs (an
+    lm-evaluation-harness run against the server: MMLU and a Russian set
+    are an evening's install and about an hour of rig time, no downtime),
+    plus what the gates already do for tools and retrieval - would say
+    whether a numerics state changes what the model gets right. Calibrate on
+    production once; then it is 30-60 minutes per arm, and the arms of this
+    evening are the first thing to re-read with it. Cost: about a day, and
+    its power to tell 0.03-nat states apart is not guaranteed.
+21. An engine that dies while serving leaves the rig up and dead. In the YaRN
+    arm the API process stayed up on a dead engine and the next client got
+    "Connection reset by peer"; docker's restart policy did not fire (the
+    container was "running"). switch-to.sh's new rule covers the start-up
+    only. A watchdog (a systemd timer: no /v1/models for N minutes while the
+    container runs, or "EngineDeadError" in its log -> docker restart) is
+    about an hour; its test is one killed engine on a candidate boot (about
+    5 min down).
+
+22. The recall gate draws a new fixture every run. Its first turn has the
+    server write six reports, and the prompt carries the run's tag, so the
+    codes to recall are new each time; a report may come without codes at all
+    (3 of the last 5 runs: the before and return arms' third, the after arm's
+    fifth), and FIRST/LAST with the quotations then move with the fixture,
+    not with the server (section 6). Fix the six reports once (written at
+    temperature 0 with a fixed tag, kept as files) and send them as the
+    assistant's turn: the gate becomes a retrieval measure with a fixed
+    denominator that two numerics can be compared on - the first thing offer
+    20 would want of it. About an hour, no downtime. Until then read its
+    ok/hall/miss and count the reports without codes apart.

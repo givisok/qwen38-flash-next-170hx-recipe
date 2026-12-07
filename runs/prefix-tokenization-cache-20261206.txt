@@ -672,6 +672,11 @@ agents.
      its check - today the chain reads rc=0 whatever it says. Half an
      hour. No speed in it: the usual set's one red line of the day was
      this.
+     -> 2026-12-07: the third day with it - the reference evening's usual
+        set read 1 FAIL (a call without its city: get_weather({"unit":
+        "celsius"})), 60/60 right after, the whole check clean 17 min
+        later, the chain again rc=0
+        (runs/reference-evening-20261207.txt, section 6). Still open.
   11. The tokenizing threads off busy hyperthread siblings (section 9):
      CT 101's CPUs 18-21 have theirs in CT 102. The bound is a few per
      cent of a miss; the larger piece is a CPU placement of the server's

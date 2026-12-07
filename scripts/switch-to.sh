@@ -12,8 +12,13 @@
 # container is stopped (an explicit docker stop beats the unless-stopped
 # policy), the launcher is run, and /v1/models is polled with the key until
 # it answers 200. BOOT_TIMEOUT (default 1500 s) is the budget; a container
-# that stopped running ends the wait a minute later. A serving stack gets
-# the PLE table warmed and its boot marks read into the status file.
+# that stopped running ends the wait a minute later - and so does an engine
+# that died in its start-up twice: its API process starts it again inside a
+# container that stays "running", and logs one DEAD_LINE per death (an engine
+# that died five times kept the rig down 18 min 41 s on 2026-12-07, under a
+# container the wait took for alive). DEAD_AFTER=0 turns that off. A serving
+# stack gets the PLE table warmed and its boot marks read into the status
+# file.
 # A stack that does not serve is replaced by the fallback launcher the same
 # way, so the rig is never left down by a failed boot; if that fails too, the
 # last line says DOWN. A kill after the stop puts the fallback back as well.
@@ -43,6 +48,14 @@ code() {
 mark() { echo "$(date -u +%FT%TZ) $*" | tee -a "$ST"; }
 # the default of a launcher's variable: BASE=${BASE:-<default>}
 default() { sed -nE "s/^$1=\\\$\\{$1:-([^}]*)\\}.*/\\1/p" "$RUN/$2" | head -n 1; }
+
+# The line the API process prints when the engine core fails to start
+# (RuntimeError: Engine core initialization failed. See root cause above.):
+# in the logs of 2026-12-05/06 it is in the one failed boot and in none of
+# the 23 healthy ones.
+DEAD_LINE=${DEAD_LINE:-Engine core initialization failed}
+DEAD_AFTER=${DEAD_AFTER:-2}
+deaths() { docker logs qwen-intel 2>&1 | grep -cF "$DEAD_LINE"; }
 
 # 0 when /v1/models answers 200; gives up after $1 s, or a minute after the
 # container stopped running.
@@ -76,11 +89,18 @@ boot_marks() {  # $1 = launch output
 try() {  # $1 = launcher, $2 = label; 0 when it serves
   ( cd "$RUN" && bash "$1" ) > "$J/switch-$S-$2.launch.out" 2>&1 \
     || mark "$2: launch rc=$?"
-  local t0=$(date +%s)
+  local t0=$(date +%s) dead
   while [ $(( $(date +%s) - t0 )) -lt "$BOOT_TIMEOUT" ]; do
     if [ "$(code)" = 200 ]; then
       mark "$2: HTTP 200 after $(( $(date +%s) - t0 )) s ($(docker inspect -f '{{.Config.Image}}' qwen-intel))"
       return 0
+    fi
+    if [ "$DEAD_AFTER" -gt 0 ]; then
+      dead=$(deaths)
+      if [ "$dead" -ge "$DEAD_AFTER" ]; then
+        mark "$2: the engine died in its start-up $dead times after $(( $(date +%s) - t0 )) s"
+        return 1
+      fi
     fi
     case "$(docker inspect -f '{{.State.Status}}' qwen-intel 2>/dev/null)" in
       running) ;;

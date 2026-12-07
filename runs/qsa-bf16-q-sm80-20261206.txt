@@ -1,0 +1,753 @@
+# BF16 Q in the QSA attention below sm_89 on an FP8 KV cache: the switch of
+# 2026-11-30 carried onto the base f8d35134 (branch jump/feat/qsa-bf16-q-sm80
+# 875fd16299 + jump/fix/qsa-bf16-q-warmup-fp8q dec8cf310b), in production for
+# 62 minutes (2026-12-07 00:07:15-01:09:38 MSK, jump/develop a57d9f05ed),
+# measured in four arms of the whole usual set, and ROLLED BACK at
+# 02:51:00 MSK: with Q in BF16 the model's likelihood is lower. Offer 14 of
+# runs/upstream-sweep-20261206.txt section 11, taken on the user's «Попробуй
+# давай, но пожалуйста проверь скорость и тесты» (2026-12-06 22:50 MSK); the
+# rollback is my decision of 02:10 MSK under that go - the user was asleep,
+# this record is the report.
+#
+# SUMMARY
+# Production at the end = what served before the trial: vllm-jump-test:f8d35134 +
+# jump/develop a2184930ac in /root/src/vllm-jump/develop-next (31 overlay
+# files), the launcher without the knob (sha256 d2a05ac4eacd5b4c = the recipe
+# repo's committed scripts/run-qwen38fn-jump.sh), the query of the
+# sparse-attention layers in FP8-e4m3 as upstream #70349 has it since the
+# base move of 12-05.
+# What was right: the query IS cast to FP8-e4m3 with the unit scale since
+# 12-05 (the Triton cache's Q pointer: tt.ptr<i8> in every build since, bf16
+# in the 42 before); below sm_89 it buys nothing (no FP8 matrix multiply
+# there, the kernel upcasts it again); the BF16 path is 169-240 times nearer
+# a float32 reference at the kernel.
+# What was wrong: the inference that this costs the model anything.
+# Teacher-forced logprobs (runs/jump/deep, the same corpora and ids; mean per
+# token, higher = the model predicts the text better):
+#     old base, Q in BF16 (12-05):           code -0.5073  prose -2.0268  Russian -1.7287
+#     new base, Q in FP8 (production):       code -0.4988  prose -2.0340  Russian -1.7252
+#     new base, Q in BF16 (the candidate):   code -0.4986  prose -2.0645  Russian -1.7295
+# With BF16 Q prose loses 0.030 nat/token (+3.1 % perplexity), Russian 0.004,
+# code nothing - and the new base with BF16 Q is 0.038 below the old base,
+# which had BF16 Q. These files are bit-reproducible for fixed numerics (the
+# control arm, another boot and another tree, equals the baseline at every
+# position of 757,666), so the difference is the change itself. The hard gates
+# were equal and the speed inside the lanes' bands; the purpose was accuracy.
+# Found on the way, and the reason this is a trade and not a loss: the base
+# move of 12-05 took 5.5 points off the code battery's MTP acceptance (69.8 %
+# until it, 64.4 % since; 3.77 -> 3.58 tokens a step) - unseen in that day's
+# speed table, because the aggregate lanes rose for other reasons. It is
+# #70349's Q: the candidate reads 69.9 % / 3.80. So: FP8 Q, prose +0.030 nat
+# a token and acceptance 64 %; BF16 Q, acceptance 70 % and prose -0.030.
+# Accuracy has priority on this rig, and the pre-trial state is the one
+# measured for 36 hours: that is what production went back to. The other is
+# one switch away (section 10).
+# The price of the night: the candidate served 62 minutes; the rig was down
+# 18 min 41 s (01:09:38-01:28:19 MSK) when the control boot died in the kernel
+# warm-up - the knob's other value had never been booted and did not boot
+# (fixed, proven beside the serving container); and three switches of 3.5 min
+# each (the candidate's, the control's, the rollback's): 29 min 2 s down in
+# all.
+# After the rollback the whole usual set ran once more on the final
+# production (02:52:09-03:48:30 MSK, 2,216 requests, 0 errors): the
+# teacher-forced files equal the baseline's bit for bit, the reference
+# prompt's logprob sha and the battery's 64.4 % / 3.58 are the baseline's,
+# the speed within 1 % of the control's, but one reading of the parallel
+# turns at N=8 (+2 %).
+# What stays: the patches (tried, not in production), scripts/qsa_warmcheck
+# (an A/B knob is a deployable path: boot-test it), and the knowledge that
+# this rig's teacher-forced logprobs do not fluctuate between boots.
+# Open: why the model predicts prose better with a rounded query (offer 19);
+# switch-to.sh's blind wait on an engine dead in its start-up (offer 18).
+# -> 2026-12-07 08:12-08:33 MSK: offer 18 done (tested live); 19a answered by the
+# reference evening of the same morning - keep FP8 Q; 19b and 19c recommended
+# closed (BF16 Q on a BF16 cache is within 0.007 of production: the path that
+# loses 0.030 is BF16 Q against the FP8 cache, which production does not run).
+# runs/reference-evening-20261207.txt.
+#
+# Timeline (MSK): 12-06 22:05 the finding; 23:04 the port (9a5ef06f1d in the
+# workstation clone); 23:30-23:50 the tests on the rig; 22:53-23:48:54 the
+# baseline arm on the running server; 12-07 00:03:20-00:07:15 the switch
+# (235 s); 00:08-01:04:07 the candidate arm; 01:09:38-01:28:19 THE INCIDENT -
+# the control boot died in the kernel warmup, the rig down 18 min 41 s
+# (section 6); 01:31 the fix (4e2b135844); 01:40 its proof in a side
+# container; 01:42:07 the merge (7d74024980); 01:42:24-01:46:55 the control
+# boot (271 s); 01:47:34-02:44:24 the control arm; 02:10 the decision;
+# 02:46:36-02:51:00 the rollback switch (266 s; serving again at
+# 02:49:58); 02:52:09-03:48:30 the rollback arm (FULLCHAIN DONE, 2,216
+# requests, 0 errors); 03:53-03:57 qsa_warmcheck.sh live-tested on the rig.
+
+## 1. The finding (2026-12-06 22:05 MSK), and what of it survived the trial
+
+The question was «А по улучшению качества есть что то ?». Upstream had nothing
+for accuracy in this rig's lane that day (the sweep record, section 11). On
+the rig there was one candidate, offered as 14 with the words "the loss is
+strictly one-sided":
+
+- Upstream #70349 (merged 11-28; in main f8d3513405, NOT in the old base
+  70b67cf805) makes the QSA attention take its query as FP8-e4m3 whenever
+  the KV cache is FP8: nvidia/qsa.py's layer sets
+  `self.q_dtype = torch.float8_e4m3fn if self.kv_cache_dtype in ("fp8",
+  "fp8_e4m3") else torch.bfloat16`, and its forward casts
+  `query.to(self.q_dtype)` - with the unit scale (the checkpoint's q_scale
+  tensors are dropped at load; the layer keeps k_scale and v_scale only).
+  The rig's config has kv-cache-dtype: fp8_e4m3.
+- Below sm_89 there is no FP8 matrix multiply in Triton. ops/qsa.py's split-K
+  kernel upcasts that Q to fp16 again: the same FLOPs as before, with 3
+  mantissa bits on Q where BF16 has 8 - on every Q.K product of the
+  sparse-attention layers. It buys nothing on these cards (170HX = sm_80).
+- The switch against it was written on 11-30 for the rebase target
+  (patches/qsa-bf16-q-sm80.diff, on main 6d779a4ff1, a workstation branch,
+  never on a GPU). The base move of 12-05 re-ported the fork's 29 files onto
+  f8d3513405; that branch was not among them.
+
+Three confirmations, none needing a restart, and all three still stand:
+
+1. The Triton cache on the rig (runs/triton-cache/cache/*/
+   _qsa_sparse_paged_gqa_splitk_kernel*.ttir; the first `tt.ptr<...>` of
+   the IR is the Q pointer): bf16 in all 42 builds from 10-22 to 11-29,
+   `i8` in the five builds of 12-05T10 (the base move's first boot), bf16
+   again in the five builds of 12-06T21:06 (the candidate's boot) and `i8`
+   in the control's five builds of 12-06T22:45.
+2. The kernel test of section 3: with the same FP8 cache the BF16-Q path
+   sits 169-240 times nearer to a float32 reference than the FP8-Q path.
+3. The production tree itself: `git diff f8d3513405 HEAD` in the QSA
+   attention files was empty before this work - the fork ran stock #70349.
+
+What did not survive is the inference drawn from it in the offer and in my
+first reading of the arms: that a less precise query is a loss for the
+model. Section 8: on this model the likelihood of prose is HIGHER with the
+rounded query. The old base's stored runs, on the rig since 12-05, say it
+in five minutes - once thought of; they were read at 02:05, three hours
+after the candidate went in.
+
+## 2. The port: what is in it (7 files, +516/-38; commit 9a5ef06f1d =
+# 875fd16299 on the rig)
+
+One switch, read once per layer:
+
+    qsa_q_dtype(kv_cache_dtype)          # nvidia/qsa.py
+      VLLM_QWEN4_QSA_FP8_Q = "1"    -> FP8 Q always (what upstream does)
+                              "0"    -> never
+                              "auto" -> FP8 Q only from sm_89 up (default)
+
+keyed on the dtype's NAME (an NVFP4 cache is uint8 storage too). On sm_89+
+the cache is a native float8 tensor and nothing changes; below sm_89 "auto"
+keeps Q in BF16. Everything downstream follows `layer.q_dtype`:
+
+- nvidia/qsa.py: `self.q_dtype = qsa_q_dtype(self.kv_cache_dtype)`; the
+  FlashInfer path refuses BF16 Q on an FP8 cache (its prefill takes Q in
+  the cache's dtype).
+- ops/qsa.py `qsa_scales(q, k_cache, head_dim, k_scale, v_scale)`: BF16 Q
+  on raw e4m3 bytes folds 2^8 into the score and the output scale once
+  (for K and V), not 2^16 for Q too; FP8 Q on raw bytes is upstream's own
+  arithmetic to the bit (Q viewed as uint8, 2^16 in the score scale).
+- ops/qsa.py kernel: the line before #70349 is back -
+  `keys = _maybe_dequant(keys).to(query.dtype)`; e4m3 -> BF16 is exact, and
+  the QK dot runs in Q's dtype.
+- ops/qsa.py wrapper: qsa_fp8's Blackwell kernel decodes Q as e4m3 pairs -
+  guarded to FP8 Q only (the 11-30 version let BF16 Q through there).
+- ops/qsa_prepare.py: `main_q_dtype` (None = upstream's choice, the cache's
+  dtype); nvidia/qsa_indexer.py passes the layer's `q_dtype`. Not on this
+  rig's path: sm80 with a uint8 cache has use_fused_qsa_prepare False, Q
+  comes from the plain projection and is cast in the layer.
+- model_executor/warmup/qwen4_exp_qsa_warmup.py: the warmup takes the
+  layer's `q_dtype` and builds its Q tensor in the dtype the kernel runs it
+  as - and THIS is where the 11-30 switch had a third hole, found by the
+  incident of section 6 and closed by the second commit (4e2b135844 =
+# dec8cf310b): below sm_89 FP8 Q reaches the kernel as raw bytes as well,
+  so a warmup with an FP8 Q pointer does not compile there.
+
+Two holes of the 11-30 switch were closed in the port (FlashInfer, Blackwell),
+a third by the incident (the warmup). A fourth is known and left alone: with
+`QSA_FP8_Q=0` on sm_89+ BF16 Q takes the same split-K kernel as below sm_89
+(that path is not this rig's and has no test here).
+
+## 3. Tests
+
+CPU, tests/models/qwen4_exp/test_qsa_q_dtype.py (54 tests in the port, 56
+after the fix): the Q dtype per knob / capability / cache dtype; the scales
+`qsa_scales` folds, per cache form; source checks that the layer has one
+assignment of q_dtype and that the FlashInfer and Blackwell guards precede
+what they guard; `qsa_prepare`'s signature and default; the warmup's dtype
+choice (`_warmup_q_dtype`, a table).
+
+GPU, tests/models/qwen4_exp/test_qsa_bf16_q_kernel.py (8 cases): the split-K
+kernel with BF16 Q on an FP8-e4m3 cache held as raw bytes - the form it has
+below sm_89 - against a float32 reference; the FP8-Q path of #70349 is exact
+for its own (rounded) Q and further from the reference:
+
+    head_dim 128: BF16 Q 4.490e-07   vs FP8 Q 7.569e-05   (x169)
+    head_dim 256: BF16 Q 3.964e-07   vs FP8 Q 9.524e-05   (x240)
+    (mean squared distance to the reference, random data)
+
+The suites on the rig, tree A = develop-next a2184930ac against tree B =
+the branch (runs/jump-next/scripts/tree-suites.sh, in the nightly image,
+CPU): parser A = B, 2074 passed and the same 2 errors; the fork's own files
+A = B, 277 passed / 131 skipped; the failing ids that are only on B: 0.
+The QSA CPU files on the fix tree: 73 passed, 147 skipped. On GPU 1 beside
+the serving container (runs/jump-next/scripts/hc-gputest.sh):
+tests/models/qwen4_exp/test_qsa_reference.py fails 34 = 34 on both trees
+(pre-existing on sm80, none new), the kernel test 8/8.
+
+What the tests did not cover, and could not: whether the model wants the
+more precise query. That is section 8.
+
+## 4. The first switch (2026-12-07 00:03:20-00:07:15 MSK: 235 s)
+
+Prepared on 12-06 23:5x: the rollback tree
+/root/src/vllm-jump/prev-a2184930ac (branch jump/prod/prev-qsa-bf16q at
+a2184930ac), the fallback launcher runs/nd/run-qwen38fn-jump.sh.before-
+qsa-bf16q (= the production launcher of before, FORK -> that tree), the
+production launcher with the knob (QSA_FP8_Q=${QSA_FP8_Q:-auto}, passed as
+VLLM_QWEN4_QSA_FP8_Q), the merge of the branch into jump/develop (a57d9f05ed,
+tree = the branch tip). The status file runs/jump-next/switch-
+20261206T210320Z.status:
+
+    21:03:20Z PREFLIGHT ok ... (a57d9f05ed, jump/develop), overlay 36 files
+    21:03:22Z stopped the serving container
+    21:06:54Z go: HTTP 200 after 211 s
+    21:07:15Z WARM rc=0 resident=47.68/47.68GiB (100.0%)
+    21:07:15Z SWITCHED to run-qwen38fn-jump.sh in 235 s
+
+Checked after it: the server process carries VLLM_QWEN4_QSA_FP8_Q=auto; all
+three ranks log "Warmed up Qwen4Exp QSA sparse attention kernels"; the five
+split-K builds of that boot have `tt.ptr<bf16>` for Q; GPU KV cache
+8,522,153 tokens (8.13x) as before; 0 errors in the log; PLE 100 %.
+
+## 5. The arms
+
+Four runs of the whole usual set (runs/nd/fix/fullchain.sh: A the
+measurement set, B the speed arm, C the conversation arm, D the probes and
+the parser check), about 56 minutes each, their outputs saved per arm
+(runs/nd/q16/<label>-fullchain-*.out) before the next run overwrote them:
+
+- before   = a2184930ac, FP8 Q: the server of 12-06 15:03:30 MSK, 7.5 hours
+             old, 9,089 requests served before the chain; 22:53-23:48:54.
+             (Requests in this list are vllm:request_success_total, the
+             server's own counter, read before and after the chain.)
+- after    = a57d9f05ed, BF16 Q: a fresh boot (00:03:22), the chain from
+             00:08:04; 2,207 requests, 0 errors.
+- fp8q     = 7d74024980 with QSA_FP8_Q=1 (the control; FP8 Q): a fresh boot
+             (01:42:25), part A from 01:47:54, 5.5 minutes after the boot as
+             the candidate's; 2,221 requests, 0 errors.
+- rollback = a2184930ac again, the launcher without the knob: a fresh boot
+             (02:46:36), part A from 02:52:29, 5.9 minutes after the boot;
+             02:52:09-03:48:30, 2,216 requests (653 + 449 + 519 + 145 + 1 +
+             428 + 16 + 5 by parts), 0 errors, restarts 0.
+
+    The four arms in one table (requests = vllm:request_success_total at the
+    end of the arm; the N=8 aggregate = every reading of the speed arm,
+    min-max; the verification step and acc_len = the six sd_bench runs of
+    the conversation part, min-median-max):
+
+                                          before             after              fp8q               rollback
+    tree                                  a2184930ac         a57d9f05ed         7d74024980         a2184930ac
+    Q of the sparse attention             FP8                BF16               FP8 (knob 1)       FP8
+    server                                7.5 h used         fresh              fresh              fresh
+    requests / errors                     - / 0              2,207 / 0          2,221 / 0          2,216 / 0
+    needles at 1M, 6 depths x 3 runs      18/18              18/18              18/18              18/18
+    recall ok / hall / miss, resume       30/0/0             30/0/0             36/0/0             36/0/0
+    recall ok / hall / miss, cold         30/0/0             30/0/0             36/0/0             36/0/0
+    FIRST/LAST both right (res, cold)     9,10               9,10               12,10              12,12
+    exact quotations r/c/c2               7/8/8 of 9         8/7/7 of 8         10/9/9 of 12       11/10/10 of 11
+    logprob gate, 7,469 positions         -2.9225            -2.9217            -2.9225            -2.9225
+    logprob gate, 29,040 positions        -2.5668            -2.5946            -2.5668            -2.5668
+    reference logprob sha16               971508e72fca6efb   f3ae799880cad743   971508e72fca6efb   971508e72fca6efb
+    teacher-forced files                  baseline           differ             = baseline         = baseline
+    resend of a 77k turn, header ms       9.6                147.2              155.9              145.8
+    grown rows 250..20k, engine ms:
+      before           292  380  596   855 1048 1123 1223 1446 1835
+      after            289  384  611   897 1077 1152 1253 1490 1883
+      fp8q             284  380  606   889 1065 1142 1237 1477 1870
+      rollback         283  384  609   894 1068 1143 1241 1479 1877
+    parallel turns N=4 / N=8, s           2.316/3.808        2.327/3.828        2.282/3.804        2.305/3.897
+    cold TTFT 8k / 32k, s                 1.26/3.24          1.26/3.25          1.25/3.24          1.24/3.24
+    cold TTFT 120k / 256k, s              10.90/23.77        11.04/24.01        11.01/23.98        10.98/23.99
+    code battery: acceptance, %           64.4               69.9               64.4               64.4
+      tokens a step                       3.58               3.80               3.58               3.58
+    solo lanes tok/s py / rust / edit / sql, median of two runs:
+      before           172.9 / 225.1 / 230.5 / 356.2
+      after            201.0 / 228.3 / 216.8 / 378.6
+      fp8q             172.6 / 224.8 / 229.5 / 355.8
+      rollback         172.0 / 224.4 / 230.0 / 355.3
+    N=6 aggregate tok/s (acceptance %)    703 (67.2)         735 (68.2)         669 (64.6)         669 (64.9)
+    sd_bench 1, N=1 median: code          244.4              248.3              244.3              244.0
+      prose                               183.7              186.9              183.3              183.0
+      structured                          287.5              286.8              286.6              283.4
+    sd_bench 1, N=4 aggregate: code       513.9              539.8              564.6              517.6
+      prose                               449.4              473.6              466.4              444.6
+      structured                          723.1              930.4              716.3              700.3
+    N=8 aggregate, every reading: code    1020-1089          978-1028           947-1096           942-1097
+      prose                               831-998            872-934            827-1027           832-989
+      structured                          1404-1646          1360-1649          1654-1656          1354-1404
+    conversation, 6 runs, N=1 med: code   243.3-245.5        246.9-248.9        243.1-244.8        243.0-245.0
+      prose                               182.6-184.2        187.7-188.2        181.7-183.4        182.6-183.8
+      structured                          284.9-287.0        284.2-287.3        283.7-286.9        285.3-286.7
+      verification step, ms               18.66-18.86-19.04  18.71-19.14-19.35  17.26-18.99-19.12* 18.67-19.08-19.18
+      acc_len                             4.07-4.09          4.07-4.10          4.00-4.10*         4.06-4.08
+      std_battery: acceptance, %          63.4               69.4               63.4               63.4
+        aggregate tok/s                   777                725                643                729
+      TTFT at 32k, two runs, s            3.14/3.14          3.18/3.17          3.15/3.35          3.15/3.18
+    parser check, deep check, nd_probe: clean, clean, identical in all four arms
+    * run 2 of the control's conversation part prefilled its prompts in full
+      (prompt = 36,874 tok against 3,171 in every other run); its five
+      comparable runs: 19.12, 18.97, 19.04, 18.79, 19.02 ms, acc_len
+      4.07-4.10.
+
+Reading:
+
+a) The gates are equal in all four arms: needles 18/18, recall 30/0/0 (36/0/0
+   in the last two arms) on both paths, FIRST/LAST and the quotations in
+   their usual spread, the parser check and the deep check clean, nd_probe
+   identical.
+
+b) The numerics: the control reproduces the baseline bit for bit on another
+   boot and another tree - the teacher-forced files equal at every position
+   of 757,666 (top-1 identical on all three corpora), the logprob gate
+   -2.9225 / -2.5668 on both. So on this rig a difference in these numbers
+   between two arms IS the change. The candidate's differ. The rollback arm
+   closes the loop: the baseline again, on a third boot - all four
+   teacher-forced files have the baseline's sha256, the logprob gate
+   -2.9225 / -2.5668, the reference prompt's logprob sha16
+   971508e72fca6efb (the candidate's f3ae799880cad743), the code battery
+   64.4 % / 3.58. Three boots of one numerics, two of them another tree:
+   one run.
+
+c) The boot, not the knob: the baseline ran on a used server, the other
+   three on fresh boots with their chains at the same offset. What the three
+   fresh arms share against the baseline is the boot: the resend's header
+   9.6 -> 147.2 / 155.9 / 145.8 ms (the tokenization cache's self-check
+   window: the first 400 hits of a boot are tokenized again in full), cold
+   256k 23.77 -> 24.01 / 23.98 / 23.99 s, the verification step 18.86 ->
+   19.14 / 19.02 / 19.08 ms (the medians of the comparable runs). The same
+   seven JIT compilations stand in the first minutes of all three fresh
+   boots and none later: the control at +6:16, +7:49 and +8:38 after its
+   boot, the candidate at +5:49, +7:23 and +11:54, the rollback at +6:40,
+   +8:13 and +8:56 - _canonical_order_kernel, _compress_qsa_groups_kernel,
+   _fill_num_accepted_kernel and store_cache_checkpoints_kernel together,
+   then _post_update_kernel, then _ple_conv_kernel and
+   _ple_conv_writeback_kernel. The baseline's used server had none.
+
+d) The knob itself, fresh against fresh (candidate against control):
+   decode - the code battery's acceptance 69.9 % against 64.4 % and 3.80
+   against 3.58 tokens a step (the C part's std_battery 69.4 % / 3.78 against
+   63.4 % / 3.54); the solo lanes, the median of two runs each, py 201.0
+   against 172.6 (+16 %), sql 378.6 against 355.8 (+6 %), rust 228.3
+   against 224.8 (+2 %), edit 216.8 against 229.5 (-5 %), the mean of the
+   four +5 %; sd_bench N=1 medians code
+   246.9-248.9 against 243.1-244.8 (+1.6 %), prose 187.7-188.2 against
+   181.7-183.4 (+3.0 %), structured equal; the verification step 19.14
+   against 19.02 ms (+0.6 %); acc_len 4.07-4.10 on both.
+   Prefill - the grown rows' engine part +0.7...+1.8 % (289/384/611/897/1077/
+   1152/1253/1490/1883 against 284/380/606/889/1065/1142/1237/1477/1870 ms),
+   the parallel turns +2.0 % at N=4 (2.327 against 2.282 s) and +0.6 % at N=8,
+   cold prefill +0.1...+0.8 % (32k 3.25 against 3.24 s, 120k 11.04 against
+   11.01, 256k 24.01 against 23.98).
+   The aggregate lanes (N=4, N=8) swing more between two runs of one arm
+   than between the arms: structured at N=8 reads 1646 and 1405 in the
+   baseline's own two runs. They say nothing here.
+   The rollback arm is the production numerics measured a second time on a
+   fresh boot, and it reads as the control does: the battery 64.4 % / 3.58;
+   the solo lanes py 172.0, rust 224.4, edit 230.0, sql 355.3 (the control
+   172.6, 224.8, 229.5, 355.8; the baseline 172.9, 225.1, 230.5, 356.2 -
+   within 0.4 % of the control); sd_bench N=1 over six runs code
+   243.0-245.0, prose 182.6-183.8, structured 285.3-286.7 (ranges that
+   overlap the control's and the baseline's); the grown rows
+   283/384/609/894/1068/1143/1241/1479/1877 ms (within 1 % of the
+   control's); cold 32k 3.24 s, 256k 23.99 s; the verification step 19.08
+   ms, acc_len 4.06-4.08. Outside 1 %: the parallel turns at N=8, 3.897 s
+   against 3.804-3.828 in the other three (+1.8-2.4 %; at N=4 2.305
+   against 2.282-2.327, inside). At N=8 the speed arm's readings overlap
+   across all four arms (code 1020-1089, 978-1028, 947-1096, 942-1097
+   tok/s; prose 831-998, 872-934, 827-1027, 832-989): the aggregate does
+   not separate the arms either way.
+
+## 6. The incident (2026-12-07 01:09:38-01:28:19 MSK): the rig was down
+## 18 min 41 s
+
+The control boot - runs/nd/run-qwen38fn-jump.qsa-fp8q-1.sh (the production
+launcher with QSA_FP8_Q=1) on a57d9f05ed, fallback = the production launcher
+- did not serve. The status file runs/jump-next/switch-20261206T220936Z.status:
+
+    22:09:36Z PREFLIGHT ok ... (a57d9f05ed, jump/develop), overlay 36 files
+    22:09:38Z stopped the serving container
+    22:25:05Z go: not serving after 927 s
+    22:25:05Z falling back to run-qwen38fn-jump.sh
+    22:28:19Z fallback: HTTP 200 after 192 s
+    22:29:23Z FELL BACK to run-qwen38fn-jump.sh in 1187 s
+
+Down from 22:09:38Z to 22:28:19Z: 18 min 41 s. The user was told at once.
+
+What happened (switch-20261206T220936Z-failed.dockerlog, 3,494 lines, 45
+tracebacks): the engine started three times in the container and died each
+time about three minutes in, in the kernel warm-up, on all three ranks
+(22:12:36Z, 22:18:16Z, 22:23:57Z):
+
+    gpu_worker.py, line 1152, in _compile_or_warm_up_model
+    warmup/kernel_warmup.py, line 328, in kernel_warmup
+    warmup/qwen4_exp_qsa_warmup.py, line 105, in qwen4_exp_qsa_triton
+    nvidia/ops/qsa.py, line 1121, in warmup_qsa_sparse_paged_attention
+    triton/runtime/jit.py, line 363, in warmup
+    triton.compiler.errors.CompilationError: at 1:0:
+    ValueError("type fp8e4nv not supported in this architecture. The supported
+                fp8 dtypes are ('fp8e4b15', 'fp8e5')")
+
+The cause: the warm-up built its Q tensor in the layer's q_dtype
+(float8_e4m3fn, because of the knob) and compiled the split-K kernel with an
+FP8 pointer - but below sm_89 that pointer type does not exist in Triton,
+and at run time the kernel never gets one: qsa_scales hands it FP8 Q as raw
+bytes (a uint8 view). The port followed the 11-30 switch here, and no test
+or boot had ever run with knob = 1 on this base. The production path (auto
+-> BF16 on sm80) takes the other side of that line and was never touched by
+it: the candidate had served 62 minutes (2,207 requests of its chain)
+before, and served again as the fallback after.
+
+Why it cost 18 minutes and not four: the container's restart policy
+(unless-stopped) restarted the engine after each death, so for
+`docker inspect` it was "running" almost the whole time. switch-to.sh ends
+its wait early only when the container is not running for a minute (or at
+BOOT_TIMEOUT, 1,500 s that night); it caught the container in its "not
+running" minute after the third death. An engine dead in its start-up is in
+the log long before - "Engine core initialization failed", five lines of it -
+and the script does not read the log while it waits (offer 18).
+
+The fallback worked as designed: the production launcher came up in 192 s,
+the rig served from 01:28:19 MSK, the PLE table was warm at 01:29:23 MSK.
+
+What was wrong in my own preparation, in order: the knob's other value was
+documented as the way back without ever having been booted; the control
+launcher's first boot was that switch; and the control ran with the default
+boot timeout instead of a capped one.
+
+## 7. The fix, its proof in a side container, the merge, the control boot
+
+The fix (commit 4e2b135844 in the workstation clone = dec8cf310b on the rig,
+branch jump/fix/qsa-bf16-q-warmup-fp8q, 2 files, +32/-5):
+
+    def _warmup_q_dtype(is_fp8, cache_dtype, q_dtype):
+        if not is_fp8 or q_dtype == torch.bfloat16:
+            return torch.bfloat16
+        return cache_dtype
+
+    ... q_ptr = TritonWarmupTensor(
+          _warmup_q_dtype(is_fp8, cache_dtype, q_dtype), shape=(...))
+
+The warm-up's Q tensor takes the form the kernel runs it in: BF16 where Q
+stays BF16; the cache's own dtype where Q is FP8 - float8 on sm_89+ (a
+native float8 cache, where the FP8 pointer exists), uint8 below sm_89 (the
+raw bytes). Tests: the table test_warmup_q_dtype_is_what_the_kernel_receives
+(both cache forms), test_warmup_follows_the_layer extended; the QSA CPU
+files on the fix tree 73 passed / 147 skipped; the kernel test on GPU 1 8/8.
+
+Proof beside the serving container, GPU 1, the test image
+(runs/nd/fix/q16-warmcheck.sh + warmcheck.py; in the repo as
+scripts/qsa_warmcheck.sh + qsa_warmcheck.py): the warm-up call of the boot
+for q_dtype = float8_e4m3 / bfloat16 / None, on the same tree without and
+with the fix (01:40 MSK):
+
+    tree qsa-bf16q (875fd16299, without the fix):
+      q_dtype torch.float8_e4m3fn: FAILED after 2.0s: CompilationError ... <- the boot's error
+      q_dtype torch.bfloat16: OK in 9.3s
+      q_dtype None: OK in 7.9s
+      WARMCHECK FAIL
+    tree qsa-bf16q-fix (dec8cf310b, with the fix):
+      q_dtype torch.float8_e4m3fn: OK in 10.5s
+      q_dtype torch.bfloat16: OK in 8.5s
+      q_dtype None: OK in 0.0s
+      WARMCHECK OK
+
+The merge into jump/develop at 01:42:07 MSK (runs/nd/fix/q16-mergefix.sh:
+the merge-tree dry run clean, --no-ff, the tree equal to the fix tip, two
+files changed, both parsed with no bytecode written;
+7d740249805966d079b4db696346711a09f3eeef), 17 s before the stop. The control
+boot (runs/jump-next/switch-20261206T224224Z.status, BOOT_TIMEOUT 480):
+
+    22:42:24Z PREFLIGHT ok ... (7d74024980, jump/develop), overlay 36 files
+    22:42:25Z stopped the serving container
+    22:45:52Z go: HTTP 200 after 207 s
+    22:46:55Z SWITCHED to runs/nd/run-qwen38fn-jump.qsa-fp8q-1.sh in 271 s
+
+All three ranks warmed the QSA kernels with FP8 Q at 22:45:32Z; the five
+split-K builds of that boot carry `tt.ptr<i8>` for Q; GPU KV cache
+8,522,153 tokens as before; 0 errors in the log.
+
+## 8. Teacher-forced logprobs: the answer
+
+scripts/deep_logprob.py's files in runs/jump/deep: the logprobs of three
+fixed corpora under teacher forcing - code (673,266 positions), prose
+(68,093), Russian (16,307) - the same token ids in every run since 12-05.
+Mean logprob per token (higher = the model predicts the text better) and
+top-1 accuracy:
+
+    run                                              code            prose           Russian
+    OLD base, BF16 Q  nextbase  12-05 11:23 MSK      -0.5073 87.69%  -2.0268 57.94%  -1.7287 64.23%
+    OLD base, BF16 Q  restored  12-05 14:35 MSK      -0.5073 87.69%  -2.0268 57.94%  -1.7284 64.25%
+    NEW base, FP8 Q   trial-new 12-05 13:18 MSK     -0.4988 87.98%  -2.0340 57.80%  -1.7255 64.38%
+    NEW base, FP8 Q   w1        12-06 08:41 MSK     -0.4988 87.98%  -2.0340 57.80%  -1.7252 64.35%
+    NEW base, FP8 Q   before    12-06 23:23 MSK     -0.4988 87.98%  -2.0340 57.80%  -1.7252 64.35%
+    NEW base, FP8 Q   fp8q (the control) 12-07 02:19 -0.4988 87.98%  -2.0340 57.80%  -1.7252 64.35%
+    NEW base, BF16 Q  after (the candidate) 12-07 00:38 -0.4986 87.96% -2.0645 57.49%  -1.7295 64.32%
+    NEW base, FP8 Q   rollback  12-07 03:24 MSK      -0.4988 87.98%  -2.0340 57.80%  -1.7252 64.35%
+
+What they say:
+
+1. They are deterministic. The runs of the new base with FP8 Q - four
+   boots, two days, two trees (trial-new predates the last-prefill-chunk
+   fix and differs on 0.5 % of the Russian corpus only; before, the
+   control and the rollback are one run to the last bit, at all 757,666
+   positions) - have no boot noise to calibrate away: a difference
+   between two arms is the change.
+2. The candidate against the baseline (scripts/deep_logprob.py --compare):
+   code +0.0002 (8 bands up, 6 down, all within +-0.005; top-1 88.0 = 88.0 %);
+   Russian -0.0043 (top-1 64.35 -> 64.32 %); prose -0.0304 - band 0-50k
+   -0.0410, band 50-68k -0.0013; |d| mean 0.20 and 0.15, top-1 flips 10.1 %
+   and 7.7 %, top-1 57.80 -> 57.49 %. Perplexity on the prose corpus
+   +3.1 %.
+3. The candidate against the old base, which had BF16 Q too: prose 0.038
+   lower, code 0.0087 higher (that is the base move's own gain, the same
+   with FP8 Q), Russian equal.
+
+So the offer's premise is wrong where it mattered. At the kernel the BF16
+path is the better computation; for this model's predictions on prose it is
+not: with the rounded query the model predicts prose better by 0.030 nat per
+token and Russian by 0.004, and code the same.
+
+A second measure says the opposite, and it is as deterministic - the speed
+arm's battery (temperature 0, four code tasks), the same three levels:
+
+    code battery: acceptance / tokens a step
+    until 12-05, Q in BF16 (12-01, 12-03)        69.0-69.9 % / 3.76-3.77
+    since 12-05, Q in FP8 (12-05 17:47 .. 12-07) 63.4-64.6 % / 3.54-3.59
+    the candidate, Q in BF16 on the new base      69.9 % / 3.80 (B), 69.4 % / 3.78 (C)
+
+(the old figures: runs/n6-profile-20261201.txt, runs/ple-mmap-reader-20261203.txt,
+runs/sampler-exact-20261203.txt; the new: runs/parser-tool-key-20261205.txt,
+runs/hc-triton-sm8x-20261205.txt, runs/marlin-canonical-all-lengths-20261206.txt;
+the control, the baseline and the rollback read 64.4 % / 3.58). The base move
+took 5.5 points of MTP acceptance off the rig, and nobody saw it: that day's
+speed table read the aggregate lanes, which rose for other reasons (N=8 code
+869 -> 987 tok/s). It is #70349's Q - the candidate has the old level on the
+new base. So the draft head, trained against the model's own query, agrees
+with the rounded one 5.5 points less often; and the model, asked how likely
+three fixed corpora are, prefers the rounded one on prose. Two measures of
+the same change, pointing two ways: the choice between them is not mine to
+settle for good (section 9).
+
+What they do not say: why. Two readings, not decided:
+
+  (i) The base move's other changes cost prose 0.038 with Q held in BF16,
+       and the FP8 Q that arrived with them gives 0.030 of it back.
+  (ii) The BF16-Q path on the new base differs from the old base's somewhere
+       I have not found.
+
+Checked for (ii), without result: on sm80 Q comes from the plain projection
+(use_fused_qsa_prepare is False for a uint8 cache below sm_89, in both bases)
+and is cast in the layer; the wrapper's scales for BF16 Q on raw bytes are
+the old base's own (hd^-0.5 * k_scale * 256 and v_scale * 256; the old base
+asserted `q.dtype == torch.bfloat16`); the kernel against the old base's
+differs in upstream's position/count and selected-token changes, the new
+upcast of a uint8 Q, and the keys line - restored to the old form; and the
+kernel test in the new image puts the BF16 path at the reference up to the
+output's rounding. Excluded: that e4m3 acts on the query's range rather than
+its mantissa. The q-norm weights read from the checkpoint (13 tensors of 256,
+runs/nd/fix/q16-qnorm.py): |w| 0.49 at the median, 2.9 at p99, 1.4 at most in
+the language layers and 6.3 in the MTP layer, 0 % below 2^-9 - the query lives
+in the middle of e4m3's normal range (no clipping at 448, nothing flushed),
+and what the FP8 path adds is rounding, about 2.6 % RMS per component.
+
+And what the numbers are not: the whole of "quality". Three corpora, one
+measure; the hard gates are equal. They are enough for a change whose only
+purpose was accuracy.
+
+## 9. Decision and rollback
+
+The rule announced with the go: speed in the usual bands and the gates green
+-> it stays in production, otherwise roll back. Both were true of the
+candidate (section 5), and by the letter of that rule it stays. It was
+rolled back all the same, at 02:10 MSK, and the reason is stated plainly:
+the rule had been written for a change that could only help, and this one
+does not. By the model's likelihood on prose it is the worse of the two
+states, by its draft head's agreement the better (section 8). Between a
+state that is better on the rig's quality measure and one that is better on
+a speed-related one, accuracy has priority on this rig; the pre-trial state
+is also the one measured for 36 hours; and the user's own precedent is that
+a feature which does not deliver leaves (v3 on 12-03: «v3 наверное не надо
+если он косячит убери его»). The choice is the user's to reverse: one switch
+(section 10).
+
+The alternative, considered and rejected: keep the code in the tree with the
+knob at 1 - exactly what the control boot ran, verified identical to the
+baseline. It would have saved one switch and left dead code in production,
+a non-default value as the default, and a question with one obvious answer
+for the morning.
+
+The rollback, on disk first (runs/nd/fix/q16-rollback-prep.sh), then one
+switch:
+
+    git branch -f jump/prod/qsa-bf16q-trial-20261207 7d74024980   # the trial's merges stay reachable
+    git -C develop-next reset --hard a2184930ac                   # jump/develop back; tree == prev-a2184930ac
+    cp <the rollback launcher with the production FORK> run-qwen38fn-jump.sh
+        # sha256 d2a05ac4eacd5b4c = the recipe repo's committed scripts/run-qwen38fn-jump.sh;
+        # the trial's launcher kept as runs/nd/run-qwen38fn-jump.sh.qsa-bf16q-auto
+    BOOT_TIMEOUT=480 switch-to.sh run-qwen38fn-jump.sh runs/nd/run-qwen38fn-jump.sh.before-qsa-bf16q
+
+    23:46:34Z PREFLIGHT ok: run-qwen38fn-jump.sh = vllm-jump-test:f8d35134 +
+              /root/src/vllm-jump/develop-next (a2184930ac, jump/develop), overlay 31 files
+    23:46:34Z before: vllm-jump-test:f8d35134 since 2026-12-06T22:42:25Z, /v1/models 200
+    23:46:36Z stopped the serving container
+    23:49:58Z go: HTTP 200 after 201 s
+    23:51:00Z WARM rc=0 resident=47.68/47.68GiB (100.0%)
+    23:51:00Z SWITCHED to run-qwen38fn-jump.sh in 266 s
+
+Down 02:46:36-02:49:58 MSK: 3 min 22 s. Checked at 02:51:14 MSK: health 200,
+restarts 0, 36 binds (as before the trial), tree a2184930ac clean with 31
+overlay files, none of the ported files bound any more, no
+VLLM_QWEN4_QSA_FP8_Q in the server's environment, the stock warm-up lines
+(qwen4_exp_qsa_warmup.py:67 and :112), GPU KV cache 8,522,153 tokens, 0
+errors in the log, PLE 100 %; no new split-K build in the Triton cache (the
+control's five `tt.ptr<i8>` builds of 22:45Z are the same kernel).
+
+The final production measured once more: the chain qb16q-rollback,
+02:52:09-03:48:30 MSK, 2,216 requests, 0 errors, restarts 0 - the rollback
+arm of section 5: the teacher-forced files, the reference sha and the
+battery are the baseline's, the speed within 1 % of the control's except
+one reading of the parallel turns at N=8 (+2 %). Checked at 03:52 MSK:
+health 200, 2,207 POST /v1 lines in the boot's log all 200 and none from
+outside the chain (one LAN client's GET /v1/models and /version only), 0
+errors in the log, KV pool 8,522,153 tokens, PLE 100 %. The warm-up
+check's three side containers (section 10) left nothing behind: health
+200 at 03:57.
+
+## 10. What stays where
+
+On the rig:
+
+- /root/src/vllm-jump/develop-next = jump/develop a2184930ac (production).
+  The trial: branch jump/prod/qsa-bf16q-trial-20261207 = 7d74024980 (its two
+  merges), jump/feat/qsa-bf16-q-sm80 = 875fd16299 (worktree qsa-bf16q),
+  jump/fix/qsa-bf16-q-warmup-fp8q = dec8cf310b (worktree qsa-bf16q-fix);
+  the trial's rollback tree, worktree prev-a2184930ac (branch
+  jump/prod/prev-qsa-bf16q), is the same commit as production now.
+- The candidate is one switch away, and only on the user's word (offer 19a):
+
+    git -C /root/src/vllm-jump/develop-next merge --ff-only jump/prod/qsa-bf16q-trial-20261207
+    BOOT_TIMEOUT=480 switch-to.sh runs/nd/run-qwen38fn-jump.sh.qsa-bf16q-auto runs/nd/run-qwen38fn-jump.qsa-fp8q-1.sh
+
+  (the fast-forward moves jump/develop with the worktree; the fallback is
+  the control's launcher, because on the trial's tree the knob unset means
+  BF16 Q - the production launcher would not be a fallback there). Back
+  again: reset --hard jump/prod/prev-qsa-bf16q in develop-next and switch
+  to run-qwen38fn-jump.sh, which stays on disk.
+- Launchers under /root/qwen38fn: run-qwen38fn-jump.sh (production, as
+  before the trial); runs/nd/run-qwen38fn-jump.sh.qsa-bf16q-auto (the
+  trial's: passes VLLM_QWEN4_QSA_FP8_Q=auto, which the tree of today does
+  not read - it boots the production numerics; on 7d74024980 it is the
+  candidate); runs/nd/run-qwen38fn-jump.qsa-fp8q-1.sh (the control's);
+  runs/nd/run-qwen38fn-jump.sh.before-qsa-bf16q (the rollback launcher of
+  the trial).
+
+In the recipe repo, uncommitted at the time of writing:
+
+- patches/qsa-bf16-q-sm80-f8d35134.diff, patches/qsa-bf16-q-warmup-fp8q.diff
+  and patches/qsa-bf16-q-sm80-launcher.diff - the port and the fix as
+  `git format-patch` of the two commits (they apply to a pristine
+  f8d3513405; their tests ride along), and the trial launcher's changed
+  lines against the repo's scripts/run-qwen38fn-jump.sh. Tried, not in
+  production. patches/NOTES.md says so in its last section.
+- scripts/qsa_warmcheck.sh + qsa_warmcheck.py - the warm-up check beside the
+  serving container, through tree_run.sh. Lives beside tree_run.sh; a
+  tree without the switch is warmed once, as its own boot does. Tested
+  live on the rig on 12-07: a first round at 03:53-03:54 MSK on the
+  earlier revision (FAIL / OK as below), then at 03:56-03:57 with the
+  files as they are here (qsa_warmcheck.sh 7fd677b0f748378b,
+  qsa_warmcheck.py 5aed9c2b63a678e2, beside the rig's runs/nd/pub/tree_run.sh, which is
+  the repo's): the feature tree 875fd16299 -> WARMCHECK FAIL, rc 1, 29 s
+  - FP8-e4m3 `FAILED after 2.0s: CompilationError: at 1:0: | def
+  _qsa_sparse_paged_gqa_splitk_kernel( | ^ | ValueError("type fp8e4nv not
+  supported in this architecture. The supported fp8 dtypes are
+  ('fp8e4b15', 'fp8e5')")`, BF16 OK, None OK; the fix tree dec8cf310b
+  -> WARMCHECK OK, rc 0, 30 s; the production tree a2184930ac -> "knob:
+  none in this tree", one warm-up OK, WARMCHECK OK, rc 0, 22 s. The
+  serving container untouched: health 200 before and after, one side
+  container at a time on GPU 1.
+- scripts/run-qwen38fn-jump.sh: the knob's lines were added for the trial
+  and are taken out again - the repo's copy is the production launcher.
+- The fork's published diff is unchanged: patches/jump-increment-20261206.diff
+  is still a2184930ac (58 files, +7,059/-168). No new jump-increment patch,
+  no prod tag: nothing of this trial served past the night.
+
+## 11. Lessons
+
+1. A numerics argument is a hypothesis, and the model's own likelihood is
+   the arbiter. "Strictly one-sided" was true of the arithmetic and false of
+   the model.
+2. This rig's teacher-forced logprobs are bit-reproducible for fixed
+   numerics: one arm per numerics is enough, and the stored runs in
+   runs/jump/deep/ are a baseline that needs no boot. For a change meant to
+   restore old numerics they are the first thing to compare against - here
+   they would have ended the trial before the first switch.
+3. An A/B knob is a deployable path: it gets boot-tested before it is
+   documented as a rollback. The documented way back ("QSA_FP8_Q=1") did not
+   boot on the rig, and the first time it was tried cost 18 minutes.
+   scripts/qsa_warmcheck.sh does that boot's warm-up in a minute beside the
+   serving container.
+4. An engine that dies in its start-up keeps its container "running":
+   switch-to.sh waits for BOOT_TIMEOUT or a minute of "not running". Cap
+   BOOT_TIMEOUT for a risky switch (a normal boot is 200-235 s; 480 s was
+   used after the incident), and read the log (offer 18).
+5. A side-container script that is run by path imports the image's package
+   unless the tree is on PYTHONPATH - and once PYTHONPATH is set for the
+   container, "import vllm" in the setup step finds the tree too. The repo's
+   tree_run.sh does this right; the night's ad hoc copy of its mechanics
+   re-learned it in three rounds.
+6. fullchain.sh overwrites runs/nd/logs/fullchain-<part>.out at its next
+   run. Each arm's were copied away before the next began
+   (runs/nd/q16/<label>-fullchain-*.out); naming them by the tag in the
+   script is a one-line change, not made.
+7. Read what was measured before measuring again: the old base's runs sat in
+   runs/jump/deep/ from 12-05 on, with the corpora and ids the trial used.
+
+## 12. Offers that come out of this
+
+18. switch-to.sh: end the wait when the engine's log says it is dead
+    ("Engine core initialization failed" twice), not when the container
+    stops. On 12-07 the fallback would have started about 01:19
+    instead of 01:25:05 MSK. A few lines in the script's wait loop; its own test is a
+    boot that is made to fail.
+    -> DONE 2026-12-07 08:12 MSK on «Делай»: scripts/switch-to.sh 41ce34b614a4d429
+       (DEAD_LINE, DEAD_AFTER), six scenarios in a local harness, then live: a boot
+       made to fail was given up after 20 s. Corrected: the second death of the
+       incident is logged at 22:15:28Z = 01:15:28 MSK, so the fallback would have
+       started 9 min 37 s earlier. runs/reference-evening-20261207.txt section 2.
+
+19. The Q of the sparse attention: which of the two states the rig should
+    keep, and why they differ.
+    (a) The user's call, one switch either way (about 4 min down): FP8 Q -
+        prose +0.030 nat a token, Russian +0.004, acceptance 64 %; BF16 Q -
+        acceptance 70 % (what the rig had until 12-05), the solo lanes of the
+        battery +5 % on the mean (py +16 %, sql +6 %, rust +2 %, edit -5 %),
+        prefill about 1 % slower, prose -0.030. The candidate is on the rig
+        behind one fast-forward and one switch (section 10).
+    (b) Why the model predicts prose better with a rounded query: carry the
+        knob back to the old stack - the image vllm-jump-test:70b67cf8 and
+        the tree jump/develop-70b67cf8 9031ecf54f are still on the rig - and
+        measure FP8 Q against the old base's BF16 Q there: about fifteen
+        lines (the kernel line, the wrapper's 2^16, the layer's cast), a pair
+        of switches (about 10 minutes down), the teacher-forced set twice. If
+        FP8 Q gains its 0.030 on the old base too, it is a property of the
+        model; if it does not, it masks something on the new base.
+    (c) What in the base move costs prose 0.038 a token with Q held in BF16
+        (the old base -2.0268, the candidate -2.0645; code and Russian
+        equal, acceptance equal): bisect upstream 70b67cf805..f8d3513405, and
+        first diff the nine fork files the move dropped as "upstream's own
+        now" against the fork's versions (common/qsa_indexer.py among them).
+        Until (a) is decided: #70349's numerics stay, and the 11-30 switch is
+        not carried at the next base move.
+    -> (a) ANSWERED 2026-12-07 by the reference evening: keep FP8 Q - production's
+       numerics are the best of the five states this base can run (the hop off:
+       equal; a BF16 cache with BF16 Q: -0.0069 on prose; no YaRN: -0.0425). The
+       candidate stays on the rig for its acceptance alone, if ever wanted.
+       (b), (c) recommended closed: R shows BF16 Q on a BF16 cache within 0.007 of
+       production; what loses 0.030 is BF16 Q against the FP8 cache as this
+       base's kernel serves it, and production does not run that path.

@@ -1,0 +1,385 @@
+# Sweep 2026-12-06, sixteenth pass (sweep time 15:30-15:55 UTC = 18:30-18:55 MSK 12-06;
+# user: "посмотри что то новое появилось что нам нужно затянуть с мастера ?").
+# Nothing pulled, prod untouched (main f8d35134 + fork jump/develop a2184930ac since
+# 15:03:30 MSK, health 200, restarts 0, tree clean). Read-only: one `git fetch
+# --filter=blob:none` of main and the v0.35.0 refs in the workstation blobless clone,
+# one Docker Hub tag list, one GitHub API pass (about 35 calls), the merge-tree dry run
+# against the nightly and against main, a local pre-flight in a scratch worktree
+# (removed after), six CT101 reads (state, the serving yml's cache keys, nvidia-smi
+# per process, the boot log's JIT-monitor lines). No restart, no launch, no fetch on
+# the rig.
+#
+# ANSWER: Nothing to pull without a base move. Of the 68 commits past the base
+# (f8d3513405 -> b338d2085f; 40 since sweep 15) none changes the rig today, and
+# #72084, the one bug of sweep 15, has been in production since last night.
+#
+# A BASE MOVE IS AVAILABLE AGAIN: the nightly of 12-06 (c0e35334b8, 07:09Z = 10:09
+# MSK) is 52 commits past the base, and nothing of the 16 commits past it is ours.
+# What the move brings the rig: #72079 (hc_combine_norm, one tile per stream: -2.5
+# to -4.3 % of the HC kernel chain per site at H=2560 on GB200, M 1-64; the author's
+# numbers, a ulp-level numerics change), #71992 (no Triton JIT during serving for the
+# GDN state gather/scatter and the QSA index expand - on the rig none of those three
+# stalled this boot), #71947 (one spec per PP intermediate tensor; the fork's int8
+# hop keeps working, by reading), #71967 (the MTP draft takes the target's
+# quantization config: neutral, we pass no overrides), #67756 (no CUDA context in
+# API server processes: not ours, the API server holds none today). What the move
+# takes: #72081 - prefix-cache-retention-interval 17280 in the serving yml is
+# refused at start; 0 or None (configs/jump-1m-fp8-ssmbf16-mtp4-ngram-rnone.yml is
+# the candidate, written at sweep 15).
+#
+# Prep done here: the dry-run merge has ONE conflict, hyperconnection.py, and it is
+# purely textual - the fork already carries #71906 in upstream's words; resolved,
+# the file is byte-identical to production's. Pre-flight patch for the nightly:
+# rebase-rc0/on-main-c0e35334-20261206.diff (58 files, +7,055/-168; production's is
+# +7,059: #71906's four lines are upstream's now), py_compile clean, ruff clean on
+# every stock file the fork changes and 75 findings in three files new to the fork.
+#
+# Added on the user's word: section 10 (PR #59973; its offer 5 is withdrawn) and
+# section 11 (quality, prod read at 22:05 MSK: the QSA query has been FP8 in
+# production since the base move of 12-05 - the BF16-Q switch was not carried at
+# it; offers 14-17 open, nothing started, prod untouched).
+
+## 1. Heads and counts
+- main at the sweep = b338d2085f (12-06 14:09:05Z, "[ROCm][Perf][Qwen4Exp] Add
+  tuned FP8 MoE config for gfx1151" #72143), 68 past the prod base f8d3513405, 40
+  past sweep 15's main (281bfa5e31): 567 files, +40,480/-10,999.
+- Docker Hub: newest nightly = c0e35334b8c4c904f45bd41eea3035a6634377d4 (12-06
+  07:09Z; "[Tiered-Offloading][Performance]: Lazy CPU block allocation for FS
+  tier" #60128), 9.3 GiB amd64, also cu135 and efa variants. 52 commits past the
+  base (484 files); main is 16 past it.
+- releases/v0.35.0 = 76491c6930 = tag v0.35.0rc1 (12-04), unchanged. No final.
+- Fork files touched upstream since the base: 3 of 58 - models/qwen4_exp/nvidia/
+  hyperconnection.py (#71906), v1/core/sched/scheduler.py (#68866, #69905),
+  v1/worker/gpu/spec_decode/mtp/config.py (#71967). None of the three is touched
+  between the nightly and main.
+- The rig's fork repo (/root/src/vllm-sm80, upstream = vllm-project/vllm) knows
+  upstream/main at 281bfa5e31; a move needs a fetch there. Images on the rig:
+  vllm-jump-test:f8d35134, nightly-f8d35134, vllm-jump-test:70b67cf8 (52.2 GB, the
+  base before); 1,019 GB free.
+
+## 2. The 68 commits by lane
+In the nightly (52):
+- Qwen4Exp / HC x3: #71906 (the fork has it since last night), #72079
+  hc_combine_norm, #71884 dead code (no file of ours).
+- Core / cache x2: #72081 the retention interval (section 3), #68866 admit external
+  encoder cache hits (scheduler.py, text-only traffic never plans encoder inputs).
+- PP x1: #71947 intermediate tensor specs (section 3).
+- Spec decode x2: #69905 MRV2 waits for the drafter on KV producers and receivers
+  (scheduler.py: a comment and a connector condition; we run no KV connector),
+  #71967 the draft's quantization config (section 3).
+- Triton JIT x1: #71992 GDN state gather/scatter and QSA index expand (section 3).
+- Qwen4Exp elsewhere x6: #72087 NVFP4 KV for QSA on SM11x-12x (below capability 8.9
+  and on sm80 the dispatch is as before), #71876 SM100 hc_down_silu (M <= 3 to the
+  PDL variant; hc_down_silu is never called below SM90 - _use_hc_down_silu needs
+  capability 90), #71869 SM120 plans, #71973 ROCm monokernel, #60650 ROCm fp16 (adds
+  float16 to the QSA indexer's supported dtypes), #72092 dead code (no file of ours
+  under qwen4_exp, parser, renderers, spec_decode or sched).
+- Frontend x3 (#68125 caller prompts under truncation, #71852 --max-model-len auto,
+  #72025 image inputs), model loader / RL x3 (#71565, #71809, #71851), API x1
+  (#67756, section 3), other models x7 (#70028 Qwen3.5 block-FP8 RMSNorm, #68387
+  HY4, #67510 HiSparse, #71866 XPU, #70926 Hy4 M-RoPE, #65520 Nemotron ReplaySSM,
+  #50691 DeepSeek MoE).
+- The rest x23: CPU (#70714, #50573, #70454), #72037 SleepMode, connectors
+  (#67559, #68540), kernels (#71810, #71959, #70954), profiling #67353, ROCm
+  (#63402, #72089, #71949), CI (#71993, #71915, #71941, #70894), recipes
+  (#72007, #71822), #71398, #63134, #71707, #60128.
+Past the nightly (16): KV offload / tiering x7 (#56471, #69997, #71901, #71923,
+#70251, #70760, #70021), ROCm x5 (#70626, #67560, #65696, #72143, #71808),
+#71166 GDN ReplaySSM keeps fp32 with an fp32 SSM state (ours is bf16; ReplaySSM is
+refused under our setup), #72187 SM90 TP=1 plans, #72211 recipe, #70301 fast start.
+
+## 3. What the nightly means for the rig
+- #72081: prefix_cache_retention_interval is refused for Mamba and hybrid models
+  unless 0 or None - a ValueError in MambaModelConfig.verify_and_update_config
+  (fail fast at start) and in the KV cache coordinator. The serving yml has
+  `prefix-cache-retention-interval: 17280` (line 35) and prefix-match-unit 16. As
+  at sweep 15: 0 keeps the semantic checkpoints only (replay boundary, shared-prefix
+  junction, latest decode boundary), None is dense; the periodic checkpoints of the
+  interval go. probes/retention-branch.sh on the candidate decides between them
+  (section 4 of runs/upstream-sweep-20261205b.txt).
+- #72079 (ops/hc.py, not a fork file): _hc_combine_norm_kernel loads the
+  injection logit as a scalar and takes one tile per stream; num_warps by token
+  count (16 at H=2560 up to 64 tokens, 8 to 128, 4 above; VLLM_BATCH_INVARIANT
+  keeps 4). It changes the RMS reduction order between token counts: the logprob
+  references of the old base will not be reproduced bit for bit on the new one.
+  At the move: the same-stack cross-boot control first, then the gates - not a
+  logprob distance against the old base. Kernel chain on GB200, H=2560: 7.41 ->
+  7.09 us per site at M=1 (-4.3 %), -3.1 % at 16, -2.5 % at 64, -0.8 % at 128.
+  On the rig nothing to expect at the battery's resolution: the kernel is ~3 us
+  of a step, and the step is host-bound here.
+- #71947: IntermediateTensorSpec(dtype, row_shape, sequence_parallel) read from the
+  buffers a model returns from make_empty_intermediate_tensors; PPHandler allocates
+  them (pp_utils.py:179, same three arguments as before), every transport checks
+  the sent tensors against the receiving stage's specs in keys, dtypes and per-token
+  shapes, and raises at the first send if they differ. The fork's int8 hop
+  (nvidia/pp_hop.py, the hook in nvidia/model.py) replaces exactly that factory
+  with {hidden_states int8 [tokens, hidden * hc], hidden_scale fp32 [tokens, hc]}
+  and returns the same keys: its specs describe its own buffers on every stage, so
+  the transport carries them. By reading only - tests/models/qwen4_exp/test_pp_hop.py
+  on free cards and the deep check decide at the trial. #71947 did not touch
+  nvidia/model.py; the sequence-parallel layout it adds is for TP > 1.
+- #71967: the draft ModelConfig gets a deep copy of the target's quantization_config
+  when the draft takes the target's --quantization (ours: awq_marlin from the
+  checkpoint, no --quantization-config in the yml) - what it derived by itself
+  before. Neutral by construction; the MTP acceptance of the usual set (64-68 %)
+  confirms it at the trial.
+- #71992 (tagged ROCm; the two state kernels are the Triton kernels every platform
+  runs): do_not_specialize on the state pointer and the index/mask/state strides,
+  no alignment specialization on the index and mask pointers, a 16-byte row hint
+  asserted on the host, and one warm-up call per dtype instead of four layouts.
+  A copy, not arithmetic: no numerics in it. Its reason - "the first prefix-cache
+  hit after start-up compiles a gather and a scatter variant" - does not happen on
+  the rig: section 4. To watch at the trial: the two asserts (state row and stride
+  16-byte aligned).
+- #67756: the API server's CUDA context came from is_arch_support_pdl and
+  DeepGEMM's set_pdl under has_deep_gemm_sparse_mqa - DeepSeek on SM90+ with
+  DeepGEMM. Not ours: nvidia-smi lists only the three workers on the rig's cards.
+- Neutral by their guards: #72087, #71876, #60650, #72092, #71884.
+
+## 4. What the JIT monitor says on prod (this boot)
+Seven compilations during inference since 15:03 MSK, all on PP0, each once:
+    15:08:29  store_cache_checkpoints_kernel, _canonical_order_kernel,
+              _fill_num_accepted_kernel
+    15:08:30  _compress_qsa_groups_kernel
+    15:24:53  _ple_conv_kernel, _ple_conv_writeback_kernel
+    15:35:41  _post_update_kernel
+Four at the first requests after the switch, the others at the first request of a
+new shape. None of #71992's three kernels is among them, so that PR is no gain
+here; what is here is a warm-up that misses seven kernels - four of them in files
+the fork owns (the PLE conv and its writeback, the canonical order, and
+store_cache_checkpoints if it is the fork's checkpoint store). Each is one latency
+spike for the request that meets it first, per boot. What each costs is not
+measured.
+
+## 5. Open PRs in the rig's lane (all open, none merged since sweep 15)
+- #72080 Split-K Triton HC down+SiLU for decode batches on SM8x: the design is
+  still moving (12-06: the author measured SPLIT_K=1 against split tiles from 96 to
+  8,192 tokens, 1.13-1.71x against cuBLAS at 96-1,280 on an RTX 3080; "the
+  unfused path can't go away entirely on SM86"), and it has merge conflicts since
+  12-06. Touches hyperconnection.py. Wait for the merge.
+- #70958 Mamba prefix-caching prefill stall: needs method="draft_model" (a draft
+  model reserves input slots; MTP does not), max_num_batched_tokens == block_size.
+  Not ours by its condition; rebased 12-05, waiting for review. Our FN12 cap in
+  scheduler.py is next to its change: the suites decide at the merge.
+- #72084 (the non-stream text after a tool call: ours since last night from the
+  PR's commit), #72073, #72096, #71989 (updated 12-06), #71944, #71946, #72049,
+  #69899, #70254, #72022, #70469, #71326, #71835, #63670, #67590 and RFC #71747
+  (6 comments, updated 12-06): unchanged, open.
+- Batch invariance for GDN (#69488, #55868, #52522, #45819) and the canonical QSA
+  top-k (#67044): open - the list of runs/prefix-tokenization-cache-20261206.txt
+  section 13.
+
+## 6. Dry run and pre-flight
+- Dry run (merge-tree of the fork's increment on f8d3513405 against the other
+  side): one conflict, hyperconnection.py, against the nightly and against main
+  alike; scheduler.py and mtp/config.py merge on their own.
+- The conflict: upstream's #71906 put `sm80 = ...is_device_capability_family(80)`
+  and its Triton branch (num_tokens >= 32) right where the fork's SM80 small-M
+  branch goes. The fork took #71906 last night with both branches in that order;
+  resolved by keeping the fork's branch and upstream's lines after it, the file is
+  byte-identical to production's (cmp, 0 lines).
+- Pre-flight: scratch worktree at c0e35334b8, `git apply --3way` of
+  patches/jump-increment-20261206.diff: 57 files clean, the one resolved by hand;
+  py_compile 58 of 58; ruff 0.17.2 (the version of upstream's pre-commit): no
+  finding in any of the 39 stock files the fork changes; 75 in three files new to
+  the fork - tests/renderers/test_prefix_token_cache.py 61,
+  vllm/renderers/prefix_token_cache.py 12, tests/models/qwen4_exp/
+  test_marlin_moe_token_order.py 2 (68 line length, one each of UP032, SIM113,
+  I001, G001, F841, F811, B007); ruff format would rewrite 3 files.
+  Result: rebase-rc0/on-main-c0e35334-20261206.diff, 58 files, +7,055/-168, the
+  same file list as production's patch; nothing in it that looks like a credential,
+  no private address.
+- Only the workstation's checks ran (py_compile, ruff): the CPU suites on the rig
+  are the gate, as at the last move - a clean merge is not a clean port.
+
+## 7. What can be done (the user's word)
+1. A base move to c0e35334: the image (oci-fetch, about 4 min, then load), a fetch
+   on the rig, the port by the pre-flight patch, the CPU suites stock against the
+   fork, the GPU tests on free cards (test_pp_hop.py among them), the candidate yml
+   (retention None or 0) with probes/retention-branch.sh, the trial window and the
+   usual set. About half a day, the server down for the trial. In it for the rig:
+   no fix, no measured gain on sm80 - it is the keeping up with main. Not today's
+   advice: rc1 is two days old and the v0.35.0 final is due within days (rc0 to
+   final took 5.6 and 7.4 days in the two cycles before); one move to the final,
+   or earlier if a fix we need lands. The pre-flight stands until then.
+2. The three fork-new files through ruff (75 findings, line length mostly): a
+   feature branch, the image's tests, no restart of its own.
+3. The seven kernels that compile after a boot (section 4): measure what each
+   costs, then the fork's warm-up to cover them.
+4. #72080 after it merges: the decode half of the HC block, an item for the fork's
+   own M <= 16 branch to meet.
+
+## 8. Production at 15:41Z (18:41 MSK)
+vllm-jump-test:f8d35134 started 2026-12-06T12:03:30Z, restarts 0, health 200;
+jump/develop a2184930ac in /root/src/vllm-jump/develop-next, clean;
+prefix_tokenize_cache hits 2,367, misses 741, 0 failed self-checks; preemptions 0;
+GPU memory: 75,813 / 77,741 / 73,817 MiB of 81,920 on the three cards, held by the
+three workers. The serving yml: kv-cache-dtype fp8_e4m3, enable-prefix-caching
+true, prefix-cache-retention-interval 17280, prefix-match-unit 16,
+mamba-ssm-cache-dtype bfloat16.
+
+## 9. For the next sweep
+- A sweep needs about 35 GitHub API calls; the unauthenticated quota is 60 an
+  hour, and the calls after it run out return 403 until the reset.
+- The squash commits carry no PR text: the description is one API call per PR.
+- In a scratch worktree: a command line written as if it were skipped runs. A
+  `git stash` meant to be left out took the applied patch with it this time; the
+  patch was on disk before, the tree was restored and compared against it (cmp).
+- zsh again: an unquoted `$VAR` of file names is one word to `for` - xargs -d.
+
+## 10. Added on the user's word: PR #59973 (read 2026-12-06, about 20:45-21:00 MSK)
+#59973 "[MRV2][Spec Decode] Quantized draft lm_head for drafters that share the
+target head" (stecasta): MERGED 2026-10-15, in the base (784d1fff0c). An opt-in
+key of speculative_config, draft_lm_head_quantization "nvfp4" or "fp8", gives the
+drafter a private copy of the target's lm_head, quantized at load from this
+rank's shard; the target verifies with its own head, so only the acceptance can
+move. The author's numbers (DGX Spark, SM121, Qwen3.8-Flash-Next NVFP4, MTP k=3):
+decode at one user 39.4 -> 46.5 tok/s (+18 %), at four users +9..11 %, the
+acceptance length -0.4 % - against a BF16 head whose GEMV took 5.5 ms of a draft
+step there and 1.6 ms as NVFP4.
+- The rig has had the same since 2026-10-28 by its own path:
+  VLLM_MTP_DRAFT_HEAD_PATH names draft-lm-head-w4a16-g128.safetensors (int4,
+  group 128, symmetric, GPTQ layout, Marlin W4A16; nvidia/draft_head.py and the
+  hook in nvidia/mtp.py). Here the BF16 head cost about 1.3 ms of a step, so the
+  gain was 117 -> 122 tok/s at one user and the acceptance was untouched
+  (TUNING-2026-10-27). No +18 % is waiting on this rig.
+- What the stock key would change: the format (E2M1 with a scale per 16 against
+  int4 with a scale per 128 - finer scales, the effect on acceptance unknown);
+  the bytes of the head (4.5 against 4.125 bits a weight: roughly 9 % more to
+  read on a GEMV that reads the head); and the fork (draft_head.py, the hook in
+  mtp.py, two tests, the file and tools/quantize_lm_head.py could go). On the
+  rig "auto" takes Marlin's FP4 kernel: is_fp4_marlin_supported from capability
+  7.5, Humming preferred on 90 only. "fp8" needs SM89+. The fork does not touch
+  eagle/utils.py, where share_target_lm_head makes the copy, and nothing in the
+  patch reads draft_head_quantized: with the env unset the stock path should run.
+- Not merged, to watch: #59740 the context-aware sparse draft head (composes
+  with this key; 27 comments, 11-25), #56577 and #47584 - the one-model and
+  one-method FP8 heads it replaces.
+- Offered as 5 and WITHDRAWN on the user's "А что это даст вообще?" (about
+  20:55 MSK): the stock head against ours. What it would give: no speed (about
+  9 % more head bytes to read), an unknown acceptance against a head calibrated
+  with --mse-scale-search, and one fork feature shed that is self-contained and
+  conflict-free. Not to be offered again. The offers continue at 14 (section
+  11); 9-13 are in runs/prefix-tokenization-cache-20261206.txt.
+
+## 11. Added on the user's word: quality (answered 2026-12-06, prod read 22:05 MSK)
+User: "А по улучшению качества есть что то ?" Read-only. Sources: the records
+(the precision audit of 11-30 and the SSM A/B in the journal, TUNING-2026-10-27
+of 10-28, NOTES.md section 18, runs/base-jump-next-20261205.txt), the base's QSA
+sources at f8d3513405, one read of CT101 at 19:05Z (22:05 MSK: state, the fork's
+diff against the base in the QSA files, the stock file inside the container,
+the binds, the serving yml's non-secret keys, the server's VLLM_ names, the
+model's generation_config.json), a dry apply of patches/qsa-bf16-q-sm80.diff in
+a temporary index, the cards of Qwen/Qwen3.8-Flash-Next and of the checkpoint,
+three HF API lists. No restart, no change on the rig.
+
+FOUND: the QSA query is FP8 in production since the base move of 12-05.
+- #70349 (merged 11-28; in f8d3513405, not in the old base 70b67cf805): an FP8
+  KV cache takes FP8 Q with unit scale, with no flag and no capability test.
+  nvidia/qsa.py:886-891:
+      self.q_dtype = (torch.float8_e4m3fn
+                      if self.kv_cache_dtype in ("fp8", "fp8_e4m3")
+                      else torch.bfloat16)
+  Below sm_89 there is no FP8 MMA; ops/qsa.py:160-162 upcasts that Q to fp16 in
+  the kernel. Three mantissa bits on Q where production had eight until
+  12-05 15:59 MSK, and no speed from it.
+- The switch written for exactly this on 11-30 (patches/qsa-bf16-q-sm80.diff,
+  VLLM_QWEN4_QSA_FP8_Q = auto | 0 | 1, 22 CPU tests, NOTES.md "BF16 Q for QSA
+  below sm_89") was NOT carried at the move. On the running server at 22:05 MSK:
+  the fork's diff against the base is empty in nvidia/qsa.py, ops/qsa.py,
+  ops/qsa_fp8.py, ops/qsa_prepare.py and the warmup; the tree has no
+  qsa_q_dtype; the only QSA binds are qsa_indexer.py and qsa_topk_tiefix.py;
+  the container's file is the stock one; the serving yml has kv-cache-dtype
+  fp8_e4m3; the server's environment has no such variable. Neither record of
+  the move (runs/base-jump-next-20261205.txt, runs/base-jump-switch-20261205.txt)
+  mentions it, and no sweep between 12-02 and 12-06 carried the 12-02 note
+  ("re-port and GPU-gate").
+- Size, by upstream's numbers (their hardware, not Ampere): fp8 K/V with BF16 Q
+  is 1.15-2.04 % of per-layer output error; with fp8 Q 0.13-0.16 points more.
+  The move's own gates did not see it: code top-1 84.8 -> 85.9 and 87.8 -> 89.6
+  on two of fourteen bands, equal on the rest; prose and Russian neutral;
+  needle_1m 18/18. It is one term of a distance that also carries #71659's
+  fp32 shared-expert combine.
+- To carry it: the patch does not apply to f8d3513405 as written (it was made
+  against 6d779a4ff1). `git apply --cached --3way --check` in a temporary
+  index: five of its six files conflict, after #71659 and #71748 - the warmup,
+  ops/qsa.py, ops/qsa_prepare.py, nvidia/qsa.py, nvidia/qsa_indexer.py; the new
+  test file applies. A hand port on a feature branch in a new worktree; the CPU
+  suites stock against fork; the usual set with a logprob reference.
+
+The rest, by the records:
+- The weights are the term. The checkpoint's card (release of 2026-10-16, last
+  modified 10-21, nothing newer): full-vocabulary KL to BF16 0.0232 and top-1
+  97.08 % (the previous release: 0.0323 and 96.34 %), 39,101 scored tokens
+  against a BF16 reference; long context: top-20-plus-tail KL 0.0238 with an
+  FP8 E4M3 KV and 0.0239 with an FP16 KV - the KV cache's dtype is under the
+  floor of that measure. The PLE is the official FP8 tensor ("no new PLE
+  conversion is performed"), not the quantizer's choice. HF: no other
+  vLLM-servable quant of the uncensored base with numbers behind it (one
+  Swift-1.5 mixed AutoRound with 11 downloads); the FP8 ones do not fit with a
+  1M context (the W8A8 verdict of the journal).
+- The int8 PP hop: in production since 10-28 with the env at 1. Its quality
+  evidence is three greedy prompts of a day when greedy was not reproducible
+  (found 11-30, fixed 12-06 02:51 MSK). Per token and stream, symmetric int8
+  over the 2560 values of a row (nvidia/pp_hop.py: amax / 127, round, clamp):
+  the RMS error of a row is (its maximum / its RMS) / 440 - 2.3 % at a
+  maximum-to-RMS of 10, 4.5 % at 20. That ratio is not measured for this model,
+  and the hop was never held against a reference.
+- YaRN x4 over 262,144 is on at every length (hf-overrides), as the card asks
+  for 1M. The evidence on the rig is retrieval (18/18 at 1M, NOTES section 18);
+  the peer's point is that it shifts outputs at every length (KL 0.019 against
+  a 0.011 run-to-run floor). No quality A/B below 262K in the records.
+- Closed, not to be reopened: the fp32 SSM state (11-30: no gain, turn TTFT
+  +29..33 %), the fp8 KV cache (the user: stays), the PLE (official fp8). In
+  production and not levers any more: the GDN conv in fp32 (12-02), the fp32
+  router, the canonical top-k, the top-k tie fix, the exact sampler, Marlin's
+  canonical order. The W4A16 draft head moves the draft only.
+- Upstream: of the 68 commits none raises accuracy for this model on Ampere;
+  #71166 keeps fp32 only with an fp32 SSM state. The open PRs of the lane are
+  speed and infrastructure (section 5); the batch-invariance work is section 13
+  of runs/prefix-tokenization-cache-20261206.txt.
+- Sampling: a request without its own parameters gets the checkpoint's
+  generation_config.json - temperature 1.0, top_p 0.95, top_k 20 - which are
+  the card's thinking-mode values (reasoning effort xhigh by default). For the
+  non-thinking mode the card asks temperature 0.7, top_p 0.80,
+  presence_penalty 1.5: a client that turns thinking off without sending them
+  samples hotter than recommended. The clients' business, not the server's.
+
+Offers (the user's word; nothing started, no change on the rig):
+14. Carry the BF16-Q switch: a feature branch, the port of six files, the CPU
+    suites, then the usual set. One restart of about 5 min. Expected: a small
+    gain for no speed (measured by the set, as always).
+    -> TAKEN the same night on «Попробуй давай, но пожалуйста проверь скорость и
+    тесты» and ROLLED BACK 2026-12-07 02:51 MSK: not a gain. With Q in
+    BF16 the teacher-forced logprobs are lower on prose (-0.030 nat a token
+    against FP8 Q; those files are bit-reproducible, so it is the change
+    itself), and the code battery's MTP acceptance is back at 69.9 % from
+    64.4 % - the base move had taken 5.5 points off unseen. A trade, decided
+    for accuracy; runs/qsa-bf16-q-sm80-20261206.txt, offers 18-19 there. The
+    expectation above was wrong: do not carry the switch at the next base
+    move.
+15. A reference evening, about 2.5-3 h with four restarts of about 5 min: R =
+    kv-cache-dtype auto (BF16 KV and Q) with VLLM_QWEN4EXP_PP_INT8_HOP=0, config
+    and env only; H = production with the hop off; Q = production with BF16 Q
+    (dropped with 14: it was rolled back, production is Q); production as it is first, on its running boot. Gates: the
+    teacher-forced battery per band (mean logprob, top-1), the distance to R,
+    needle_1m, recall, speed. It ranks the serving-side terms by their distance
+    to R and puts a number on the hop, whose price off is -13..18 % on a cold
+    long prefill (3,726 against 4,277-4,527 tok/s at 120K, 10-28) with decode
+    unchanged.
+    -> DONE 2026-12-07 08:12-08:33 MSK on «Делай», in a lean form (the teacher-forced set
+       is bit-reproducible: one boot and 72 s an arm): the hop costs nothing (0.0000 /
+       +0.0013 / -0.0013 against production on Russian / prose / code); a BF16 cache with
+       BF16 Q (R) gains nothing (-0.0069 on prose, -0.0046 on code). Production's numerics
+       stand. runs/reference-evening-20261207.txt.
+16. YaRN against none below 262,144, in the same window: one restart more, that
+    arm with max-model-len 262,144. For traffic that never passes 262K only.
+    -> ANSWERED 2026-12-07: worse - prose -0.0425 (nearly all of it between 4k and
+       50k tokens), Russian a wash - and without rope scaling the rotary cache covers
+       262,144 positions only: the 673k-token corpus killed the worker (a device-side
+       assert, HTTP 500). Not to be taken up. Same record.
+17. The weights: a requant at a higher or mixed precision from the BF16 base.
+    The largest lever and a project - the BF16 base, a calibration run, hours
+    of the rig or another machine, and the pool for the extra bytes; what the
+    rig's Marlin path serves beyond 4-bit AWQ is to be read first. Not
+    proposed for today.

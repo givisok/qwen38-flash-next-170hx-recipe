@@ -1,0 +1,96 @@
+From 4e2b13584475d126845831938ad474e5abfcdcea Mon Sep 17 00:00:00 2001
+From: givis <givis@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 01:31:13 +0300
+Subject: [PATCH] Qwen4Exp QSA warmup: FP8 Q below sm_89 is warmed as the raw
+ bytes it runs as
+
+With VLLM_QWEN4_QSA_FP8_Q=1 on an FP8 cache below sm_89 the warmup built
+its Q tensor in float8_e4m3fn (the layer's Q dtype), while qsa_scales
+hands the kernel the same Q as uint8 there. The Triton warmup of an FP8
+pointer does not compile below sm_89: the workers died in
+qwen4_exp_qsa_triton_warmup and the engine restarted until the launcher's
+timeout (the control boot of 2026-12-07 01:09 MSK; the switch of
+2026-11-30 carried the same line). _warmup_q_dtype names the choice: BF16
+for a BF16 cache or BF16 Q kept on an FP8 cache, else the cache's own form
+as the impl hands it over.
+
+Test: test_warmup_q_dtype_is_what_the_kernel_receives (CPU).
+---
+ tests/models/qwen4_exp/test_qsa_q_dtype.py | 17 ++++++++++++++++-
+ vllm/models/qwen4_exp/nvidia/ops/qsa.py    | 20 ++++++++++++++++----
+ 2 files changed, 32 insertions(+), 5 deletions(-)
+
+diff --git a/tests/models/qwen4_exp/test_qsa_q_dtype.py b/tests/models/qwen4_exp/test_qsa_q_dtype.py
+index 39b5f43d68..1c51ef614b 100644
+--- a/tests/models/qwen4_exp/test_qsa_q_dtype.py
++++ b/tests/models/qwen4_exp/test_qsa_q_dtype.py
+@@ -202,5 +202,20 @@ def test_warmup_follows_the_layer():
+     assert sig.parameters["q_dtype"].default is None
+     source = _source(qsa_ops.warmup_qsa_sparse_paged_attention)
+     assert "q_dtype is None or q_dtype == torch.float8_e4m3fn" in source
+-    assert "(q_dtype or cache_dtype) if is_fp8 else torch.bfloat16" in source
++    assert "_warmup_q_dtype(is_fp8, cache_dtype, q_dtype)" in source
+     assert inspect.getsource(warmup_module).count("q_dtype=owner.q_dtype") == 2
++
++
++@pytest.mark.parametrize("cache_dtype", [torch.uint8, torch.float8_e4m3fn])
++def test_warmup_q_dtype_is_what_the_kernel_receives(cache_dtype):
++    """Below sm_89 FP8 Q (#70349) reaches the kernel as raw bytes too: warming
++    an FP8-pointer kernel there does not compile (the boot of 2026-12-07
++    01:09 MSK died in the warmup on it)."""
++    # FP8 Q on an FP8 cache, with or without the switch: the cache's own form
++    assert qsa_ops._warmup_q_dtype(True, cache_dtype, None) == cache_dtype
++    assert qsa_ops._warmup_q_dtype(True, cache_dtype, FP8) == cache_dtype
++    # BF16 Q kept on an FP8 cache
++    assert qsa_ops._warmup_q_dtype(True, cache_dtype, BF16) == BF16
++    # a BF16 cache
++    assert qsa_ops._warmup_q_dtype(False, BF16, BF16) == BF16
++    assert qsa_ops._warmup_q_dtype(False, BF16, None) == BF16
+diff --git a/vllm/models/qwen4_exp/nvidia/ops/qsa.py b/vllm/models/qwen4_exp/nvidia/ops/qsa.py
+index 5dd5ab42b8..0407ecd3d9 100644
+--- a/vllm/models/qwen4_exp/nvidia/ops/qsa.py
++++ b/vllm/models/qwen4_exp/nvidia/ops/qsa.py
+@@ -1010,6 +1010,18 @@ def _qsa_sparse_paged_splitk(
+     return out
+ 
+ 
++def _warmup_q_dtype(
++    is_fp8: bool, cache_dtype: torch.dtype, q_dtype: torch.dtype | None
++) -> torch.dtype:
++    """The dtype Q has when the split-K kernel runs: BF16 (a BF16 cache, or
++    BF16 Q kept on an FP8 cache by VLLM_QWEN4_QSA_FP8_Q), else the cache's
++    own form - a float8 view on sm_89+, the raw bytes below, where FP8 Q
++    (#70349) goes to the kernel as uint8 as well (see qsa_scales)."""
++    if not is_fp8 or q_dtype == torch.bfloat16:
++        return torch.bfloat16
++    return cache_dtype
++
++
+ def warmup_qsa_sparse_paged_attention(
+     kv_cache: torch.Tensor,
+     block_table: torch.Tensor,
+@@ -1022,9 +1034,9 @@ def warmup_qsa_sparse_paged_attention(
+ ) -> tuple[tuple[int | str, ...], ...]:
+     """Warm split-K/merge and, for logical indices, the Blackwell FP8 kernel.
+ 
+-    `q_dtype`: what the layer hands over. None = FP8 Q with an FP8 cache
+-    (#70349); BF16 Q with an FP8 cache (VLLM_QWEN4_QSA_FP8_Q) warms the
+-    BF16-Q variant of the byte-decoding kernel instead."""
++    `q_dtype`: the dtype the layer gives its Q. None = FP8 Q with an FP8
++    cache (#70349); BF16 Q with an FP8 cache (VLLM_QWEN4_QSA_FP8_Q) warms
++    the BF16-Q variant of the byte-decoding kernel instead."""
+     selection_width = qsa_selection_width(block_topk, compress_ratio)
+     head_dim = kv_cache.shape[-1] // 2
+     key_cache, value_cache = kv_cache.transpose(1, 2).split(head_dim, dim=-1)
+@@ -1065,7 +1077,7 @@ def warmup_qsa_sparse_paged_attention(
+     num_rows = 16
+     num_requests = 16
+     q_ptr = TritonWarmupTensor(
+-        (q_dtype or cache_dtype) if is_fp8 else torch.bfloat16,
++        _warmup_q_dtype(is_fp8, cache_dtype, q_dtype),
+         shape=(num_rows, num_query_heads, head_dim),
+     )
+     k_cache_ptr = TritonWarmupTensor(
+-- 
+2.56.1
+
