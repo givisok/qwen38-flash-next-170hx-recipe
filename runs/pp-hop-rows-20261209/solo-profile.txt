@@ -1,0 +1,20 @@
+# The solo profile (K=1, py-spy 100 Hz on the three workers): ms per DECODE step, by where each stage's main thread is.
+# prod-1208 / prod-1209 = production before the trial (12-08 night; 12-09 04:37 boot); cand = the candidate 6 min after its boot.
+                                               prod-1208                 prod-1209                      cand
+steps                                             581.00                    572.00                    569.00
+ms                                                 17.20                     17.50                     17.60
+PP0 host                                           15.68                     16.00                     16.08
+PP0 stage_host_rows                                 9.97                     10.18                     10.33
+PP1 blocked                                        12.65                     12.24                      5.85
+PP1 recv (gloo metadata)                           11.84                     11.56                         -
+PP1 host                                            3.70                      4.18                      7.89
+PP1 sched_yield                                        -                         -                      3.46
+PP2 blocked                                        10.84                     11.24                     11.32
+PP2 recv (gloo metadata)                            6.85                      6.87                         -
+PP2 synchronize                                     3.29                      3.32                     10.25
+PP2 host                                            5.09                      4.97                      5.22
+
+# Reading: the candidate removes the gloo metadata wait on PP1 (11.6 ms) and PP2 (6.9 ms) but the step does not move:
+# PP0 still waits the same 10.0-10.3 ms in stage_host_rows for the PP1 -> PP2 tail, and PP2 waits the same total (6.9 + 3.3 -> 10.3 ms
+# in one stream synchronize). The stock metadata goes out when the previous stage LAUNCHES its forward, so the next
+# stage's preparation already overlapped that forward; only two gloo round trips per step are saved.

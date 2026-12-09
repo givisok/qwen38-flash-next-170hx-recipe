@@ -1,0 +1,20 @@
+PP hop: the row count from the scheduler output, no metadata exchange per step
+
+The NCCL hop of a pipeline stage (irecv_tensor_dict) receives the pickled
+tensor metadata over the CPU group before it posts the device receives, so
+a stage waited until the stage before it had prepared its inputs, run its
+forward and sent - and prepared its own inputs only then. Every stage reads
+the same scheduler output at the start of the step, and a non-last stage
+returns exactly the scheduled tokens, so the row count of a hop needs no
+message.
+
+VLLM_PP_HOP_ROWS_HINT=1 installs RowsHintTransport: the layout is sent and
+checked once, at the first hop; every later hop is one isend / irecv per
+tensor for the step's total_num_scheduled_tokens, received straight into
+the receiving stage's persistent buffers. A stage posts its receives when
+its step begins, prepares its inputs, and waits for the data when the model
+runner first reads the tensors. Off by default; TP=1, the NCCL path, no
+adaptive verification, no context parallelism.
+
+Tests: tests/distributed/test_pp_rows_hint.py (CPU only: three ranks over a
+fake rendezvous, and over a gloo group in three processes).

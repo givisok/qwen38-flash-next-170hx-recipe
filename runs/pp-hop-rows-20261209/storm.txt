@@ -1,0 +1,26 @@
+# The storm probe (scripts/mix_run.py: K greedy decoders, a 139,242-token cold prompt while they decode, py-spy 100 Hz
+# on the three PP workers; a K=1 draw = the solo profile). 'control' = engine steps of the 10 s window before the storm (iteration_count).
+# prod-1208 = the baseline (used boot); cand = the candidate; base-fresh = production after the trial.
+--- prod-1208 (gdnmix-20261208T214312Z, K=4 draws)
+d1 K=4: storm TTFT 15.8 s, prefill 8812.7 tok/s; decoders tok/s before 190.5, during 19.1, after 10.4; control 1119.0 engine steps in 10.02 s = 9.0 ms/step; storm 228.0 steps = 69.5 ms/step; errors storm=None decoders=0
+d2 K=4: storm TTFT 14.86 s, prefill 9373.3 tok/s; decoders tok/s before 191.9, during 11.8, after 8.2; control 880.0 engine steps in 10.02 s = 11.4 ms/step; storm 121.0 steps = 123.1 ms/step; errors storm=None decoders=0
+--- prod-1208 solo (gdnmix-20261208T215526Z-k1)
+d1: no summary
+d2: no summary
+d3 K=1: storm TTFT 0.18 s, prefill 398.2 tok/s; decoders tok/s before 302.0, during 0.0, after 8.9; control 581.0 engine steps in 10.02 s = 17.2 ms/step; storm 4.0 steps = 52.5 ms/step; errors storm=None decoders=0
+--- prod-1209 04:37 boot, solo (gdnmix-20261209T050007Z-k1-prod)
+d1: no summary
+d2: no summary
+d3 K=1: storm TTFT 0.13 s, prefill 522.3 tok/s; decoders tok/s before 264.8, during 0.0, after 8.0; control 572.0 engine steps in 10.02 s = 17.5 ms/step; storm 5.0 steps = 32.9 ms/step; errors storm=None decoders=0
+--- cand first reading, solo (gdnmix-20261209T060856Z-cand-first)
+d1: no summary
+d2: no summary
+d3 K=1: storm TTFT 0.09 s, prefill 811.1 tok/s; decoders tok/s before 264.0, during 0.0, after 11.7; control 569.0 engine steps in 10.02 s = 17.6 ms/step; storm 6.0 steps = 19.5 ms/step; errors storm=None decoders=0
+--- cand
+d1 K=4: storm TTFT 15.45 s, prefill 9011.3 tok/s; decoders tok/s before 200.6, during 15.8, after 4.8; control 847.0 engine steps in 10.02 s = 11.8 ms/step; storm 153.0 steps = 101.2 ms/step; errors storm=None decoders=0
+d2 K=4: storm TTFT 15.46 s, prefill 9006.7 tok/s; decoders tok/s before 190.7, during 12.4, after 7.8; control 894.0 engine steps in 10.02 s = 11.2 ms/step; storm 157.0 steps = 98.7 ms/step; errors storm=None decoders=0
+d3 K=1: storm TTFT 0.09 s, prefill 749.9 tok/s; decoders tok/s before 300.2, during 0.0, after 5.4; control 578.0 engine steps in 10.02 s = 17.3 ms/step; storm 6.0 steps = 20.6 ms/step; errors storm=None decoders=0
+--- base-fresh
+d1 K=4: storm TTFT 16.01 s, prefill 8699.4 tok/s; decoders tok/s before 208.2, during 14.5, after 6.4; control 956.0 engine steps in 10.02 s = 10.5 ms/step; storm 160.0 steps = 100.3 ms/step; errors storm=None decoders=0
+d2 K=4: storm TTFT 15.64 s, prefill 8903.8 tok/s; decoders tok/s before 220.8, during 14.6, after 6.2; control 883.0 engine steps in 10.02 s = 11.3 ms/step; storm 160.0 steps = 97.9 ms/step; errors storm=None decoders=0
+d3 K=1: storm TTFT 0.13 s, prefill 523.0 tok/s; decoders tok/s before 301.2, during 0.0, after 11.1; control 581.0 engine steps in 10.02 s = 17.2 ms/step; storm 6.0 steps = 28.5 ms/step; errors storm=None decoders=0

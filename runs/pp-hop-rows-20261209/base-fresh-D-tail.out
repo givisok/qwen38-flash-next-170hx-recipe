@@ -1,0 +1,21 @@
+boot 2026-12-09T07:05:24.243482793Z restarts 0
+== D1 nd_probe: start 08:06:13
+D1 rc=0 08:06:52
+      Q-after-B pairwise: 0 differ | 0 differ
+      Q-after-A[0] vs Q-after-B[0]: differ     0/719 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+== converge: the same prompt many times
+    60 identical prompts: distinct results 1 (first half 1, second half 1); last two: 0 differ, max 0.0000
+== D2 logprob_ref: start 08:06:52
+D2 rc=0 prompt tokens 14844, logprobs 14843, 1.91 s, sha256 882fad510bc0d6c3 -> runs/nd/pphop-base-fresh.ref.json
+== D3 parser: start 08:06:54
+D3 rc=0 runs/jump-next/sw-parser-20261209T080654Z.out
+== D4 verify16: start 08:08:20
+D4 rc=0 === AGGREGATE: 12171 tok / 14.3s wall = 849.1 tok/s (sum of per-req: 1097.3) ===
+== D5 prefill: start 08:08:42
+D5 rc=0 08:08:58
+p8k-a: prompt_tokens=13322 TTFT=1.19s -> 11.21k tok/s
+p8k-b: prompt_tokens=13385 TTFT=1.16s -> 11.56k tok/s
+p32k-a: prompt_tokens=54435 TTFT=3.18s -> 17.12k tok/s
+p32k-b: prompt_tokens=54112 TTFT=3.16s -> 17.13k tok/s
+p64k-a: prompt_tokens=109859 TTFT=5.91s -> 18.60k tok/s
+end: 200 restarts 0 errors 0

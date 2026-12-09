@@ -1,0 +1,25 @@
+2026-12-09T05:04:51Z PPHOP TRIAL start: 200 from run-qwen38fn-jump.sh (image vllm-jump-test:f8d35134, base f8d3513405); candidate runs/nd/run-qwen38fn-jump.pphop-a.sh on /root/src/vllm-jump/feat-pp-hop-rows (4e2e3ef455 (PP hop: the row count from the scheduler output, no metadata exchange per step); deadline 08:04Z
+2026-12-09T05:05:11Z suites: stock then the candidate, one container at a time (mem 4g)
+2026-12-09T06:02:51Z suites: rc=0 in 57 min: TOTAL failing ids only on the fork: 0
+2026-12-09T06:02:51Z   the change's own tests on the fork: 12 passed in 16.92s
+2026-12-09T06:06:25Z switch: SWITCHED to runs/nd/run-qwen38fn-jump.pphop-a.sh in 214 s
+2026-12-09T06:06:30Z serving: vllm-jump-test:f8d35134 started 2026-12-09T06:02:52.953874609Z; the switch in the container's env x1, its line in the engine's log x1, gpu_worker.py bound; PLE resident=47.68/47.68GiB (100.0%)
+2026-12-09T06:06:30Z smoke, one request: 1/1
+2026-12-09T06:06:31Z smoke, four requests at once: 4/4
+2026-12-09T06:06:32Z smoke, four at once: restarts 0, errors in the log 0
+2026-12-09T06:08:56Z candidate chain: PLE resident=47.68/47.68GiB (100.0%), 200
+2026-12-09T06:09:12Z first reading, candidate d1: no summary
+2026-12-09T06:09:12Z first reading, candidate d2: no summary
+2026-12-09T06:09:12Z first reading, candidate d3 K=1: storm TTFT 0.09 s, prefill 811.1 tok/s; decoders tok/s before 264.0, during 0.0, after 11.7; control 569.0 engine steps in 10.02 s = 17.6 ms/step; storm 6.0 steps = 19.5 ms/step; errors storm=None decoders=0
+2026-12-09T07:03:53Z candidate chain: end: 2026-12-09T06:02:52.953874609Z restarts 0; PLE resident=47.68/47.68GiB (100.0%); HTTP 200; idle; errors in the log 0 FULLCHAIN DONE; HTTP 200; restarts 0
+2026-12-09T07:05:22Z storm cand d1 K=4: storm TTFT 15.45 s, prefill 9011.3 tok/s; decoders tok/s before 200.6, during 15.8, after 4.8; control 847.0 engine steps in 10.02 s = 11.8 ms/step; storm 153.0 steps = 101.2 ms/step; errors storm=None decoders=0
+2026-12-09T07:05:22Z storm cand d2 K=4: storm TTFT 15.46 s, prefill 9006.7 tok/s; decoders tok/s before 190.7, during 12.4, after 7.8; control 894.0 engine steps in 10.02 s = 11.2 ms/step; storm 157.0 steps = 98.7 ms/step; errors storm=None decoders=0
+2026-12-09T07:05:22Z storm cand d3 K=1: storm TTFT 0.09 s, prefill 749.9 tok/s; decoders tok/s before 300.2, during 0.0, after 5.4; control 578.0 engine steps in 10.02 s = 17.3 ms/step; storm 6.0 steps = 20.6 ms/step; errors storm=None decoders=0
+2026-12-09T07:05:22Z candidate after the storm: HTTP 200, restarts 0, errors in the log 0
+2026-12-09T07:09:01Z production back: SWITCHED to run-qwen38fn-jump.sh in 219 s
+2026-12-09T07:11:29Z production chain: PLE resident=47.68/47.68GiB (100.0%), 200
+2026-12-09T07:12:59Z storm base-fresh d1 K=4: storm TTFT 16.01 s, prefill 8699.4 tok/s; decoders tok/s before 208.2, during 14.5, after 6.4; control 956.0 engine steps in 10.02 s = 10.5 ms/step; storm 160.0 steps = 100.3 ms/step; errors storm=None decoders=0
+2026-12-09T07:12:59Z storm base-fresh d2 K=4: storm TTFT 15.64 s, prefill 8903.8 tok/s; decoders tok/s before 220.8, during 14.6, after 6.2; control 883.0 engine steps in 10.02 s = 11.3 ms/step; storm 160.0 steps = 97.9 ms/step; errors storm=None decoders=0
+2026-12-09T07:12:59Z storm base-fresh d3 K=1: storm TTFT 0.13 s, prefill 523.0 tok/s; decoders tok/s before 301.2, during 0.0, after 11.1; control 581.0 engine steps in 10.02 s = 17.2 ms/step; storm 6.0 steps = 28.5 ms/step; errors storm=None decoders=0
+2026-12-09T08:05:00Z deadline: stopping the chain pphop-base-fresh
+2026-12-09T08:05:10Z PPHOP TRIAL DONE: candidate end: 2026-12-09T06:02:52.953874609Z restarts 0; PLE resident=47.68/47.68GiB (100.0%); HTTP 200; idle; errors in the log ; production == D1-nd-probe: start (load 0, finished 1623); serving run-qwen38fn-jump.sh, HTTP 200, restarts 0, PLE resident=47.68/47.68GiB (100.0%)

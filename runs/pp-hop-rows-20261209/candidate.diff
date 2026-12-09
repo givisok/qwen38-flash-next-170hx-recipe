@@ -1,0 +1,663 @@
+# The candidate of offer 27 (arm A): jump/feat/pp-hop-rows-hint 4e2e3ef4550f8032d4e6429e686c2d14282acd52 on jump/develop a2184930ac.
+# Not kept. The diff is kept as evidence; the branch and its worktree stay on CT101
+# (/root/src/vllm-jump/feat-pp-hop-rows) until the user says otherwise.
+diff --git a/tests/distributed/test_pp_rows_hint.py b/tests/distributed/test_pp_rows_hint.py
+new file mode 100644
+index 0000000000..2b769f7bca
+--- /dev/null
++++ b/tests/distributed/test_pp_rows_hint.py
+@@ -0,0 +1,335 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""The PP hop whose row count comes from the scheduler output (CPU only).
++
++One process: three ranks of a fake pipeline - the group's object exchange,
++and isend / irecv over a rendezvous that copies when both sides have posted.
++Three processes: the same transport over a gloo group.
++"""
++
++import pickle
++from collections import deque
++from types import SimpleNamespace
++
++import pytest
++import torch
++
++from vllm.distributed import parallel_state as parallel_state_module
++from vllm.distributed.pp_transport.rows_hint import RowsHintTransport
++from vllm.sequence import IntermediateTensors
++
++pytestmark = pytest.mark.cpu_test
++
++MAX_ROWS, WIDTH = 16, 12
++KEYS = ("hidden_states", "hidden_scale")
++
++
++def _persistent(rows: int = MAX_ROWS) -> IntermediateTensors:
++    return IntermediateTensors(
++        {
++            "hidden_states": torch.zeros((rows, WIDTH), dtype=torch.int8),
++            "hidden_scale": torch.zeros((rows, 4), dtype=torch.float32),
++        }
++    )
++
++
++def _sent(rows: int, fill: int) -> dict[str, torch.Tensor]:
++    return {
++        "hidden_states": torch.full((rows, WIDTH), fill, dtype=torch.int8),
++        "hidden_scale": torch.full((rows, 4), fill / 8),
++    }
++
++
++class _Handle:
++    def __init__(self, tensor: torch.Tensor):
++        self.tensor, self.done = tensor, False
++
++    def wait(self) -> None:
++        # The real wait would block; here an unmatched operation is a failure.
++        assert self.done, "waited for an operation whose peer never posted"
++
++
++class _Rendezvous:
++    """One stage boundary: an isend completes at the irecv of its position."""
++
++    def __init__(self):
++        self.sends: deque[_Handle] = deque()
++        self.recvs: deque[_Handle] = deque()
++
++    def send(self, tensor: torch.Tensor) -> _Handle:
++        handle = _Handle(tensor)
++        if self.recvs:
++            self._transfer(handle, self.recvs.popleft())
++        else:
++            self.sends.append(handle)
++        return handle
++
++    def recv(self, tensor: torch.Tensor) -> _Handle:
++        handle = _Handle(tensor)
++        if self.sends:
++            self._transfer(self.sends.popleft(), handle)
++        else:
++            self.recvs.append(handle)
++        return handle
++
++    @staticmethod
++    def _transfer(send: _Handle, recv: _Handle) -> None:
++        assert send.tensor.shape == recv.tensor.shape
++        assert send.tensor.dtype == recv.tensor.dtype
++        recv.tensor.copy_(send.tensor)
++        send.done = recv.done = True
++
++
++class _Group:
++    """What the transport reads of a GroupCoordinator."""
++
++    def __init__(self, rank: int, wires: dict, objects: dict):
++        self.rank_in_group, self.world_size = rank, 3
++        self.ranks = list(range(3))
++        # The transport passes it back to isend / irecv.
++        self.device_group = self
++        self.is_first_rank, self.is_last_rank = rank == 0, rank == 2
++        self._wires, self._objects = wires, objects
++        # Object exchanges this rank took part in.
++        self.metadata = 0
++
++    def wire(self, other: int) -> _Rendezvous:
++        return self._wires[tuple(sorted((self.rank_in_group, other)))]
++
++    def recv_object(self, src: int) -> list:
++        self.metadata += 1
++        return self._objects[(src, self.rank_in_group)].popleft()
++
++    def isend_object(self, obj: list, dst: int) -> SimpleNamespace:
++        self.metadata += 1
++        self._objects[(self.rank_in_group, dst)].append(obj)
++        return SimpleNamespace(wait=lambda: None)
++
++
++def _pipeline(monkeypatch) -> list[_Group]:
++    wires = {(a, b): _Rendezvous() for a in range(3) for b in range(a + 1, 3)}
++    objects = {(a, b): deque() for a in range(3) for b in range(3) if a != b}
++    groups = [_Group(rank, wires, objects) for rank in range(3)]
++    monkeypatch.setattr(
++        torch.distributed,
++        "isend",
++        lambda tensor, dst, group=None: group.wire(dst).send(tensor),
++    )
++    monkeypatch.setattr(
++        torch.distributed,
++        "irecv",
++        lambda tensor, src, group=None: group.wire(src).recv(tensor),
++    )
++    return groups
++
++
++def _step(
++    first, middle, last, groups, rows: int, fill: int, sends_first: bool = False
++) -> None:
++    """One pipeline step of ``rows`` tokens: the first stage sends, the middle
++    one receives into its buffers and forwards them, the last one receives.
++    ``sends_first``: the middle stage sends before it receives."""
++    sent = _sent(rows, fill)
++    sends = first.send(sent, groups[0], rows=rows)
++    if sends_first:
++        forwarded = _sent(rows, fill + 100)
++        sends += middle.send(forwarded, groups[1], rows=rows)
++        relayed = middle.recv(groups[1], rows=rows)
++    else:
++        relayed = middle.recv(groups[1], rows=rows)
++        forwarded = {key: relayed.tensors[key] for key in KEYS}
++        sends += middle.send(forwarded, groups[1], rows=rows)
++    received = last.recv(groups[2], rows=rows)
++    for stage, got, expected in (
++        (middle, relayed, sent),
++        (last, received, forwarded),
++    ):
++        for key in KEYS:
++            assert torch.equal(got.tensors[key], expected[key])
++            assert got.tensors[key].data_ptr() == stage.persistent[key].data_ptr()
++    for handle in sends:
++        handle.wait()
++
++
++@pytest.mark.parametrize("sends_first", [False, True])
++def test_two_hops_carry_the_named_rows_and_no_metadata_after_the_first(
++    monkeypatch, sends_first
++):
++    groups = _pipeline(monkeypatch)
++    first = RowsHintTransport(None, groups[0])
++    middle = RowsHintTransport(_persistent(), groups[1])
++    last = RowsHintTransport(_persistent(), groups[2])
++    assert first.takes_rows
++
++    _step(first, middle, last, groups, rows=5, fill=3, sends_first=sends_first)
++    # The layout: once per boundary, whichever of a middle stage's send and
++    # recv comes first.
++    assert [group.metadata for group in groups] == [1, 2, 1]
++    for rows, fill in ((9, 7), (1, -1), (MAX_ROWS, 2)):
++        _step(first, middle, last, groups, rows=rows, fill=fill)
++    assert [group.metadata for group in groups] == [1, 2, 1]
++
++
++def test_the_rows_beyond_the_step_keep_their_bytes(monkeypatch):
++    groups = _pipeline(monkeypatch)
++    first = RowsHintTransport(None, groups[0])
++    second = RowsHintTransport(_persistent(), groups[1])
++    for key in KEYS:
++        second.persistent[key].fill_(9)
++
++    first.send(_sent(3, 1), groups[0], rows=3)
++    received = second.recv(groups[1], rows=3)
++    assert set(received.tensors) == set(KEYS)
++    for key in KEYS:
++        assert second.persistent[key][3].eq(9).all()
++        assert second.persistent[key][2].ne(9).all()
++
++
++@pytest.mark.parametrize("rows", [0, -1, MAX_ROWS + 1, None])
++def test_the_receiver_refuses_rows_it_cannot_name(monkeypatch, rows):
++    groups = _pipeline(monkeypatch)
++    last = RowsHintTransport(_persistent(), groups[2])
++    with pytest.raises(RuntimeError, match="names"):
++        last.recv(groups[2], rows=rows)
++    assert groups[2].metadata == 0
++
++
++def test_the_sender_refuses_rows_that_are_not_its_tensors(monkeypatch):
++    groups = _pipeline(monkeypatch)
++    first = RowsHintTransport(None, groups[0])
++    with pytest.raises(RuntimeError, match="names 0 rows"):
++        first.send(_sent(4, 1), groups[0], rows=0)
++    assert groups[0].metadata == 0
++    with pytest.raises(RuntimeError, match="4 rows of 'hidden_scale' for 5"):
++        first.send(_sent(4, 1), groups[0], rows=5)
++
++
++def test_a_layout_the_receiver_does_not_expect_fails_at_the_first_hop(
++    monkeypatch,
++):
++    groups = _pipeline(monkeypatch)
++    first = RowsHintTransport(None, groups[0])
++    # The stage declared bf16 hidden states and no scale.
++    second = RowsHintTransport(
++        IntermediateTensors({"hidden_states": torch.zeros((MAX_ROWS, WIDTH))}),
++        groups[1],
++    )
++    first.send(_sent(5, 1), groups[0], rows=5)
++    with pytest.raises(RuntimeError, match="do not match the receiving stage"):
++        second.recv(groups[1], rows=5)
++    # The sender's layout is fixed at its first hop.
++    with pytest.raises(RuntimeError, match="it sent"):
++        first.send({"hidden_states": _sent(5, 1)["hidden_states"]}, groups[0], rows=5)
++
++
++def test_the_env_switch_reads_the_environment(monkeypatch):
++    import vllm.envs as envs
++
++    monkeypatch.setenv("VLLM_PP_HOP_ROWS_HINT", "1")
++    if hasattr(envs.__getattr__, "cache_clear"):
++        envs.__getattr__.cache_clear()
++    assert envs.VLLM_PP_HOP_ROWS_HINT is True
++    monkeypatch.setenv("VLLM_PP_HOP_ROWS_HINT", "0")
++    if hasattr(envs.__getattr__, "cache_clear"):
++        envs.__getattr__.cache_clear()
++    assert envs.VLLM_PP_HOP_ROWS_HINT is False
++
++
++def test_create_refuses_what_it_cannot_name(monkeypatch):
++    group = SimpleNamespace(
++        world_size=3,
++        rank_in_group=1,
++        ranks=[0, 1, 2],
++        is_first_rank=False,
++    )
++    monkeypatch.setattr(parallel_state_module, "get_pp_group", lambda: group)
++    monkeypatch.setattr(
++        parallel_state_module, "get_tensor_model_parallel_world_size", lambda: 1
++    )
++    runner = SimpleNamespace(adaptive_verification=None, pcp_manager=None)
++    transport = RowsHintTransport.create(_persistent(), runner)
++    assert isinstance(transport, RowsHintTransport)
++    assert transport.keys == tuple(sorted(KEYS))
++    assert transport.max_rows == MAX_ROWS
++
++    monkeypatch.setattr(
++        parallel_state_module,
++        "get_tensor_model_parallel_world_size",
++        lambda: 2,
++    )
++    with pytest.raises(NotImplementedError, match="tensor parallel"):
++        RowsHintTransport.create(_persistent(), runner)
++    monkeypatch.setattr(
++        parallel_state_module, "get_tensor_model_parallel_world_size", lambda: 1
++    )
++    with pytest.raises(NotImplementedError, match="adaptive verification"):
++        RowsHintTransport.create(
++            _persistent(),
++            SimpleNamespace(adaptive_verification=object(), pcp_manager=None),
++        )
++    with pytest.raises(NotImplementedError, match="context parallelism"):
++        RowsHintTransport.create(
++            _persistent(),
++            SimpleNamespace(adaptive_verification=None, pcp_manager=object()),
++        )
++    single = SimpleNamespace(world_size=1, rank_in_group=0, is_first_rank=True)
++    monkeypatch.setattr(parallel_state_module, "get_pp_group", lambda: single)
++    assert RowsHintTransport.create(None, runner) is None
++
++
++class _GlooGroup:
++    """The four things the transport needs of a GroupCoordinator, over gloo."""
++
++    def __init__(self, init_file: str, rank: int):
++        torch.distributed.init_process_group(
++            "gloo", init_method=f"file://{init_file}", rank=rank, world_size=3
++        )
++        self.rank_in_group, self.world_size = rank, 3
++        self.ranks = list(range(3))
++        self.device_group = torch.distributed.group.WORLD
++        self.is_first_rank, self.is_last_rank = rank == 0, rank == 2
++
++    def recv_object(self, src: int) -> list:
++        size = torch.empty(1, dtype=torch.int64)
++        torch.distributed.recv(size, src=src)
++        payload = torch.empty(size.item(), dtype=torch.uint8)
++        torch.distributed.recv(payload, src=src)
++        return pickle.loads(payload.numpy().tobytes())
++
++    def isend_object(self, obj: list, dst: int) -> SimpleNamespace:
++        payload = torch.frombuffer(bytearray(pickle.dumps(obj)), dtype=torch.uint8)
++        size = torch.tensor([payload.numel()], dtype=torch.int64)
++        torch.distributed.send(size, dst=dst)
++        work = torch.distributed.isend(payload, dst=dst)
++        return SimpleNamespace(wait=work.wait)
++
++
++def _gloo_stage(rank: int, init_file: str) -> None:
++    group = _GlooGroup(init_file, rank)
++    transport = RowsHintTransport(None if rank == 0 else _persistent(), group)
++    for rows, fill in ((5, 3), (9, 7), (1, -1), (MAX_ROWS, 2)):
++        sent = _sent(rows, fill)
++        if rank == 0:
++            # As the worker does: the sends are waited before the tensors go.
++            for handle in transport.send(sent, group, rows=rows):
++                handle.wait()
++            continue
++        received = transport.recv(group, rows=rows)
++        for key in KEYS:
++            assert torch.equal(received.tensors[key], sent[key])
++        if rank == 1:
++            for handle in transport.send(
++                {key: received.tensors[key] for key in KEYS}, group, rows=rows
++            ):
++                handle.wait()
++    torch.distributed.destroy_process_group()
++
++
++@pytest.mark.skipif(
++    not torch.distributed.is_available() or not torch.distributed.is_gloo_available(),
++    reason="needs torch.distributed with gloo",
++)
++def test_three_stages_over_gloo(tmp_path):
++    torch.multiprocessing.spawn(
++        _gloo_stage, args=(str(tmp_path / "init"),), nprocs=3, join=True
++    )
+diff --git a/vllm/distributed/pp_transport/rows_hint.py b/vllm/distributed/pp_transport/rows_hint.py
+new file mode 100644
+index 0000000000..a38dc3dcaa
+--- /dev/null
++++ b/vllm/distributed/pp_transport/rows_hint.py
+@@ -0,0 +1,226 @@
++# SPDX-License-Identifier: Apache-2.0
++# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++"""The NCCL hop of a pipeline stage without a metadata exchange per step.
++
++``irecv_tensor_dict`` receives the pickled tensor metadata over the CPU
++group before it posts the device receives, so a stage waits until the stage
++before it has prepared its inputs, run its forward and sent - and prepares
++its own inputs only then. Every stage reads the same scheduler output at the
++start of the step, and a non-last stage returns exactly the scheduled
++tokens (``[: input_batch.num_tokens]``), so the row count of a hop needs no
++message: it is the step's ``total_num_scheduled_tokens`` on both sides.
++
++``VLLM_PP_HOP_ROWS_HINT=1`` installs this transport. The layout (keys,
++dtypes, per-token shapes) is sent and checked once per stage boundary, at
++its first hop. Every later hop is one isend / irecv per tensor for ``rows``
++tokens, received straight into the receiving stage's persistent buffers:
++the stage posts its receives when its step begins, prepares its inputs, and
++waits for the data when the model runner first reads the tensors.
++
++Needs TP = 1 (NCCL would slice a tensor over the TP ranks), the NCCL path
++(``VLLM_PP_TRANSPORT`` ``auto`` where copy engines are not usable, or
++``nccl``) and a model runner whose batch holds the scheduled tokens
++(no adaptive verification, no context parallelism).
++"""
++
++from functools import partial
++from typing import TYPE_CHECKING, Any
++
++import torch
++
++from vllm.distributed.pp_transport import (
++    PPTransport,
++    check_intermediate_tensors,
++    row_specs,
++)
++from vllm.logger import init_logger
++from vllm.sequence import IntermediateTensors
++
++if TYPE_CHECKING:
++    from collections.abc import Mapping
++
++    from vllm.distributed.parallel_state import GroupCoordinator
++
++logger = init_logger(__name__)
++
++
++class RowsHintTransport(PPTransport):
++    """One rank's side of its PP stage boundaries; see the module docstring.
++
++    The rank's role follows its place in the pipeline: the first rank only
++    sends, the last only receives, a rank between the two does both. The two
++    boundaries exchange their layouts independently. The worker passes
++    ``rows`` to recv and send. Unlike the other transports, ``send`` returns
++    the device handles of this step's sends: the worker waits for them before
++    the next forward.
++    """
++
++    # The worker reads this: it passes the step's row count to recv and send.
++    takes_rows = True
++
++    def __init__(
++        self,
++        persistent: IntermediateTensors | None,
++        pp_group: "GroupCoordinator",
++    ) -> None:
++        rank, world = pp_group.rank_in_group, pp_group.world_size
++        if world < 2:
++            raise ValueError("the rows-hint PP transport needs a pipeline")
++        if not pp_group.is_first_rank and persistent is None:
++            raise RuntimeError(
++                "a non-first PP stage has no persistent intermediate tensors"
++            )
++        # Ranks inside the PP group.
++        self.src, self.dst = rank - 1, rank + 1
++        self.persistent = None if persistent is None else persistent.tensors
++        # What this stage receives: its persistent buffers, and their layout.
++        self.keys: tuple[str, ...] = ()
++        self.max_rows = 0
++        if self.persistent is not None:
++            self.keys = tuple(sorted(self.persistent))
++            for key, tensor in self.persistent.items():
++                if tensor.dim() < 1 or not tensor.is_contiguous():
++                    raise RuntimeError(
++                        f"the persistent intermediate tensor {key!r} is not a "
++                        "contiguous [tokens, ...] buffer"
++                    )
++            self.max_rows = min(t.shape[0] for t in self.persistent.values())
++        # Per boundary: whether its layout was exchanged, and what is sent.
++        self.recv_done = False
++        self.send_done = False
++        self.send_keys: tuple[str, ...] = ()
++
++    @classmethod
++    def create(
++        cls, persistent: IntermediateTensors | None, model_runner: Any
++    ) -> "RowsHintTransport | None":
++        """The transport for this worker, or None where it does not apply:
++        a single stage, or a runner whose batch is not the scheduled tokens."""
++        from vllm.distributed.parallel_state import (
++            get_pp_group,
++            get_tensor_model_parallel_world_size,
++        )
++
++        pp_group = get_pp_group()
++        if pp_group.world_size < 2:
++            logger.info_once("PP hop rows hint: off, a single pipeline stage")
++            return None
++        if get_tensor_model_parallel_world_size() != 1:
++            raise NotImplementedError(
++                "VLLM_PP_HOP_ROWS_HINT=1 needs tensor parallel size 1: the "
++                "hop slices a tensor over the TP ranks"
++            )
++        if getattr(model_runner, "adaptive_verification", None) is not None:
++            raise NotImplementedError(
++                "VLLM_PP_HOP_ROWS_HINT=1 does not support adaptive verification: "
++                "the batch would not hold the scheduled tokens"
++            )
++        if getattr(model_runner, "pcp_manager", None) is not None:
++            raise NotImplementedError(
++                "VLLM_PP_HOP_ROWS_HINT=1 does not support context parallelism"
++            )
++        transport = cls(persistent, pp_group)
++        logger.info_once(
++            "PP transport: NCCL, the row count from the scheduler output (%s, %s rows)",
++            ", ".join(
++                f"{k} {t.dtype} {tuple(t.shape[1:])}"
++                for k, t in (transport.persistent or {}).items()
++            )
++            or "sends only",
++            transport.max_rows,
++        )
++        return transport
++
++    def recv(
++        self, pp_group: "GroupCoordinator", rows: int | None = None
++    ) -> IntermediateTensors:
++        """Post this step's receives into the persistent buffers. The wait for
++        the previous stage, and the layout check, run when ``.tensors`` is
++        first read."""
++        from vllm.v1.worker.gpu_worker import AsyncIntermediateTensors
++
++        if self.persistent is None:
++            raise RuntimeError("the first PP stage receives nothing")
++        if rows is None or not 0 < rows <= self.max_rows:
++            raise RuntimeError(
++                f"PP rows hint: this step names {rows} rows, the persistent "
++                f"buffers hold {self.max_rows}"
++            )
++        if not self.recv_done:
++            # This boundary's one metadata exchange: the layout, checked
++            # against what this stage's model declared it receives. It blocks
++            # here, at the first step only.
++            specs = dict(pp_group.recv_object(src=self.src))
++            expected = row_specs(self.persistent)
++            if specs != expected:
++                raise RuntimeError(
++                    f"PP intermediate tensors {specs} do not match the "
++                    f"receiving stage's {expected}."
++                )
++            self.recv_done = True
++        received: dict[str, torch.Tensor] = {}
++        handles = []
++        src = pp_group.ranks[self.src]
++        for key in self.keys:
++            view = self.persistent[key][:rows]
++            if view.numel() == 0:
++                received[key] = view
++                continue
++            handles.append(
++                torch.distributed.irecv(view, src=src, group=pp_group.device_group)
++            )
++            received[key] = view
++        return AsyncIntermediateTensors(
++            received,
++            comm_handles=handles,
++            comm_postprocess=[
++                partial(
++                    check_intermediate_tensors, received, row_specs(self.persistent)
++                )
++            ],
++        )
++
++    def send(
++        self,
++        tensors: "Mapping[str, torch.Tensor]",
++        pp_group: "GroupCoordinator",
++        rows: int | None = None,
++    ) -> list[Any]:
++        """Send the first ``rows`` tokens of every tensor; the handles are the
++        caller's to wait for before the tensors are overwritten."""
++        keys = tuple(sorted(tensors))
++        if self.send_done and keys != self.send_keys:
++            raise RuntimeError(
++                f"the PP hop sends {keys}, it sent {self.send_keys} at its first step"
++            )
++        if rows is None:
++            rows = min(t.shape[0] for t in tensors.values())
++        if rows <= 0:
++            raise RuntimeError(f"PP rows hint: this step names {rows} rows")
++        for key in keys:
++            if tensors[key].shape[0] != rows:
++                raise RuntimeError(
++                    f"the PP hop has {tensors[key].shape[0]} rows of {key!r} for "
++                    f"{rows} scheduled tokens"
++                )
++        if not self.send_done:
++            # This boundary's one metadata exchange: the layout, checked by
++            # the receiver against what its model declared.
++            pp_group.isend_object(list(row_specs(tensors).items()), dst=self.dst).wait()
++            self.send_keys = keys
++            self.send_done = True
++        handles = []
++        dst = pp_group.ranks[self.dst]
++        for key in keys:
++            tensor = tensors[key]
++            if tensor.numel() == 0:
++                continue
++            handles.append(
++                torch.distributed.isend(tensor, dst=dst, group=pp_group.device_group)
++            )
++            if tensor.is_cuda:
++                tensor.record_stream(torch.cuda.current_stream(tensor.device))
++        return handles
++
++
++__all__ = ["RowsHintTransport"]
+diff --git a/vllm/envs.py b/vllm/envs.py
+index e6f7f1029c..81842e01de 100644
+--- a/vllm/envs.py
++++ b/vllm/envs.py
+@@ -232,6 +232,7 @@ if TYPE_CHECKING:
+     VLLM_MOE_SKIP_PADDING: bool = True
+     VLLM_MTP_DRAFT_HEAD_PATH: str | None = None
+     VLLM_QWEN4EXP_PP_INT8_HOP: bool = False
++    VLLM_PP_HOP_ROWS_HINT: bool = False
+     VLLM_PARSER_SKIP_WITHOUT_TOOLS: bool = False
+     VLLM_PREFIX_TOKENIZE_CACHE: bool = False
+     VLLM_PREFIX_TOKENIZE_CACHE_MAX_TOKENS: int = 4_000_000
+@@ -1790,6 +1791,12 @@ environment_variables: dict[str, Callable[[], Any]] = {
+     "VLLM_QWEN4EXP_PP_INT8_HOP": lambda: (
+         os.getenv("VLLM_QWEN4EXP_PP_INT8_HOP", "0").lower() in ("1", "true")
+     ),
++    # The PP hop without its per-step metadata exchange
++    # (vllm/distributed/pp_transport/rows_hint.py): every stage reads the
++    # hop's row count from the scheduler output, so a stage prepares its
++    # inputs while the stage before it still runs. TP=1, the NCCL path, no
++    # adaptive verification. Off unless asked for.
++    "VLLM_PP_HOP_ROWS_HINT": lambda: bool(int(os.getenv("VLLM_PP_HOP_ROWS_HINT", "0"))),
+     # A request that declares no tools does not run the tool parser: the text
+     # comes back unchanged instead of being consumed into calls the response
+     # builder drops (the client would get content=null). Off = parse regardless,
+diff --git a/vllm/v1/worker/gpu_worker.py b/vllm/v1/worker/gpu_worker.py
+index 8056ada972..b9b02c6b2f 100644
+--- a/vllm/v1/worker/gpu_worker.py
++++ b/vllm/v1/worker/gpu_worker.py
+@@ -693,6 +693,13 @@ class Worker(WorkerBase):
+             self._pp_transport = create_pp_transport(
+                 self.vllm_config, persistent, self.model_runner.pp_handler
+             )
++        if self._pp_transport is None and envs.VLLM_PP_HOP_ROWS_HINT:
++            # The NCCL hop without its per-step metadata exchange: a stage
++            # takes the hop's row count from the scheduler output and
++            # prepares its inputs while the stage before it still runs.
++            from vllm.distributed.pp_transport.rows_hint import RowsHintTransport
++
++            self._pp_transport = RowsHintTransport.create(persistent, self.model_runner)
+         if pp_tensors_are_sequence_sharded(self.get_model()):
+             self._pp_all_gather_tensors = {"hidden_states": False, "residual": False}
+ 
+@@ -1543,6 +1550,13 @@ class Worker(WorkerBase):
+     ) -> ModelRunnerOutput | AsyncModelRunnerOutput:
+         return self.model_runner.sample_tokens(grammar_output)
+ 
++    def _pp_hop_rows(self, scheduler_output: "SchedulerOutput") -> dict[str, int]:
++        """The hop's row count for a PP transport that reads it from the
++        scheduler output instead of a metadata message (RowsHintTransport)."""
++        if getattr(self._pp_transport, "takes_rows", False):
++            return {"rows": scheduler_output.total_num_scheduled_tokens}
++        return {}
++
+     @torch.inference_mode()
+     @with_gpu_sync_check
+     @start_iteration_timing
+@@ -1559,7 +1573,9 @@ class Worker(WorkerBase):
+         intermediate_tensors = None
+         forward_pass = scheduler_output.total_num_scheduled_tokens > 0
+         if forward_pass and self._pp_transport and not get_pp_group().is_first_rank:
+-            intermediate_tensors = self._pp_transport.recv(get_pp_group())
++            intermediate_tensors = self._pp_transport.recv(
++                get_pp_group(), **self._pp_hop_rows(scheduler_output)
++            )
+         elif forward_pass and not get_pp_group().is_first_rank:
+             tensor_dict, comm_handles, comm_postprocess = (
+                 get_pp_group().irecv_tensor_dict(
+@@ -1597,7 +1613,17 @@ class Worker(WorkerBase):
+         )
+ 
+         if self._pp_transport is not None:
+-            self._pp_transport.send(output.tensors, get_pp_group())
++            # A transport that takes the row count returns this step's device
++            # handles; they are waited at the top of the next step, as below.
++            # The other transports synchronize on their own.
++            self._pp_send_work = list(
++                self._pp_transport.send(
++                    output.tensors,
++                    get_pp_group(),
++                    **self._pp_hop_rows(scheduler_output),
++                )
++                or []
++            )
+         else:
+             # Non-blocking send of the intermediate tensors. The metadata handle
+             # is reaped lazily by the GroupCoordinator; the device handles are
