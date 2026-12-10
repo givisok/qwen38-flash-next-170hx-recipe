@@ -1,0 +1,7 @@
+rc=0
+tree /root/src/vllm-jump/watch-20261210-fork (qsa-warmcheck-9f87306aed-fp8):
+qsa module: /work/vllm/models/qwen4_exp/nvidia/ops/qsa.py
+capability (8, 0) head_dim 256 heads 24/2 block_topk 512 cr 4 cache fp8
+knob: none in this tree (VLLM_QWEN4_QSA_FP8_Q is not read); the boot's own choice only
+q_dtype the boot's own choice: OK in 10.7s
+WARMCHECK OK

@@ -1,0 +1,33 @@
+== parser
+   stock: 1938 passed, 33 warnings, 2 errors, 384 subtests passed in 245.05s (0:04:05)
+   fork : 2074 passed, 33 warnings, 2 errors, 384 subtests passed in 327.08s (0:05:27)
+   failing ids only on the fork: 0; fixed by the fork: 0
+== core-cache
+   stock: 775 passed, 37 errors in 399.96s (0:06:39)
+   fork : 787 passed, 37 errors in 406.19s (0:06:46)
+   failing ids only on the fork: 0; fixed by the fork: 0
+== sched
+   stock: 417 passed in 222.62s (0:03:42)
+   fork : 417 passed in 215.68s (0:03:35)
+   failing ids only on the fork: 0; fixed by the fork: 0
+== spec
+   stock: 31 failed, 193 passed, 170 skipped in 233.65s (0:03:53)
+   fork : 31 failed, 206 passed, 170 skipped in 249.05s (0:04:09)
+   failing ids only on the fork: 0; fixed by the fork: 0
+== qwen4exp
+   stock: 98 passed, 403 skipped, 1 warning in 189.27s (0:03:09)
+   fork : 166 passed, 441 skipped, 1 warning in 244.23s (0:04:04)
+   failing ids only on the fork: 0; fixed by the fork: 0
+== config
+   stock: 6 failed, 12 passed, 1 error in 43.73s
+   fork : 6 failed, 12 passed, 1 error in 44.32s
+   failing ids only on the fork: 0; fixed by the fork: 0
+== fork
+   stock: no tests ran in 0.00s
+   fork : 277 passed, 129 skipped, 1 warning in 209.26s (0:03:29)
+   failing ids only on the fork: 0; fixed by the fork: 0
+== fork-interp
+   stock: no tests ran in 0.00s
+   fork : 85 passed, 6 skipped in 230.90s (0:03:50)
+   failing ids only on the fork: 0; fixed by the fork: 0
+TOTAL failing ids only on the fork: 0

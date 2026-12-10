@@ -8,7 +8,8 @@
 # files, sha16 b989b23cad28f6ed) and, when today's nightly superseded it,
 # `rebase-rc0/on-main-a7969e711d-20261210.diff` (57 files, +7,037/-164,
 # sha16 b2301502752c40d4). Both were made and checked on the workstation;
-# the second went through the rig's prep beside production, section 7.
+# the second went through the rig's prep beside production and came out
+# clean: 0 test ids fail on the fork tree only (section 7).
 # Production is untouched: a base move is a server-down trial and a switch,
 # and both wait for the user's word.
 #
@@ -38,16 +39,16 @@
 #    temporary draft embedding), #72219 native, #71152 (a CUDA graph
 #    warm-up per regime), #70829, #61363. What it costs: the yml's
 #    `prefix-cache-retention-interval` (#72081) and the trial.
-# 6. The rig half, beside production (section 7): the image, the two
-#    trees, lint and the config check done in 21 minutes, the production
-#    yml refused for its retention interval as expected. The watchdog
-#    stopped the suites twice on traffic (11:33:59 and 13:39:33 MSK); the
-#    suites are resumable, so after the second run every suite of the
-#    stock tree and all but one of the fork tree are in: by counts the
-#    fork tree fails exactly as many as the stock tree in every suite and
-#    passes more everywhere. What remains is the fork tree's fork-interp
-#    suite, the second look at the ids, the warm check and the verdict -
-#    about 15 minutes of a quiet rig.
+# 6. The rig half, beside production (section 7), is DONE: 14:48:35 MSK
+#    "WATCH DONE: PREP AVAILABLE" for a7969e711d. The watchdog stopped
+#    the suites twice on traffic (11:33:59 and 13:39:33 MSK) and the
+#    suites were resumed each time - three runs in all. The port is clean
+#    by the CPU suites: over the eight, 0 test ids fail on the fork tree
+#    only (the first candidate since the base move with none); the fork's
+#    own suites pass 277 and 85; the QSA warm check OK on GPU 1; nothing
+#    of production touched (the PLE table 100 %, restarts 0, health 200).
+#    NOTE: the production yml is refused on this base for its retention
+#    interval. A server-down trial and a switch wait for the user's word.
 #
 # Timeline (MSK): 2026-12-09 23:00-23:40 the hand port onto 2ef14f90f0;
 # 2026-12-10 09:50 one tick run by hand (my usage check of upstream-run.sh
@@ -56,7 +57,8 @@
 # 10:39 the rig half started; 11:33:59 stopped by the watchdog on traffic;
 # 11:36:57 the helper that waits for a quiet rig started; 13:10:36 the
 # second run started; 13:39:33 stopped by the watchdog on traffic again;
-# 13:42 the helper started again (10 quiet minutes, until 02:00).
+# 13:42 the helper started again (10 quiet minutes, until 02:00); 14:40:30
+# the third run started; 14:48:35 PREP AVAILABLE.
 
 ## 1. The patches
 
@@ -244,17 +246,16 @@ run and 4g in the second, by the headroom to the guard line):
 | qwen4exp | 98 passed, 403 skipped | 166 passed, 441 skipped |
 | config | 6 failed, 12 passed, 1 error | 6 failed, 12 passed, 1 error |
 | fork | no tests in the stock tree | 277 passed, 129 skipped |
-| fork-interp | no tests in the stock tree | not finished: cut at 50 s by the second stop |
+| fork-interp | no tests in the stock tree | 85 passed, 6 skipped |
 
-The fork tree's column is both runs together: the parser suite from the
-first, the rest from the second. Read by counts, which is all that can be
-said before the second look compares ids: the fork tree fails exactly as
-many as the stock tree in every suite (2 errors in parser, 37 in
-core-cache, 31 failed in spec, 6 failed and 1 error in config) and passes
-more everywhere - 136 in parser, 12 in core-cache, 13 in spec, 68 in
-qwen4exp, the fork's own tests. On the first candidate (899943466f,
-12-07) four tests failed on the fork tree only; today's port adapts them
-(section 3).
+The fork tree's column is three runs together: the parser suite from the
+first, six suites from the second, fork-interp from the third. The fork
+tree fails exactly as many as the stock tree in every suite (2 errors in
+parser, 37 in core-cache, 31 failed in spec, 6 failed and 1 error in
+config) and passes more everywhere - 136 in parser, 12 in core-cache, 13
+in spec, 68 in qwen4exp, the fork's own tests. On the first candidate
+(899943466f, 12-07) four tests failed on the fork tree only; today's
+port adapts them (section 3).
 
 **Two stops, both on traffic.** The first at 11:33:58 MSK: the watchdog
 read `load 0, 3 request(s) finished in the last 30 s, 3 in the last 10
@@ -280,17 +281,39 @@ morning reused, lint and the config check the same lines; the suites took
 the first run's logs as they were ("parser not run again") and ran only
 the missing ones, for 25 minutes.
 
-**What remains:** the fork tree's fork-interp suite, the second look (the
-ids that fail on the fork tree only, against the stock tree's on the same
-base), the QSA warm check on GPU 1 and the verdict - some minutes of a
-quiet rig. The helper was started again at 13:42 MSK with a threshold of
-10 quiet minutes and a deadline of 02:00 MSK (the finished suites are
-resumed within the UTC day only); the verdict is written here when it
-comes. Nothing waits on it: a server-down trial of the candidate and a
-switch are by the user's word.
+**The third run and the verdict (14:40-14:48 MSK).** The helper was
+started again at 13:42 MSK with a threshold of 10 quiet minutes and a
+deadline of 02:00 MSK (the finished suites are resumed within the UTC day
+only); it found the rig quiet at 14:40:30 and ran the runner a third
+time. PRECONDITIONS ok at 14:42:44 (anon 11.73 GiB of the line 17.72);
+the image and the trees reused again; thirteen suite logs taken from the
+earlier runs; fork-interp, the one missing, in 3 min 50 s: 85 passed, 6
+skipped. The comparison by test id over the eight suites: "failing ids
+only on the fork: 0" in each, "TOTAL failing ids only on the fork: 0";
+the second look had nothing to run again. The QSA warm check on GPU 1:
+"WARMCHECK OK" in 22 s (the fork on the new base; the FP8-Q knob is not
+read in this tree, as in production: the boot's own choice). Anon peak
+13.03 GiB, the PLE table 100 %, free 930 GiB, restarts 0, health 200.
+**14:48:35 MSK: "WATCH DONE: PREP AVAILABLE: base a7969e711d is on the
+rig as vllm-jump-test:a7969e71 with the trees /root/src/vllm-jump/
+watch-20261210-stock and /root/src/vllm-jump/watch-20261210-fork
+(jump/watch-20261210), 4 min of suites, nothing of production touched -
+a server-down trial needs the user's word. NOTE the production yml is
+refused on this base: prefix_cache_retention_interval (17280) must be 0
+or None for Mamba and hybrid Mamba models."**
 
-The evidence of both runs is in `runs/upstream-port-20261210/`: the
-suites' lines of the stock tree and of the fork tree (two files), the
+So the port onto today's nightly is clean by what the CPU suites can
+say: no test fails on the fork tree that passes on the stock tree. What
+they cannot say is the trial's: the GPU paths, the number of section 4
+(the small-M kernel from 32 tokens), speed and quality against
+production, and the yml without its retention interval (section 6). The
+watch state does not know of this run - a hand port asks neither the
+rule, the dry run nor the automatic pre-flight, and "nothing is pending"
+for `--mark-tested`; this record is where it is written down.
+
+The evidence of the three runs is in `runs/upstream-port-20261210/`: the
+suites' lines of the stock tree and of the fork tree (four files), the
+comparison by id, the warm check's output, the verdict's lines, the
 config check's last lines, the lint summary, the watchdog's traffic lines
 (two files), the rerun script.
 
@@ -316,23 +339,31 @@ config check's last lines, the lint summary, the watchdog's traffic lines
   start at is a trade: the watchdog ends a run within 30 seconds of a
   request anyway, so 20 quiet minutes before the start bought little - the
   second run began later than it needed to and was stopped one suite
-  short. New since today: a helper that waits for the quiet itself,
-  instead of my reading the rig by hand between the user's requests.
+  short. With 10 minutes the third run went through: 8 minutes in all, 4
+  of them suites. New since today: a helper that waits for the quiet
+  itself, instead of my reading the rig by hand between the user's
+  requests.
+- A preparation that was stopped is resumed, never redone: today's three
+  runs took 33, 25 and 4 minutes of suites against about 70 for one whole
+  run, and nothing of the day's work was lost. The resumption holds
+  within the UTC day only, which ends at 03:00 MSK.
 - Before a warning on a ported tree is read as a loss, look for it in
   production's own log. The config check's "Unknown vLLM environment
   variable" is one of six that production prints at every start.
 
-## 9. State at the end (2026-12-10, 13:50 MSK)
+## 9. State at the end (2026-12-10, 15:00 MSK)
 
 - **Production:** `run-qwen38fn-jump.sh`, main f8d35134 + jump/develop
   a2184930ac, the yml 11f6a319fd5d738a (A1 since 09:26:27 MSK), HTTP 200,
   restarts 0. Not touched by this work.
 - **The port:** two patches in `rebase-rc0/` (outside this repository):
   `on-main-2ef14f90-20261209.diff` and `on-main-a7969e711d-20261210.diff`.
-  On the rig: the image `vllm-jump-test:a7969e71` and the two trees of
-  12-10, the stock tree's eight suites and all but one of the fork tree's
-  finished; by counts nothing fails on the fork tree that does not fail on
-  the stock tree. What remains waits for a quiet rig (the helper above).
+  **PREP AVAILABLE on the rig since 14:48:35 MSK for a7969e711d:** the
+  image `vllm-jump-test:a7969e71`, the trees `watch-20261210-stock` and
+  `watch-20261210-fork` (`jump/watch-20261210` at 9f87306aed), 0 test
+  ids failing on the fork tree only over eight suites, the QSA warm check
+  OK; the production yml refused there for its retention interval (the
+  candidates `-r0` and `-rnone`, section 6).
 - **Since 12:18 MSK:** main is 20 commits past this nightly, and two of
   them are in the prefix cache's core - #69899 (watch-list: blocks cached
   in the current step are not to be read in that step; the Mamba manager
@@ -342,15 +373,15 @@ config check's last lines, the lint summary, the watchdog's traffic lines
   files overlap and auto-merge (`vllm/envs.py`, `vllm/v1/core/block_pool.py`,
   `vllm/v1/core/sched/scheduler.py`, `tests/v1/worker/test_utils.py`); to
   be checked again when that nightly is out.
-- **The watch state:** the base of 12-10 is marked aborted; a tick
-  reports `port-by-hand` and starts nothing.
-- **The repository:** 95aaf65, 5b19510 and 7338202 are on origin/master
-  with the prod tag of A1; this revision of the record, its two evidence
-  files of the second run and the watch-list without #45819 and #71946
-  (closed unmerged on 12-09 and 12-07) follow.
+- **The watch state:** it does not know of the preparation (a hand port
+  is outside its rule); a tick reports `port-by-hand` and starts nothing.
+- **The repository:** 95aaf65, 5b19510, 7338202 and 9615535 are on
+  origin/master with the prod tag of A1; this revision of the record, its
+  evidence of the verdict and the READMEs follow.
 - **Not done, by rule:** a server-down trial of a7969e711d and a switch
-  to it (the user's word). Offer 38 is the user's to decide: #69899 onto
-  the production base as a fork fix (the code auto-merges, one conflict in
+  to it (the user's word; asked at 12:25 MSK: today's nightly or
+  tomorrow's). Offer 38 is the user's to decide: #69899 onto the
+  production base as a fork fix (the code auto-merges, one conflict in
   `tests/v1/core/test_prefix_caching.py`); recommended against as a
   separate take - a trial of tomorrow's nightly has it. Open offers of
   today: 35 (a boot guardian), 36 (`sd_bench 8`'s structured lane), 37
