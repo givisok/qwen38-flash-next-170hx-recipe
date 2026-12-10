@@ -916,7 +916,10 @@ to 21:37:09, 22:15:13 to 22:18:30, 22:28:45 to 22:34:17, 22:38:13 to
 
 ### Offers open from here
 
-- **45. The Triton HC up-projection timed beside production, no downtime:**
+- **45. The Triton HC up-projection timed beside production, no downtime**
+  (closed the same night, 23:19-23:23: `runs/hc-triton-sm80-20261210.txt` -
+  the kernel is faster than the unfused path and bit-identical to it; not
+  the cause):
   the bench of 12-01 (`runs/hc-small-m-sm80-20261201/`) extended to 35-80
   tokens and to prefill sizes, on the candidate's image - its time against
   the unfused path and its difference from fp32. Half an hour; says whether

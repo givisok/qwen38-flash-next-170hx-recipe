@@ -22,6 +22,9 @@
 #   NEG_YML               a config the candidate refuses at its construction:
 #                         the negative boot (empty = none)
 #   NEG_TIMEOUT           seconds the negative boot's wait may take (300)
+#   PROD_REFS             after the restore: the references on production (the
+#                         four probes of a window, scripts/prod-refs.sh next
+#                         to this script); empty = none (the mock tests)
 #   PROBES                the probes on the second boot: one shell line each,
 #                         run in order, each with its own output file; a
 #                         failed one is reported and the phase goes on
@@ -214,4 +217,11 @@ fi
 
 # -------------------------------------------------------------------- the restore
 restore
+# The references of the probes' readings: the four probes of a window on the
+# production that is back (scripts/prod-refs.sh, next to this script).
+REFS_CMD=${PROD_REFS-bash "$HERE/prod-refs.sh" "$D"}
+if [ -n "$REFS_CMD" ] && [ "$(health)" = 200 ]; then
+  say "phase 4: the references on production"; mark "PHASE references"
+  ( cd "$RUN" && eval "$REFS_CMD" ) >> "$LOG" 2>&1 || say "the references: rc=$? - the probes' readings stand without them"
+fi
 over

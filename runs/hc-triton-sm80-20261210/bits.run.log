@@ -1,0 +1,12 @@
+20:22:42 tag=bits dev=NVIDIA CMP 170HX torch 2.14.0+cu132
+20:22:47 M=    5 triton vs unfused: BIT-IDENTICAL | small_m vs unfused: 2187 of 12800 differ, max abs 0.00391
+20:22:47 M=   16 triton vs unfused: BIT-IDENTICAL | small_m vs unfused: 6921 of 40960 differ, max abs 0.00781
+20:22:47 M=   20 triton vs unfused: BIT-IDENTICAL | small_m vs unfused: 8701 of 51200 differ, max abs 0.00391
+20:22:47 M=   31 triton vs unfused: BIT-IDENTICAL | small_m vs unfused: 13602 of 79360 differ, max abs 0.00391
+20:22:47 M=   32 triton vs unfused: BIT-IDENTICAL | small_m vs unfused: 14019 of 81920 differ, max abs 0.00781
+20:22:47 M=   35 triton vs unfused: BIT-IDENTICAL
+20:22:47 M=   40 triton vs unfused: BIT-IDENTICAL
+20:22:47 M=   80 triton vs unfused: BIT-IDENTICAL
+20:22:47 M=  512 triton vs unfused: BIT-IDENTICAL
+20:22:47 M= 2048 triton vs unfused: BIT-IDENTICAL
+20:22:47 M= 8192 triton vs unfused: BIT-IDENTICAL

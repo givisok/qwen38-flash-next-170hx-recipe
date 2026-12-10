@@ -7,9 +7,13 @@
 # The marks are read after the stamp (see guard.sh; 2026-12-10 the live
 # window never saw the trial's end for the same reason).
 # The probes are this recipe's (runs/jump-next/scripts/probes); RESTORE_CMD is
-# the switch as in the guard. Knobs: J (ST = J/trial.status), NEWER,
-# WINDOW_HOLD, POLL, PROBE; for the mock test (tests/trial-window-mock-test.sh)
-# also P, RUN.
+# the switch as in the guard. After the restore the same four probes run once
+# more, on the production that is back (scripts/prod-refs.sh, next to this
+# script): the references of the window's readings - give the window
+# PROD_IMAGE and prod-refs.sh refuses a container that is not production's.
+# Knobs: J (ST = J/trial.status), NEWER, WINDOW_HOLD, POLL, PROBE, PROD_REFS
+# (0 = no references), PROD_REFS_CMD (the command; the mock test's); for the
+# mock test (tests/trial-window-mock-test.sh) also P, RUN.
 RUN=${RUN:-/root/qwen38fn}
 D=${D:?set D to the trial directory}
 J=${J:-$RUN/runs/jump-next}
@@ -25,6 +29,8 @@ mark() {  # the status file's last line without its UTC stamp: "<stamp> KEPT ...
   printf '%s\n' "$l"
 }
 PROBE=${PROBE:-1}
+HERE=$(dirname "$(readlink -f "$0")")
+PROD_REFS=${PROD_REFS:-1}
 umask 077
 say() { echo "$(date -u +%FT%TZ) $*" >> "$D/window.log"; }
 t0=$(date +%s)
@@ -66,3 +72,12 @@ say "restoring production through switch-to.sh ($(/usr/bin/grep -c . /dev/null; 
 touch "$D/window.restore"
 ( cd "$RUN" && eval "$RESTORE_CMD" > "$D/window-switch.out" 2>&1 )
 say "the switch ended rc=$?: $(tail -n 1 "$(ls -t "$J"/switch-*.status 2>/dev/null | head -n 1)" 2>/dev/null | cut -c1-120)"
+# The references of this window's readings: the same four probes on the
+# production that is back. prod-refs.sh refuses by itself when production is
+# not serving or is not on PROD_IMAGE; a failure here costs the references,
+# not production.
+if [ "$PROD_REFS" = 1 ]; then
+  say "the references on production (scripts/prod-refs.sh)"
+  ( cd "$RUN" && eval "${PROD_REFS_CMD:-bash \"$HERE/prod-refs.sh\" \"$D\" \"$YML\"}" ) >> "$D/window.log" 2>&1 \
+    || say "the references: rc=$? - the candidate's readings stand without them"
+fi

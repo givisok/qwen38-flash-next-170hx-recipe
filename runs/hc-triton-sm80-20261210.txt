@@ -1,0 +1,188 @@
+# The HC up-projection on sm80, three ways, on both stacks of 2026-12-10 - the
+# Triton kernel is not where the candidate loses (offer 45, beside production,
+# no downtime). User, 2026-12-10 23:05 MSK, on my "do 45 now, 46 by a word?":
+# «Давай дальше».
+#
+# ANSWER: the kernel is cleared on both counts, and the size of the loss is
+# now known.
+#   - Speed. hc_up_gate_mix_triton - the path the candidate (a7969e711d) takes
+#     from 32 tokens on, N >= 7 with MTP-4 and every prefill - is FASTER than
+#     the unfused path production runs: by 0.8-1.2 us a layer call at 35-80
+#     tokens, twice at 512, 16 % at 2,048, 10 % at 8,192. At N=4..6 the
+#     small-M kernel the candidate fuses is 0.9-1.5 us a call faster than
+#     production's unfused path. At every N the candidate's HC up-projection
+#     is 40-70 us a step the cheaper.
+#   - Size. The whole op is 0.29-0.64 ms of a step (48 calls). The candidate's
+#     step at N=6 is about 7 ms the slower (the trial's battery: 3.6 s at 3.61
+#     tokens a step against 4.2 s at 3.77 - 32.5 against 39.6 ms a step); at
+#     N=1 the step is the same (20.8 against 20.3 ms). The base move costs
+#     about 1.2 ms a request a step at N=6, and it is not in this op.
+#   - Numerics. The Triton kernel and the unfused path are BIT-IDENTICAL at
+#     every M tried (5 ... 8,192). In prefill the candidate computes what
+#     production computes at this op: the likelihood movement of the trial
+#     (-0.011 nat/token on code) is not from here either.
+#   - The two images time the same ops the same: within 0.1 us a call at
+#     every M (torch 2.14.0+cu132 against +cu130, triton 3.8.0 on both).
+#   - The small-M kernel differs from the unfused path in the low bits only:
+#     17 % of the elements, max abs 0.004-0.008, and it is the closer one to
+#     fp32. Production takes it at 16 tokens or fewer, the candidate below 32.
+#
+# WHAT IT DOES NOT SAY: where the 7 ms are. What is left is the host path of
+# a step (129 files between the bases) and the kernels of the other ops.
+# Offer 46 - py-spy on the three workers at N=6 and N=8, with lane_probe's
+# ms a step against N on both stacks - is the next step, and it needs a
+# window. Production's half of that curve was taken the same night, beside
+# nothing: below.
+
+## Setup
+
+- The bench: `runs/hc-triton-sm80-20261210/hb_hc3.py` and `run_hc3.sh` (the
+  bench of 12-01, `runs/hc-small-m-sm80-20261201/`, with the Triton path,
+  the sizes of 17-80 tokens and of prefill, and both stacks added), and
+  `hb_hc3_bits.py` (the bit comparison). The results: `cand.result.json`,
+  `prod.result.json`, the three `*.run.log`.
+- Two side containers, one after the other, on GPU 0 - a CMP 170HX of 112
+  SMs with 6 GB free beside production: the candidate's stack (the image
+  vllm-jump-test:a7969e71 with the tree /root/src/vllm-jump/trial-a796-69899
+  at 9ce787768d) and production's (the image vllm-jump-test:f8d35134 with
+  develop-next at a2184930ac, bound read-only); each with the image's
+  package and the tree's files over it, as the launcher mounts it.
+  23:19:55-23:20:59 MSK, 15 s of measurement a stack; the bit comparison
+  23:22:37-23:22:47 on the candidate's stack.
+- Production untouched: HTTP 200 before and after each container; the other
+  two cards at 43 W or less through both runs (0 of 60 samples over 90 W).
+  The bench's own card ran at 95-320 W: loaded clocks, not the idle
+  1140 MHz of the 12-01 bench, so the numbers of the two records are not to
+  be compared (6.06 against 10.19 us at M=5 there, 6.05 against 10.44 here:
+  the ratio held).
+- The model's shapes: hidden 2560, rank 320, 4 streams, bf16; 48 weights of
+  [10240, 320], one a layer. The decode sizes (M <= 80) inside a CUDA graph
+  of 48 calls, the min of 15 batches; the prefill sizes eagerly, 4 calls an
+  iteration.
+- Accuracy: each way against fp32 (the RMS of the error over all elements,
+  relative to the signal) and against the same math with the gate rounded
+  to bf16 first. All three ways sit 0.045-0.047 % from fp32.
+
+## The numbers
+
+us a layer call, on the candidate's stack (production's stack is within 0.1
+at every M):
+
+  M       N    unfused          small-M          Triton
+                (production     (production      (the candidate
+                above 16)       at 16 or fewer;  from 32)
+                                the candidate
+                                below 32)
+  1            9.86             5.90             8.52
+  5       1   10.44             6.05             8.66
+  10      2   10.55             7.35             8.76
+  16      3   10.63             7.47             8.83
+  20      4    9.49             8.64             8.88
+  25      5    9.65             8.20             8.93
+  31      6    9.80             8.58             8.97
+  32          9.75             8.64             9.00
+  35      7    9.81             -                9.02
+  40      8    9.88             -                9.05
+  45      9   10.02             -                9.08
+  64     12   10.61             -                9.25
+  80     16   13.25             -               12.08
+  512        102.6              -               53.5
+  2,048      130.2              -              109.7
+  8,192      471.4              -              422.6
+
+What a stack takes at this op, a step (48 calls), against N:
+
+  N        1     2     3     4     5     6     7     8    16
+  prod   290   353   358   455   463   468   471   474   636   us
+  cand   290   353   358   415   394   410   433   434   580   us
+  cand-prod   0     0     0   -40   -70   -58   -38   -40   -56   us
+
+The Triton kernel against the unfused path, bit for bit (`hb_hc3_bits.py`):
+identical at M = 5, 16, 20, 31, 32, 35, 40, 80, 512, 2,048 and 8,192. The
+small-M kernel against it: 2,187 of 12,800 elements differ at M=5, 8,701 of
+51,200 at M=20, 14,019 of 81,920 at M=32 - max abs 0.004-0.008.
+
+## The step, from the trial's battery (the wall divided by the steps)
+
+  N=1   production 20.8 ms a step (172.8 tok/s at 3.59 tokens a step);
+        the candidate 20.3 (182.7 at 3.70)
+  N=6   production 32.5 (3.6 s for 400 / 3.61 = 110.8 steps);
+        the candidate 39.6 (4.2 s for 400 / 3.77 = 106.1 steps)
+
+The battery's wall is printed to a tenth of a second: about +-1.5 % on
+these. The shape is what matters: the same step at one request, a fifth
+slower at six.
+
+## Production's step against N (lane_probe, 23:25-23:28 MSK, requests only)
+
+The baseline half of what offer 46 reads on the candidate: `scripts/lane_probe.py`
+- an sd_bench wave with the server's counters around it - at N = 1, 2, 3, 4, 6, 8 on
+the code lane and at 1, 6, 8 on prose and structured, three waves each, on the
+production of the boot of 22:38. The outputs: `lane-prod/` beside this record.
+
+| lane | N | aggregate tok/s | tokens a step | acceptance | ms a step |
+|---|---|---|---|---|---|
+| code | 1 | 242 | 4.21 | 80.0 % | 17.4 |
+| code | 2 | 435 | 4.35 | 83.4 % | 19.9 |
+| code | 3 | 595 | 4.49 | 87.5 % | 22.6 |
+| code | 4 | 516 | 4.45 | 85.9 % | (34.4) |
+| code | 6 | 819 | 4.50 | 87.5 % | (32.3) |
+| code | 8 | 959 | 4.49 | 87.0 % | (37.1) |
+| prose | 1 | 181 | 3.17 | 54.2 % | 17.5 |
+| prose | 6 | 762 | 3.32 | 58.1 % | 25.9 |
+| prose | 8 | 883 | 3.26 | 56.7 % | 29.9 |
+| structured | 1 | 280 | 5.00 | 100 % | 17.8 |
+| structured | 6 | 1052 | 4.99 | 99.9 % | 28.4 |
+| structured | 8 | 1391 | 5.00 | 100 % | 28.7 |
+
+The medians of three waves. The spread from wave to wave is within 0.3 ms a step at
+N = 1-3 and within 5 ms at N = 6-8 (prose N=6: 25.8, 28.8, 25.9; structured N=8:
+24.1, 28.7, 28.8). On the code lane at N >= 4 some of the tasks end at 146-168
+tokens, so the line's ms a step (in brackets) still counts the requests that have
+finished; by the window and the longest request's 90 steps it is 25-30 ms there.
+
+So a step on production costs 17.4-17.8 ms at one request and 26-29 ms at six to
+eight: about 2.2 ms a request more. The trial's battery put the candidate at 20.3 ms
+at N=1 and 39.6 at N=6 - another prompt set, so the two tables are not to be mixed:
+what 46 reads is this table's script on the candidate.
+
+## Lesson
+
+17. A suspect is timed before it is offered as the cause - and the journal
+    is read before the suspect is. The 12-01 bench had already timed the
+    small-M kernel at 32 tokens (a wash); I named the kernel "never timed on
+    this card" and wrote the record's first version of the suspects around
+    it. The bench that answers the question took two minutes beside
+    production.
+
+## State (23:55 MSK)
+
+- Offer 45 is closed: the kernel is not the cause of the parallel loss, nor
+  of the likelihood movement.
+- The references are a tool now (lesson 15 of the trial, offer 47's first
+  half): `scripts/prod-refs.sh` runs the window's four probes on the
+  production that is back; the window calls it after its own restore, and so
+  does `second-boot.sh` (`tests/prod-refs-mock-test.sh`, 36 checks; the
+  window's mock, 23 checks). Run live on production at 23:48-23:52: rc=0 in
+  95 s, production at health 200 after; the four outputs (`prod-*.out`)
+  beside the candidate's `window-*.out` in the trial's directory, and the
+  stock copies synced (prod-refs, the window and second-boot: sha16
+  089f6ee74b70047a, a746c2334db379e3, c6ac8f24ef3e0839 in
+  `runs/jump-next/scripts/` and the trial's `bin2/`). It is production's
+  third sample of the evening, and it stands as the two before it:
+  retention 17,280 / 0 on the checkpoint / 17,280 x 3, the control 39,984
+  (the reading of 12-05, three of three); Hermes through the parser
+  96 : 24 after 86 : 34 twice - production's own spread is 72-80 %, the
+  candidate's 40-48 %; Hermes raw 125 - 46 - 27 - 2 (the three samples:
+  125-126 - 46-49 - 21-27 - 2-4; the candidate 128 - 29 - 35 - 8);
+  interleave as before (the foreign requests were served from the cache
+  this time: the same texts as at 19:44, on the same boot). The refusal,
+  with `PROD_IMAGE` set to the candidate's image: rc=1 and no probe ran.
+- Open: 46 (the window with py-spy and lane_probe on the candidate - by a
+  word), 47 (the rule's lines and the next trial's config), 48 (tomorrow's
+  nightly, prepare only).
+- On the rig: /root/hb3/ (the bench and out/{cand,prod,bits}/);
+  runs/nd/trial-a796-69899/ with `lane-prod-*.out`, and `bin2/` +
+  `runs/jump-next/scripts/` carrying prod-refs.sh, the window and
+  second-boot.sh of this commit.
+- Production was not touched: health 200 throughout.

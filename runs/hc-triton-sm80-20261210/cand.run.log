@@ -1,0 +1,25 @@
+2026-12-10 20:19:55 UTC idle check: max power 43 W; free/total MiB: 75615 MiB, 81920 MiB;77583 MiB, 81920 MiB;73637 MiB, 81920 MiB;
+2026-12-10 20:19:55 UTC image vllm-jump-test:a7969e71; tree /root/src/vllm-jump/trial-a796-69899 at 9ce787768d, branch jump/trial-a796-69899
+20:20:05 tag=cand dev=NVIDIA CMP 170HX sm_count=112 cap=(8, 0) torch 2.14.0+cu132 triton 3.8.0 vllm 0.35.0rc1.dev714+ga7969e711
+20:20:05 ops from /work/vllm/models/qwen4_exp/nvidia/ops/hc.py
+20:20:05 smi 0, 43.48 W, 1140 MHz, 75615 MiB, 81920 MiB
+20:20:05 triton supported: True; small-M kernel: True
+20:20:11 M=    1 | unfused    9.86 us/call (rel 0.0005) | small_m    5.90 us/call (rel 0.0005) | triton    8.52 us/call (rel 0.0005) | own card 186 W
+20:20:12 M=    5 | unfused   10.44 us/call (rel 0.0005) | small_m    6.05 us/call (rel 0.0005) | triton    8.66 us/call (rel 0.0005) | own card 216 W
+20:20:13 M=   10 | unfused   10.55 us/call (rel 0.0005) | small_m    7.35 us/call (rel 0.0004) | triton    8.76 us/call (rel 0.0005) | own card 243 W
+20:20:14 M=   16 | unfused   10.63 us/call (rel 0.0005) | small_m    7.47 us/call (rel 0.0004) | triton    8.83 us/call (rel 0.0005) | own card 249 W
+20:20:16 M=   20 | unfused    9.49 us/call (rel 0.0005) | small_m    8.64 us/call (rel 0.0004) | triton    8.88 us/call (rel 0.0005) | own card 230 W
+20:20:17 M=   25 | unfused    9.65 us/call (rel 0.0005) | small_m    8.20 us/call (rel 0.0004) | triton    8.93 us/call (rel 0.0005) | own card 252 W
+20:20:18 M=   31 | unfused    9.80 us/call (rel 0.0005) | small_m    8.58 us/call (rel 0.0004) | triton    8.97 us/call (rel 0.0005) | own card 251 W
+20:20:19 M=   32 | unfused    9.75 us/call (rel 0.0005) | small_m    8.64 us/call (rel 0.0005) | triton    9.00 us/call (rel 0.0005) | own card 249 W
+20:20:20 M=   35 | unfused    9.81 us/call (rel 0.0005) | triton    9.02 us/call (rel 0.0005) | own card 240 W
+20:20:20 M=   40 | unfused    9.88 us/call (rel 0.0005) | triton    9.05 us/call (rel 0.0005) | own card 245 W
+20:20:21 M=   45 | unfused   10.02 us/call (rel 0.0005) | triton    9.08 us/call (rel 0.0005) | own card 248 W
+20:20:22 M=   64 | unfused   10.61 us/call (rel 0.0005) | triton    9.25 us/call (rel 0.0005) | own card 253 W
+20:20:22 M=   80 | unfused   13.25 us/call (rel 0.0005) | triton   12.08 us/call (rel 0.0005) | own card 249 W
+20:20:23 M=  512 | unfused  102.55 us/call (rel 0.0005) | triton   53.52 us/call (rel 0.0005) | own card 223 W
+20:20:24 M= 2048 | unfused  130.15 us/call (rel 0.0005) | triton  109.71 us/call (rel 0.0005) | own card 245 W
+20:20:24 M= 8192 | unfused  471.38 us/call (rel 0.0005) | triton  422.57 us/call (rel 0.0005) | own card 290 W
+20:20:24 done cand
+2026-12-10 20:20:26 UTC the other two cards during the run: max 43 W; samples over 90 W: 0 of 29
+2026-12-10 20:20:26 UTC rc=0; production after: health 200
