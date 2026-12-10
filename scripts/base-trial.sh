@@ -2,6 +2,10 @@
 # base-trial.sh - the server-down half of a base move, unattended, on CT 101.
 # The baseline half is base-arm.sh on the stack that serves (take it first).
 #
+#   0. the two gates beside the serving stack, before anything is stopped:
+#      the config check with its layer-type gate, and the target and the draft
+#      model built without weights (about 45 s each) - on the candidate's
+#      image, tree and the very yml (SKIP_GATES=1, GATES_ONLY=1)
 #   1. preflight
 #   2. stop the serving stack (its log is kept)
 #   3. CPU suites in the candidate's test image: the stock tree at the new
@@ -38,7 +42,15 @@
 #                        stack keeps serving
 #   DEADLINE_MIN         hard budget from the start (default 300)
 #   BOOT_TIMEOUT         seconds to wait for a serving stack (default 1500)
-#   KEEP_NEW=1, SKIP_CPU=1, SKIP_GPU=1, CPUS (per suite container, default 10)
+#   DEAD_AFTER           the candidate's boot: the wait ends when the engine
+#                        died this many times in its start-up (DEAD_LINE in the
+#                        container's log; default 2, switch-to.sh's rule; 0 =
+#                        wait to BOOT_TIMEOUT however it dies). Not the
+#                        restore's wait: there a second launch follows the
+#                        first, and its last word is the timeout's.
+#   KEEP_NEW=1, SKIP_CPU=1, SKIP_GPU=1, SKIP_GATES=1, CPUS (per suite
+#                        container, default 10)
+#   GATES_ONLY=1         phase 0 beside the serving stack, then exit
 #   SUITES_ONLY=1         phase 3 beside the serving stack, then exit
 #   PARALLEL=0            with SUITES_ONLY=1: the CPU suites one container at
 #                         a time (the stock tree, then the candidate) instead of
@@ -71,6 +83,7 @@ RUN=/root/qwen38fn
 J=${J:-$RUN/runs/jump-next}
 T=$RUN/tools
 S=${S:-$RUN/runs/jump/scripts}
+SELF=$(dirname "$(readlink -f "$0")")
 DEEP=$RUN/runs/jump/deep
 OUT=$RUN/runs/mnbt-ab
 NEW_BASE=${NEW_BASE:?}
@@ -90,6 +103,10 @@ BOOT_TIMEOUT=${BOOT_TIMEOUT:-1500}
 KEEP_NEW=${KEEP_NEW:-0}
 SKIP_CPU=${SKIP_CPU:-0}
 SKIP_GPU=${SKIP_GPU:-0}
+SKIP_GATES=${SKIP_GATES:-0}
+GATES_ONLY=${GATES_ONLY:-0}
+DEAD_LINE=${DEAD_LINE:-Engine core initialization failed}
+DEAD_AFTER=${DEAD_AFTER:-2}
 CPUS=${CPUS:-10}
 BASE_TAG=${BASE_TAG:-}
 BASE=${BASE_TAG:-nextbase-$STAMP}
@@ -112,11 +129,20 @@ code() {
 }
 
 # 0 when /v1/models answers 200; gives up after $1 s, or a minute after the
-# container stopped running.
-wait_healthy() {
-  local end=$(( $(date +%s) + $1 )) dead=0
+# container stopped running. With $2 (the candidate's boot only): 2 as soon as
+# the engine died in its start-up $2 times - switch-to.sh's dead-engine rule.
+# A container that crash-loops is "running" again between its deaths, so
+# without it the wait lasts to its end (2026-12-10: 16 deaths in 14 minutes,
+# 13 of them waited for a candidate that could not boot).
+deaths() { docker logs qwen-intel 2>&1 | grep -cF "$DEAD_LINE"; }
+wait_healthy() {  # $1 = seconds, $2 = give up after this many engine deaths (default: never)
+  local end=$(( $(date +%s) + $1 )) dead=0 after=${2:-0} n
   while [ "$(date +%s)" -lt "$end" ]; do
     [ "$(code)" = 200 ] && return 0
+    if [ "$after" -gt 0 ]; then
+      n=$(deaths)
+      [ "$n" -ge "$after" ] && { say "the engine died in its start-up $n times: no more waiting"; return 2; }
+    fi
     case "$(docker inspect -f '{{.State.Status}}' qwen-intel 2>/dev/null)" in
       running) dead=0 ;;
       *) dead=$((dead + 1)); [ "$dead" -ge 6 ] && return 1 ;;
@@ -289,6 +315,69 @@ gputest() {  # $1 tag, $2 tree, $3 gpu, $4 test target, rest: pytest args
   grep -E '^(FAILED|ERROR) ' "$J/gpu-$tag.log" | cut -c1-200 | head -n 12 | while read -r l; do say "  $l"; done
 }
 
+# ------------------------------------------------------------------ the gates
+# Phase 0: what a boot does up to the weights, beside the serving stack, on
+# the candidate's image, tree and the very yml - the config check with its
+# layer-type gate, then the target and the draft model built without weights
+# (scripts/jump-config-check.py, scripts/jump-modelcheck.py, next to this
+# script). A refusal here costs a minute; the same refusal after the stop cost
+# 36 minutes on 2026-12-10 (the yml's layer_types bridge, a spelling the new
+# base does not take: the engine config built, the model did not). The tree is
+# mounted as the launcher mounts it - the image's package with the tree's files
+# over it - because the nightly images carry Python files the tree has not.
+# The VLLM_* variables of the serving container go in: the launcher of the
+# candidate is the launcher of production, as a rule.
+gate() {  # $1 = name, $2 = script next to this one, $3 = the container's memory
+  local rc
+  timeout --foreground 900 docker run --rm --gpus "device=${SELF_GPU:-1}" --network none \
+    --memory "$3" --cpus 8 --env-file "$J/trial-gates-$STAMP.env" \
+    -v "$NEW_FORK:/src:ro" -v "${MODELS_DIR:-/home/models}:/models:ro" \
+    -v "$YML:/extra/stack.yml:ro" -v "$SELF/$2:/extra/$2:ro" \
+    -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 -e VLLM_NO_USAGE_STATS=1 \
+    -e TRITON_CACHE_DIR=/tmp/triton -e VLLM_CACHE_ROOT=/tmp/vllm-cache \
+    --entrypoint bash "$NEW_IMAGE" -c '
+      set -e
+      P=$(python3 -c "import importlib.util as u; print(u.find_spec(\"vllm\").origin)")
+      D=$(dirname "$P")
+      mkdir -p /work && cp -a "$D" /work/
+      tar -C /src/vllm --exclude=.git -cf - . | tar -C /work/vllm -xf -
+      cd /work; export PYTHONPATH=/work
+      python3 /extra/'"$2"' /extra/stack.yml
+    ' > "$J/trial-gate-$1-$STAMP.log" 2>&1 < /dev/null
+  rc=$?
+  say "gate $1 rc=$rc :: $(grep -E 'layer types|LAYER-TYPE|MODEL BUILT|Error|error' "$J/trial-gate-$1-$STAMP.log" \
+    | cut -c1-200 | tail -n 6 | tr '\n' ';')"
+  return $rc
+}
+run_gates() {  # 0 when both hold; the caller aborts the trial otherwise
+  local env=$J/trial-gates-$STAMP.env a b
+  for f in jump-config-check.py jump-modelcheck.py; do
+    [ -f "$SELF/$f" ] || { say "the gates: $SELF/$f is missing (carry it next to base-trial.sh, or SKIP_GATES=1 by name)"; return 1; }
+  done
+  say "phase 0: the two gates beside the serving stack"; mark "PHASE gates"
+  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' qwen-intel 2>/dev/null \
+    | grep -E '^VLLM_[A-Z0-9_]+=' | grep -vE '^VLLM_(ENABLE_CUDA|CUDA_|BUILD_|IMAGE_TAG|USAGE)' \
+    | awk 'length($0) < 120' > "$env"
+  chmod 600 "$env"
+  gate config jump-config-check.py 4g; a=$?
+  gate model jump-modelcheck.py 6g; b=$?
+  rm -f "$env"
+  say "gates: config rc=$a, model rc=$b"
+  [ "$a" = 0 ] && [ "$b" = 0 ]
+}
+phase_gates() {  # phase 0 of the server-down run; 1 = the trial aborts here
+  if [ "$SKIP_GATES" = 1 ]; then
+    say "phase 0 skipped (SKIP_GATES=1)"
+  else
+    run_gates || { mark "GATES failed"; return 1; }
+    mark "GATES ok"
+  fi
+  [ "$GATES_ONLY" != 1 ] && return 0
+  say "gates only: the serving stack keeps serving ($(health) from /health)"
+  mark "GATES_ONLY done"
+  exit 0
+}
+
 # ------------------------------------------------------------------ preflight
 mkdir -p "$J"
 echo "trial $STAMP: deadline ${DEADLINE_MIN} min, boot timeout ${BOOT_TIMEOUT}s, keep_new=$KEEP_NEW dry=$DRY" > "$STATUS"
@@ -383,6 +472,9 @@ if [ "${SUITES_ONLY:-0}" = 1 ]; then
   exit 0
 fi
 
+# ---------------------------------------------------------- 0. the two gates
+phase_gates || fail "the gates did not pass: the candidate is not booted, the serving stack untouched"
+
 # ------------------------------------------------------- 1. baseline (serving)
 if [ -n "$BASE_TAG" ]; then
   [ -f "$OUT/$BASE.json" ] || fail "no baseline arm $OUT/$BASE.json to reuse"
@@ -464,10 +556,13 @@ t0=$(date +%s)
   bash "$NL" ) > "$J/trial-new-$STAMP.launch.out" 2>&1
 rc=$?
 [ "$rc" = 0 ] || say "launch rc=$rc: $(tail -n 4 "$J/trial-new-$STAMP.launch.out" | cut -c1-200)"
-if [ "$rc" = 0 ] && wait_healthy "$BOOT_TIMEOUT"; then
-  say "candidate serving after $(( ($(date +%s) - t0) )) s"; mark "NEW healthy in $(( ($(date +%s) - t0) )) s"
+w=1
+if [ "$rc" = 0 ]; then wait_healthy "$BOOT_TIMEOUT" "$DEAD_AFTER"; w=$?; fi
+if [ "$w" = 0 ]; then
+  say "candidate serving after $(( $(date +%s) - t0 )) s"; mark "NEW healthy in $(( $(date +%s) - t0 )) s"
   NEW_HEALTHY=1
 else
+  [ "$w" = 2 ] && say "candidate's engine died in its start-up: not waited for to the end of BOOT_TIMEOUT"
   say "candidate did not come up in $BOOT_TIMEOUT s"; mark "NEW boot FAILED"
 fi
 docker logs qwen-intel > "$J/trial-new-$STAMP.bootlog" 2>&1

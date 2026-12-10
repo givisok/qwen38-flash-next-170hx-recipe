@@ -14,6 +14,7 @@ RUN=${RUN:-/root/qwen38fn}
 D=${D:?set D to the trial directory}
 J=${J:-$RUN/runs/jump-next}
 P=${P:-$J/scripts/probes}
+YML=${YML:-$RUN/configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml}
 ST=${ST:-$J/trial.status}
 NEWER=${NEWER:-$D/trial-launch.out}
 HOLD=${WINDOW_HOLD:-240}
