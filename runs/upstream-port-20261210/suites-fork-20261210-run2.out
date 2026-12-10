@@ -1,0 +1,7 @@
+2026-12-10T10:14:07Z   suites fork-20261210T101334Z/parser not run again: the log of an earlier run of the day is taken (fork-20261210T080037Z-parser.log)
+2026-12-10T10:21:11Z   suites fork-20261210T101334Z/core-cache rc=1 :: 787 passed, 37 errors in 406.19s (0:06:46)
+2026-12-10T10:25:04Z   suites fork-20261210T101334Z/sched rc=0 :: 417 passed in 215.68s (0:03:35)
+2026-12-10T10:29:32Z   suites fork-20261210T101334Z/spec rc=1 :: 31 failed, 206 passed, 170 skipped in 249.05s (0:04:09)
+2026-12-10T10:33:54Z   suites fork-20261210T101334Z/qwen4exp rc=0 :: 166 passed, 441 skipped, 1 warning in 244.23s (0:04:04)
+2026-12-10T10:34:55Z   suites fork-20261210T101334Z/config rc=1 :: 6 failed, 12 passed, 1 error in 44.32s
+2026-12-10T10:38:42Z   suites fork-20261210T101334Z/fork rc=0 :: 277 passed, 129 skipped, 1 warning in 209.26s (0:03:29)

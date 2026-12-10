@@ -40,18 +40,23 @@
 #    `prefix-cache-retention-interval` (#72081) and the trial.
 # 6. The rig half, beside production (section 7): the image, the two
 #    trees, lint and the config check done in 21 minutes, the production
-#    yml refused for its retention interval as expected; the stock tree's
-#    eight CPU suites and the fork's parser suite (2074 passed) done; at
-#    11:33:59 MSK the watchdog stopped the suites because the rig was in
-#    use again. The rest is resumable and runs by itself after 20 quiet
-#    minutes; its verdict will be added here.
+#    yml refused for its retention interval as expected. The watchdog
+#    stopped the suites twice on traffic (11:33:59 and 13:39:33 MSK); the
+#    suites are resumable, so after the second run every suite of the
+#    stock tree and all but one of the fork tree are in: by counts the
+#    fork tree fails exactly as many as the stock tree in every suite and
+#    passes more everywhere. What remains is the fork tree's fork-interp
+#    suite, the second look at the ids, the warm check and the verdict -
+#    about 15 minutes of a quiet rig.
 #
 # Timeline (MSK): 2026-12-09 23:00-23:40 the hand port onto 2ef14f90f0;
 # 2026-12-10 09:50 one tick run by hand (my usage check of upstream-run.sh
 # without an argument; read-only, nothing started); 10:07 today's nightly
 # published; 10:27-10:36 the re-port onto a7969e711d and its checks;
 # 10:39 the rig half started; 11:33:59 stopped by the watchdog on traffic;
-# 11:38 the helper that waits for a quiet rig started.
+# 11:36:57 the helper that waits for a quiet rig started; 13:10:36 the
+# second run started; 13:39:33 stopped by the watchdog on traffic again;
+# 13:42 the helper started again (10 quiet minutes, until 02:00).
 
 ## 1. The patches
 
@@ -227,49 +232,67 @@ tree, the same line on the ported one), and production's log carries six
 such warnings at every start, that name among them: nothing of the port
 depends on `envs.py` for it.
 
-The suites (CPU, one container at a time, cap 5g, 10 CPUs):
+The suites (CPU, one container at a time, 10 CPUs; the cap 5g in the first
+run and 4g in the second, by the headroom to the guard line):
 
 | suite | the stock tree at a7969e711d | the fork tree |
 |---|---|---|
 | parser | 1938 passed, 2 errors, 384 subtests | 2074 passed, 2 errors, 384 subtests |
-| core-cache | 775 passed, 37 errors | stopped after 3 min |
-| sched | 417 passed | not run |
-| spec | 31 failed, 193 passed, 170 skipped | not run |
-| qwen4exp | 98 passed, 403 skipped | not run |
-| config | 6 failed, 12 passed, 1 error | not run |
-| fork, fork-interp | no tests in the stock tree | not run |
+| core-cache | 775 passed, 37 errors | 787 passed, 37 errors |
+| sched | 417 passed | 417 passed |
+| spec | 31 failed, 193 passed, 170 skipped | 31 failed, 206 passed, 170 skipped |
+| qwen4exp | 98 passed, 403 skipped | 166 passed, 441 skipped |
+| config | 6 failed, 12 passed, 1 error | 6 failed, 12 passed, 1 error |
+| fork | no tests in the stock tree | 277 passed, 129 skipped |
+| fork-interp | no tests in the stock tree | not finished: cut at 50 s by the second stop |
 
-The fork's parser suite passes 136 more than the stock's (the fork's own
-tests) with the same two errors.
+The fork tree's column is both runs together: the parser suite from the
+first, the rest from the second. Read by counts, which is all that can be
+said before the second look compares ids: the fork tree fails exactly as
+many as the stock tree in every suite (2 errors in parser, 37 in
+core-cache, 31 failed in spec, 6 failed and 1 error in config) and passes
+more everywhere - 136 in parser, 12 in core-cache, 13 in spec, 68 in
+qwen4exp, the fork's own tests. On the first candidate (899943466f,
+12-07) four tests failed on the fork tree only; today's port adapts them
+(section 3).
 
-**The stop.** At 11:33:58 the watchdog read `load 0, 3 request(s) finished
-in the last 30 s, 3 in the last 10 min` - the rig was in use again: chat
-requests in the engine log at 11:35 - and stopped the suites, as it is
-written to; a suite that ran beside foreign traffic is not evidence.
-"WATCH STOPPED: the suites are stopped after 33 min, not judged: the
-server was in use again". Through the 33 minutes: anon 11.71 -> peak
-15.01 -> 11.74 GiB of the line 18.3, the PLE table 100 % all through,
-restarts 0, health 200. The runner marked the base aborted in the watch
-state; the 12:30 tick, whose dry run conflicts in five files, says
-`port-by-hand` and starts nothing.
+**Two stops, both on traffic.** The first at 11:33:58 MSK: the watchdog
+read `load 0, 3 request(s) finished in the last 30 s, 3 in the last 10
+min` - chat requests in the engine log at 11:35 - and stopped the suites,
+as it is written to; a suite that ran beside foreign traffic is not
+evidence. "WATCH STOPPED: the suites are stopped after 33 min, not judged:
+the server was in use again". The second at 13:39:32: `load 1, 1
+request(s) finished in the last 30 s, 1 in the last 10 min` - one request
+was enough; the fork-interp suite, 50 seconds old, was the one in flight.
+"WATCH STOPPED: the suites are stopped after 25 min, not judged". In both
+runs anon peaked at 15.01 and 15.05 GiB (of lines 18.3 and 17.71), the PLE
+table was 100 % all through, restarts 0, health 200. The runner marks the
+base aborted in the watch state after each; the 12:30 tick, whose dry run
+conflicts in six files, said `port-by-hand` and started nothing.
 
-**What remains of the preparation:** the fork tree's core-cache, sched,
-spec, qwen4exp, config, fork and fork-interp suites (about 20 minutes by
-the stock tree's times), the second look (the ids that fail on the fork
-tree only, against the stock tree's on the same base), the QSA warm check
-on GPU 1 and the verdict. The run is resumable: the next start takes the
-image, the trees and the suites finished today as they are and runs only
-the missing ones. `runs/upstream-port-20261210/rerun-port-when-quiet.sh`
-(started 11:38 MSK, detached on the workstation) waits for a rig with no
-request finished and none running for 20 minutes in a row, outside 02-08
-MSK, up to 14 hours; then it runs the runner with the same patch and
-follows it to the verdict, which is written here when it comes. Nothing
-waits on it: a server-down trial of the candidate and a switch are by the
-user's word.
+**How the second run came about.** `rerun-port-when-quiet.sh` (in this
+record's directory), started 11:36:57 MSK detached on the workstation,
+waited for a rig with no request finished and none running for 20 minutes
+in a row, outside 02-08 MSK - it found it at 13:10:36 - and then ran the
+runner with the same patch. PRECONDITIONS ok at 13:12:49; the nightly's
+image and the test image "on the rig already", the worktrees of the
+morning reused, lint and the config check the same lines; the suites took
+the first run's logs as they were ("parser not run again") and ran only
+the missing ones, for 25 minutes.
 
-The evidence of the stopped run is in `runs/upstream-port-20261210/`:
-the suites' lines, the config check's last lines, the lint summary, the
-watchdog's traffic line, the rerun script.
+**What remains:** the fork tree's fork-interp suite, the second look (the
+ids that fail on the fork tree only, against the stock tree's on the same
+base), the QSA warm check on GPU 1 and the verdict - some minutes of a
+quiet rig. The helper was started again at 13:42 MSK with a threshold of
+10 quiet minutes and a deadline of 02:00 MSK (the finished suites are
+resumed within the UTC day only); the verdict is written here when it
+comes. Nothing waits on it: a server-down trial of the candidate and a
+switch are by the user's word.
+
+The evidence of both runs is in `runs/upstream-port-20261210/`: the
+suites' lines of the stock tree and of the fork tree (two files), the
+config check's last lines, the lint summary, the watchdog's traffic lines
+(two files), the rerun script.
 
 ## 8. Lessons
 
@@ -287,16 +310,19 @@ watchdog's traffic line, the rerun script.
   to `<dir>`; give the absolute path.
 - A preparation beside production is stopped by the watchdog at the
   first foreign request - the rehearsal of 12-07/08 met it ten times, and
-  a whole run wants about 70 quiet minutes. Today 33 minutes were enough
-  for the image and the stock tree; the suites are resumable, so the stop
-  cost the three minutes of the fork's core-cache that were in flight,
-  not the run. New since today: a helper that waits for the quiet itself,
+  a whole run wants about 70 quiet minutes. Today the suites were stopped
+  twice (11:33 and 13:39 MSK); because they are resumable, the stops cost
+  the suites in flight (3 and 1 minutes), not the run. The threshold to
+  start at is a trade: the watchdog ends a run within 30 seconds of a
+  request anyway, so 20 quiet minutes before the start bought little - the
+  second run began later than it needed to and was stopped one suite
+  short. New since today: a helper that waits for the quiet itself,
   instead of my reading the rig by hand between the user's requests.
 - Before a warning on a ported tree is read as a loss, look for it in
   production's own log. The config check's "Unknown vLLM environment
   variable" is one of six that production prints at every start.
 
-## 9. State at the end (2026-12-10, 11:50 MSK)
+## 9. State at the end (2026-12-10, 13:50 MSK)
 
 - **Production:** `run-qwen38fn-jump.sh`, main f8d35134 + jump/develop
   a2184930ac, the yml 11f6a319fd5d738a (A1 since 09:26:27 MSK), HTTP 200,
@@ -304,13 +330,28 @@ watchdog's traffic line, the rerun script.
 - **The port:** two patches in `rebase-rc0/` (outside this repository):
   `on-main-2ef14f90-20261209.diff` and `on-main-a7969e711d-20261210.diff`.
   On the rig: the image `vllm-jump-test:a7969e71` and the two trees of
-  12-10, the stock tree's eight suites and the fork's parser suite
-  finished; the rest waits for a quiet rig (the helper above).
+  12-10, the stock tree's eight suites and all but one of the fork tree's
+  finished; by counts nothing fails on the fork tree that does not fail on
+  the stock tree. What remains waits for a quiet rig (the helper above).
+- **Since 12:18 MSK:** main is 20 commits past this nightly, and two of
+  them are in the prefix cache's core - #69899 (watch-list: blocks cached
+  in the current step are not to be read in that step; the Mamba manager
+  and, for partial hits, full attention) and #70473 (Inkling2, the same
+  files). Tomorrow's nightly is today's plus those. The port's commit
+  merges clean onto that main by merge-tree as checked at 12:20 MSK: four
+  files overlap and auto-merge (`vllm/envs.py`, `vllm/v1/core/block_pool.py`,
+  `vllm/v1/core/sched/scheduler.py`, `tests/v1/worker/test_utils.py`); to
+  be checked again when that nightly is out.
 - **The watch state:** the base of 12-10 is marked aborted; a tick
   reports `port-by-hand` and starts nothing.
-- **The repository:** 95aaf65 and 5b19510 are on origin/master with the
-  prod tag of A1; this record and its evidence directory follow.
+- **The repository:** 95aaf65, 5b19510 and 7338202 are on origin/master
+  with the prod tag of A1; this revision of the record, its two evidence
+  files of the second run and the watch-list without #45819 and #71946
+  (closed unmerged on 12-09 and 12-07) follow.
 - **Not done, by rule:** a server-down trial of a7969e711d and a switch
-  to it (the user's word). Open offers of today: 35 (a boot guardian),
-  36 (`sd_bench 8`'s structured lane), 37 (encode the port's
-  resolutions).
+  to it (the user's word). Offer 38 is the user's to decide: #69899 onto
+  the production base as a fork fix (the code auto-merges, one conflict in
+  `tests/v1/core/test_prefix_caching.py`); recommended against as a
+  separate take - a trial of tomorrow's nightly has it. Open offers of
+  today: 35 (a boot guardian), 36 (`sd_bench 8`'s structured lane), 37
+  (encode the port's resolutions).
