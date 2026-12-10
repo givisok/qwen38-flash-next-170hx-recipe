@@ -1,0 +1,28 @@
+2026-12-09T20:34:56Z resume: the status of the run before is trial-prev-20261209T203456Z.status, its switch files in prev-20261209T203456Z/
+2026-12-09T20:34:56Z DTS TRIAL start (resume: the arms and A0-prime, A0 stands): 200 from run-qwen38fn-jump.sh (image vllm-jump-test:f8d35134, tree a2184930ac); candidates p1 = that tree + probabilistic drafts, s05 / s02 = /root/src/vllm-jump/feat-draft-temp (7652f12598) + the scale 0.5 / 0.2; gate: 20 min quiet until 22:15Z; deadline 00:50Z
+2026-12-09T20:34:56Z resume: A0 stands from the run before (ARM DONE in 24 min; HTTP 200; restarts 0; errors in the log 2); the gate: 5 quiet minutes, production answering 200
+2026-12-09T20:39:48Z gate: quiet for 5 min at 20:39Z; HTTP 200
+2026-12-09T20:43:43Z switch p1: SWITCHED to runs/nd/dts/run-qwen38fn-jump.dts-p1.sh in 215 s
+2026-12-09T20:43:48Z serving p1: vllm-jump-test:f8d35134 started 2026-12-09T20:40:10.390208038Z; yml /root/qwen38fn/runs/nd/dts/stack-p1.yml; states.py not bound; draft keys (probabilistic x<n> / scale) '1/'; PLE resident=47.68/47.68GiB (100.0%); as intended
+2026-12-09T20:43:48Z smoke, one sampled request: 1/1
+2026-12-09T20:43:50Z smoke, four sampled requests at once: 4/4; restarts 0, errors in the log 0
+2026-12-09T20:46:14Z arm p1 from 20:46Z: PLE resident=47.68/47.68GiB (100.0%), 200
+2026-12-09T21:10:37Z arm dts-p1: ARM DONE in 24 min; HTTP 200; restarts 0; errors in the log 0
+2026-12-09T21:14:37Z switch s05: SWITCHED to runs/nd/dts/run-qwen38fn-jump.dts-s05.sh in 219 s
+2026-12-09T21:14:42Z serving s05: vllm-jump-test:f8d35134 started 2026-12-09T21:10:59.931502781Z; yml /root/qwen38fn/runs/nd/dts/stack-s05.yml; states.py /root/src/vllm-jump/feat-draft-temp/vllm/v1/worker/gpu/sample/states.py; draft keys (probabilistic x<n> / scale) '1/  draft_temperature_scale: 0.5'; PLE resident=47.68/47.68GiB (100.0%); as intended
+2026-12-09T21:14:43Z smoke, one sampled request: 1/1
+2026-12-09T21:14:44Z smoke, four sampled requests at once: 4/4; restarts 0, errors in the log 0
+2026-12-09T21:17:03Z arm s05 from 21:16Z: PLE resident=47.68/47.68GiB (100.0%), 200
+2026-12-09T21:41:27Z arm dts-s05: ARM DONE in 24 min; HTTP 200; restarts 0; errors in the log 0
+2026-12-09T21:45:27Z switch s02: SWITCHED to runs/nd/dts/run-qwen38fn-jump.dts-s02.sh in 220 s
+2026-12-09T21:45:32Z serving s02: vllm-jump-test:f8d35134 started 2026-12-09T21:41:49.47050438Z; yml /root/qwen38fn/runs/nd/dts/stack-s02.yml; states.py /root/src/vllm-jump/feat-draft-temp/vllm/v1/worker/gpu/sample/states.py; draft keys (probabilistic x<n> / scale) '1/  draft_temperature_scale: 0.2'; PLE resident=47.68/47.68GiB (100.0%); as intended
+2026-12-09T21:45:32Z smoke, one sampled request: 1/1
+2026-12-09T21:45:34Z smoke, four sampled requests at once: 4/4; restarts 0, errors in the log 0
+2026-12-09T21:47:53Z arm s02 from 21:47Z: PLE resident=47.68/47.68GiB (100.0%), 200
+2026-12-09T22:12:36Z arm dts-s02: ARM DONE in 24 min; HTTP 200; restarts 0; errors in the log 0
+2026-12-09T22:12:36Z back to production: the arms are over
+2026-12-09T22:16:11Z production back: SWITCHED to run-qwen38fn-jump.sh in 214 s
+2026-12-09T22:18:44Z production chain: PLE resident=47.68/47.68GiB (100.0%), 200
+2026-12-09T22:43:27Z arm dts-base-fresh: ARM DONE in 24 min; HTTP 200; restarts 0; errors in the log 0
+2026-12-09T22:43:27Z A0' ran to its end
+2026-12-09T22:43:31Z DTS TRIAL DONE: [dts-base] N=1 TOTAL: acceptance 54.3% tok/step 3.17 per-req mean 207.3 tok/s; lanes with foreign traffic 0; er [dts-p1] N=1 TOTAL: acceptance 57.3% tok/step 3.29 per-req mean 211.3 tok/s; lanes with foreign traffic 0; er [dts-s05] N=1 TOTAL: acceptance 57.8% tok/step 3.31 per-req mean 213.7 tok/s; lanes with foreign traffic 0; er [dts-s02] N=1 TOTAL: acceptance 54.8% tok/step 3.19 per-req mean 210.0 tok/s; lanes with foreign traffic 0; er [dts-base-fresh] N=1 TOTAL: acceptance 53.9% tok/step 3.15 per-req mean 206.1 tok/s; lanes with foreign traffic 0; er ; serving run-qwen38fn-jump.sh, HTTP 200, restarts 0, PLE resident=47.68/47.68GiB (100.0%)

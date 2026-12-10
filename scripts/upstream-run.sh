@@ -9,6 +9,16 @@
 #   upstream-run.sh               pull what the tick asks for and follow it to the end (about 1.5 h)
 #   upstream-run.sh --no-wait     the same, but return once it is started
 #   upstream-run.sh --force       pull whatever the rule says (the dry run must still be clean)
+#   upstream-run.sh --diff <patch>
+#                                 a port resolved by hand (the tick says port-by-hand): the
+#                                 patch, the fork's increment made on the nightly the state
+#                                 file holds, goes through the same prep on the rig; the
+#                                 rule, the dry run and the automatic pre-flight are not
+#                                 asked - the patch's own py_compile, ruff and secrets scan
+#                                 are whoever resolved it (2026-12-09: 2ef14f90f0);
+#                                 NEW_BASE=<commit> names the nightly the patch was made on
+#                                 when the state file holds another one (a port made right
+#                                 after a nightly came out, before the next tick saw it)
 #   upstream-run.sh --dry         the prep's dry run on the rig: its preconditions and its plan, nothing made
 #   upstream-run.sh --retention-test
 #                                 a rehearsal of the retention on a throwaway tag on the rig, nothing else
@@ -31,8 +41,14 @@ CT=$R/scripts/ct.sh
 F='api[_-]?key|secret|password|bearer'
 RW=/root/qwen38fn/runs/nd/watch
 mode=${1:-run}
-case "$mode" in run|--no-wait|--force|--dry|--retention-test|--learn-prod) ;; *) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;; esac
-[ $# -le 1 ] || { echo "upstream-run.sh: one option at a time" >&2; exit 2; }
+case "$mode" in run|--no-wait|--force|--dry|--diff|--retention-test|--learn-prod) ;; *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;; esac
+if [ "$mode" = --diff ]; then
+  PATCH=${2:-}
+  [ -f "$PATCH" ] && [ -s "$PATCH" ] && [ $# -le 2 ] || { echo "upstream-run.sh: --diff <patch>: the patch of the hand port (not '${PATCH:-unset}')" >&2; exit 2; }
+  PATCH=$(readlink -f "$PATCH")
+else
+  [ $# -le 1 ] || { echo "upstream-run.sh: one option at a time" >&2; exit 2; }
+fi
 mkdir -p "$WD/outgoing" "$WD/runs"
 
 # what may carry a secret is filtered; a value of 40 characters or more that is
@@ -119,6 +135,14 @@ if [ "$mode" = --dry ] || [ "$mode" = --retention-test ]; then
   exit 0
 fi
 
+# ------------------------------------------------------------- a port by hand
+if [ "$mode" = --diff ]; then
+  NEW_BASE=${NEW_BASE:-$(pending_sha)}   # the state file's nightly, or the one named
+  [[ "$NEW_BASE" =~ ^[0-9a-f]{40}$ ]] || { echo "upstream-run.sh: no nightly in the state file: run scripts/upstream-check.py first" >&2; exit 2; }
+  read -r NF NP NM < <(git apply --numstat "$PATCH" | awk '{f++; if ($1 != "-") p += $1; if ($2 != "-") m += $2} END {print f, p, m}')
+  echo "hand port: $PATCH on ${NEW_BASE:0:10}: $NF files, +$NP/-$NM; the rule, the dry run and the automatic pre-flight are not asked"
+  DIFF=$PATCH
+else
 # ------------------------------------------------------------------ the verdict
 python3 -I "$R/scripts/upstream-check.py" --json > "$WD/outgoing/$STAMP.tick" 2>&1 || { filter < "$WD/outgoing/$STAMP.tick" | tail -n 20; exit 4; }
 grep -v '^{' "$WD/outgoing/$STAMP.tick" | filter | grep -E '^(main |[0-9]+ commits|fork files|watch-list|dry run|VERDICT)' || true
@@ -139,6 +163,7 @@ python3 -I "$R/scripts/upstream-check.py" --preflight > "$WD/outgoing/$STAMP.pre
   || { filter < "$WD/outgoing/$STAMP.preflight" | tail -n 30; echo "the pre-flight is not ready (its output above)"; exit 4; }
 DIFF=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["diff"])' "$WD/outgoing/$STAMP.preflight")
 python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print("pre-flight: %d files, +%d/-%d; py_compile %d/%d; ruff %s: %d findings (%d in stock files); format would rewrite %d; secrets %d" % (d["files"], d["plus"], d["minus"], d["py_files"] - len(d["py_compile_broken"]), d["py_files"], d["ruff_version"], d["ruff_findings"], len(d["ruff_stock_files_with_findings"]), d["ruff_format_would_rewrite"], len(d["secrets"])))' "$WD/outgoing/$STAMP.preflight"
+fi
 
 # ------------------------------------------------------------------ to the rig
 push_bin "$DIFF"

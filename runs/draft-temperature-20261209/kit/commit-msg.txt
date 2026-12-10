@@ -1,0 +1,20 @@
+Draft temperature scaling for speculative decoding (upstream #72219, ea1e6f65f2), cherry-picked onto jump/develop
+
+Upstream's commit as it is (git apply of its format-patch, clean on this
+tree: no conflict in vllm/config/speculative.py beside the fork's
+ngram_lookup fields and validation).
+
+draft_temperature_scale in the speculative config: T_draft = scale x
+T_target for the draft proposals, the verification staying unbiased because
+the rejection sampler computes the draft distribution at the same draft
+temperature (the pre-temperature draft logits are cached, as before).
+A positive scale requires draft_sample_method='probabilistic'; zero selects
+greedy drafting. A request at temperature 0 drafts by argmax on every scale.
+
+The fork's MTP and n-gram speculators are not touched by the commit: the
+n-gram copies write their one-hot draft logits as before (probabilistic mode
+existed on this base with the default "greedy").
+
+Cherry-picked for an A/B on the rig (offer 26): greedy drafts (production)
+against probabilistic drafts at scale 1 / 0.5 / 0.2 under the agents'
+sampling traffic.

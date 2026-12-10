@@ -1,0 +1,21 @@
+2026-12-09T13:45:10Z DTS SUITES start: the tree /root/src/vllm-jump/feat-draft-temp (7652f12598), mem 4g, one container at a time; PLE resident=47.68/47.68GiB (100.0%)
+2026-12-09T13:45:38Z suites pr-config rc=0 :: 13 passed, 732 deselected in 11.92s
+2026-12-09T13:49:59Z suites spec rc=1 :: 29 failed, 204 passed, 169 skipped in 240.96s (0:04:00)
+2026-12-09T13:51:06Z suites config rc=1 :: 6 failed, 12 passed, 1 error in 45.22s
+2026-12-09T13:54:55Z suites fork rc=0 :: 277 passed, 131 skipped, 1 warning in 208.54s (0:03:28)
+2026-12-09T13:55:02Z suites run in 9 min; PLE resident=47.68/47.68GiB (100.0%)
+== the PR's own tests (tests/test_config.py -k draft_temperature): 13 passed, 732 deselected in 11.92s
+== spec
+   production tree: 29 failed, 204 passed, 167 skipped in 242.25s (0:04:02)
+   candidate      : 29 failed, 204 passed, 169 skipped in 240.96s (0:04:00)
+   failing ids only on the candidate: 0; fixed by it: 0
+== config
+   production tree: 6 failed, 12 passed, 1 error in 42.75s
+   candidate      : 6 failed, 12 passed, 1 error in 45.22s
+   failing ids only on the candidate: 0; fixed by it: 0
+== fork
+   production tree: 277 passed, 131 skipped, 1 warning in 209.28s (0:03:29)
+   candidate      : 277 passed, 131 skipped, 1 warning in 208.54s (0:03:28)
+   failing ids only on the candidate: 0; fixed by it: 0
+TOTAL failing ids only on the candidate: 0
+2026-12-09T13:55:02Z DTS SUITES DONE: the PR's own tests pass, no failing test id only on the candidate

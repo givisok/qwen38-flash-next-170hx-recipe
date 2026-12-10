@@ -1,0 +1,23 @@
+2026-12-09T22:18:48Z arm dts-base-fresh: vllm-jump-test:f8d35134 started 2026-12-09T22:12:39.059027464Z restarts 0 binds 36; yml /root/qwen38fn/configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml; tree /root/src/vllm-jump/develop-next; KV GPU KV cache size: 8,522,153 tokens; PLE resident=47.68/47.68GiB (100.0%); HTTP 200
+2026-12-09T22:18:48Z draft keys in the yml the container serves: 0/  (probabilistic x<n> / <scale>)
+2026-12-09T22:19:26Z step logprob-ref: rc=0 in 2 s; requests finished 1; load 0; HTTP 200
+2026-12-09T22:19:26Z   logprob ref: prompt tokens 14844, logprobs 14843, 2.49 s, sha256 882fad510bc0d6c3 -> runs/nd/dts-base-fresh.ref.json
+2026-12-09T22:20:07Z step nd-probe: rc=0 in 5 s; requests finished 18; load 0; HTTP 200
+2026-12-09T22:20:07Z   nd_probe:       run 1 vs 2: differ     0/862 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+2026-12-09T22:23:27Z step battery: rc=0 in 165 s; requests finished 163; load 0; HTTP 200
+2026-12-09T22:23:27Z   battery:   battery acceptance: 64.6% | emitted/step 3.59|
+2026-12-09T22:29:24Z step probe-n1: rc=0 in 322 s; requests finished 106; load 0; HTTP 200
+2026-12-09T22:29:24Z   probe N=1: pass 1 N=1 TOTAL: acceptance 53.9% tok/step 3.15 per-req mean 206.1 tok/s; lanes with foreign traffic 0; errors 0|
+2026-12-09T22:33:02Z step probe-n8: rc=0 in 183 s; requests finished 288; load 0; HTTP 200
+2026-12-09T22:33:02Z   probe N=8: pass 1 N=8 TOTAL: acceptance 53.0% tok/step 3.12 per-req mean 138.8 tok/s; lanes with foreign traffic 0; errors 0|pass 2 N=8 TOTAL: acceptance 55.5% tok/step 3.22 per-req mean 140.8 tok/s; lanes with foreign traffic 0; errors 0|
+2026-12-09T22:34:52Z step probe-n16: rc=0 in 75 s; requests finished 184; load 0; HTTP 200
+2026-12-09T22:34:52Z   probe N=16: pass 1 N=16 TOTAL: acceptance 52.7% tok/step 3.10 per-req mean 101.7 tok/s; lanes with foreign traffic 0; errors 0|
+2026-12-09T22:39:44Z step dist: rc=0 in 257 s; requests finished 7224; load 0; HTTP 200
+2026-12-09T22:39:44Z   distribution gate: 12 prefixes measured
+2026-12-09T22:42:07Z step needle: rc=0 in 107 s; requests finished 19; load 0; HTTP 200
+2026-12-09T22:42:07Z   needle_1m: ctrl-ZULU: ['OK-neg'] needle queries passed: 18/18 
+2026-12-09T22:43:13Z step storm: rc=0 in 31 s; requests finished 3; load 0; HTTP 200
+2026-12-09T22:43:13Z   storm d1 K=4: storm TTFT 14.93 s, prefill 9323.6 tok/s; decoders tok/s before 148.6, during 10.7, after 4.1; control 1099.0 engine steps in 10.02 s = 9.1 ms/step; storm 161.0 steps = 93.0 ms/step; errors storm=None decoders=0
+2026-12-09T22:43:13Z   storm d2: no summary
+2026-12-09T22:43:13Z   storm d3: no summary
+2026-12-09T22:43:13Z ARM DONE in 24 min; HTTP 200; restarts 0; errors in the log 0

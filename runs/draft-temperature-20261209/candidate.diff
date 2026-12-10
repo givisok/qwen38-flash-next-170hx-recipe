@@ -1,0 +1,1250 @@
+commit ea1e6f65f2fec8acafa150f4bea697fbee75bb61
+Author: Shaun Kotek <93727115+shaunkotek@users.noreply.github.com>
+Date:   Mon Dec 7 18:02:10 2026 +0200
+
+    [Spec Decode] Add draft temperature scaling (#72219)
+    
+    Signed-off-by: Roi Koren <roik@nvidia.com>
+    Signed-off-by: Shaun Kotek - Nvidia <skotek@nvidia.com>
+    Co-authored-by: Roi Koren <roik@nvidia.com>
+    Co-authored-by: Codex <noreply@openai.com>
+
+diff --git a/docs/features/speculative_decoding/README.md b/docs/features/speculative_decoding/README.md
+index c1b123c607..7e6ce05ebc 100644
+--- a/docs/features/speculative_decoding/README.md
++++ b/docs/features/speculative_decoding/README.md
+@@ -186,6 +186,7 @@ only apply to model-based methods such as `draft_model`, `mtp`, `eagle3`, and
+ | `parallel_drafting` | `boolean` | `null` | Deprecated and has no effect. `dflash` and `dspark` always draft in parallel, and no other method supports it. |
+ | `rejection_sample_method` | `string` | `standard` | `standard`, `synthetic`, `block`, or the lossy `fly` verifier. |
+ | `draft_sample_method` | `string` | `greedy` | `greedy` uses target-only acceptance for random requests; `probabilistic` retains the full draft distribution for probability-ratio acceptance. |
++| `draft_temperature_scale` | `float >= 0` | `None` | Scale each request's target temperature for model-based draft proposals: `T_draft = scale * T_target`, with a minimum of `0.01` for positive draft temperatures. Positive scales require `draft_sample_method="probabilistic"`; zero selects greedy drafting. Unset preserves existing behavior. |
+ | `synthetic_acceptance_rates` | `list[float]` | `None` | Per-position unconditional acceptance rates for `synthetic` rejection sampling. Each entry in `[0, 1]`; length must equal `num_speculative_tokens`; must be non-increasing. |
+ | `synthetic_acceptance_length` | `float` | `None` | Target mean acceptance length for `synthetic`; in `[1, num_speculative_tokens + 1]`. Mutually exclusive with `synthetic_acceptance_rates`. |
+ | `fly_window_size` | `integer >= 1` | `min(6, num_speculative_tokens - 1)` | Number of subsequent native acceptance decisions checked by FLy. FLy requires at least two speculative tokens, and the window must be smaller than `num_speculative_tokens`. With `synthetic`, runs FLy's entropy computation without deferring rejections (see [FLy](fly.md#measuring-fly-cost-with-synthetic-acceptance)). |
+@@ -254,6 +255,44 @@ vllm serve <target-model> \
+ 
+ ### Notes
+ 
++To scale probabilistic draft temperatures relative to each request's target
++sampling temperature, set `draft_temperature_scale` in the speculative config:
++
++```bash
++vllm serve YOUR_MODEL --speculative-config '{
++  "method": "mtp",
++  "num_speculative_tokens": 3,
++  "draft_sample_method": "probabilistic",
++  "draft_temperature_scale": 0.5
++}'
++```
++
++This uses `T_draft = 0.5 * T_target`: target temperatures of `0.75` and `1.0`
++produce draft temperatures of `0.375` and `0.5`, respectively. Requests with
++different target temperatures can share a batch, and a greedy target (`T=0`)
++always gets greedy drafts.
++
++After scaling, positive draft temperatures are clamped to at least `0.01`,
++matching regular temperature handling. A zero target temperature or scale still
++selects greedy drafting.
++
++The target continues to use each request's sampling parameters. With lossless
++verification, changing the draft temperature affects acceptance and performance
++while preserving the target output distribution. Verification uses the same
++draft temperature as proposal sampling.
++
++An unset scale preserves existing behavior: greedy drafting uses argmax, and
++probabilistic drafting inherits the target temperature. A scale of `1` also
++inherits the target temperature; `0` selects greedy drafting without allocating
++a draft-logits cache. Positive scales require probabilistic drafting. Scaling is
++supported by model-based speculators except XPress. Lookup methods such as n-gram
++and suffix decoding do not support this option.
++
++Benchmark both acceptance and throughput: retaining draft logits for
++probabilistic drafting uses extra memory, and higher acceptance may not offset
++its verification cost. The example scale illustrates configuration and is not
++a tuned recommendation for every model.
++
+ - `--speculative-config` expects a JSON object on the CLI. In YAML config
+   files, use a nested mapping instead of an escaped JSON string.
+ - `tensor_parallel_size` is not a valid key in `speculative_config`. Use
+diff --git a/docs/features/speculative_decoding/lilicorr.md b/docs/features/speculative_decoding/lilicorr.md
+index 42de6e5181..e13d877c9a 100644
+--- a/docs/features/speculative_decoding/lilicorr.md
++++ b/docs/features/speculative_decoding/lilicorr.md
+@@ -37,12 +37,13 @@ with Mamba2 targets.
+ - `"draft_sample_method":"greedy"` selects the highest-scoring candidate at each
+   step of the correlator's conditional walk.
+ - `"draft_sample_method":"probabilistic"` samples from those conditional scores
+-  using the request's temperature and supplies the realized proposal
+-  distributions to the rejection sampler.
++  using the request's temperature scaled by `draft_temperature_scale` (if set) and
++  supplies the realized proposal distributions to the rejection sampler.
+ 
+ These settings control proposals; they do not replace the target model's
+-sampling settings. With request temperature zero, probabilistic proposals also
+-use argmax. For nonzero temperatures, benchmark both modes with your checkpoint
++sampling settings. Request temperature zero also makes probabilistic proposals
++use argmax. See [draft temperature scaling](README.md#notes).
++For nonzero temperatures, benchmark both modes with your checkpoint
+ and workload: compare acceptance length and end-to-end throughput or latency.
+ Neither mode is universally faster.
+ 
+diff --git a/tests/test_config.py b/tests/test_config.py
+index 6855546737..84e50699cd 100644
+--- a/tests/test_config.py
++++ b/tests/test_config.py
+@@ -5342,6 +5342,94 @@ def test_draft_sample_method_probabilistic_is_accepted():
+     assert speculative_config.draft_sample_method == "probabilistic"
+ 
+ 
++@pytest.fixture
++def draft_temperature_config(tmp_path):
++    from transformers import LlamaConfig
++
++    LlamaConfig(
++        architectures=["LlamaForCausalLM"],
++        hidden_size=32,
++        intermediate_size=64,
++        num_hidden_layers=1,
++        num_attention_heads=2,
++        num_key_value_heads=2,
++    ).save_pretrained(tmp_path)
++    target = ModelConfig(
++        model=str(tmp_path),
++        skip_tokenizer_init=True,
++        dtype="float32",
++        max_model_len=128,
++    )
++
++    def make_config(**kwargs):
++        return SpeculativeConfig(
++            method="draft_model",
++            model=str(tmp_path),
++            num_speculative_tokens=1,
++            target_model_config=target,
++            target_parallel_config=ParallelConfig(),
++            **kwargs,
++        )
++
++    return make_config
++
++
++@pytest.mark.parametrize("scale", [None, 0.0, 0.5, 1.0, 1.5])
++@pytest.mark.skip_global_cleanup
++def test_draft_temperature_scale_controls_proposal_sampling(
++    scale, draft_temperature_config
++):
++    config = draft_temperature_config(
++        draft_sample_method="probabilistic",
++        draft_temperature_scale=scale,
++    )
++    assert config.draft_temperature_scale == scale
++    assert config.draft_sample_method == ("greedy" if scale == 0.0 else "probabilistic")
++
++
++@pytest.mark.parametrize("scale", [-0.1, float("inf"), float("nan")])
++@pytest.mark.skip_global_cleanup
++def test_invalid_draft_temperature_scale_is_rejected(scale):
++    with pytest.raises(ValidationError, match="draft_temperature_scale"):
++        SpeculativeConfig(
++            method="draft_model",
++            draft_sample_method="probabilistic",
++            draft_temperature_scale=scale,
++        )
++
++
++@pytest.mark.parametrize("draft_sample_method", ["greedy", "probabilistic"])
++@pytest.mark.skip_global_cleanup
++def test_zero_draft_temperature_scale_logs_override(
++    draft_sample_method, draft_temperature_config, caplog_vllm
++):
++    with caplog_vllm.at_level(logging.INFO, logger="vllm"):
++        draft_temperature_config(
++            draft_sample_method=draft_sample_method, draft_temperature_scale=0.0
++        )
++    assert (
++        "draft_temperature_scale=0 selects greedy drafting" in caplog_vllm.text
++    ) == (draft_sample_method == "probabilistic")
++
++
++@pytest.mark.skip_global_cleanup
++def test_positive_draft_temperature_scale_requires_probabilistic_sampling():
++    with pytest.raises(ValueError, match="draft_sample_method='probabilistic'"):
++        SpeculativeConfig(method="draft_model", draft_temperature_scale=0.5)
++
++
++@pytest.mark.parametrize("method", ["ngram", "suffix"])
++@pytest.mark.skip_global_cleanup
++def test_draft_temperature_scale_requires_a_draft_model(method):
++    with pytest.raises(ValueError, match="draft_temperature_scale is not supported"):
++        SpeculativeConfig(
++            method=method,
++            num_speculative_tokens=1,
++            draft_sample_method="probabilistic",
++            draft_temperature_scale=0.5,
++        )
++
++
+ @pytest.mark.parametrize(
+     ("speculator_config_cls", "num_hash_lookahead_tokens"),
+     [
+diff --git a/tests/v1/e2e/spec_decode/draft_model/test_draft_model.py b/tests/v1/e2e/spec_decode/draft_model/test_draft_model.py
+index 54047a7cab..acbfce3e13 100644
+--- a/tests/v1/e2e/spec_decode/draft_model/test_draft_model.py
++++ b/tests/v1/e2e/spec_decode/draft_model/test_draft_model.py
+@@ -6,6 +6,7 @@ from typing import Any
+ 
+ import pytest
+ 
++from tests.models.utils import check_logprobs_close
+ from tests.utils import multi_gpu_only, single_gpu_only
+ from vllm import SamplingParams
+ from vllm.config import CompilationConfig, VllmConfig, replace
+@@ -72,6 +73,130 @@ def some_high_acceptance_metrics() -> dict:
+     }
+ 
+ 
++@single_gpu_only
++@pytest.mark.parametrize(
++    "method,model",
++    [
++        ("draft_model", "Qwen/Qwen3-0.6B"),
++        ("mtp", "Qwen/Qwen3.5-0.8B-Base"),
++    ],
++)
++def test_draft_temperature_scale_preserves_greedy_target(
++    vllm_runner, monkeypatch, method, model
++):
++    """Scaling draft temperatures preserves greedy target tokens and logprobs."""
++    monkeypatch.setenv("VLLM_BATCH_INVARIANT", "1" if method == "draft_model" else "0")
++    prompts = [
++        "The capital of France is",
++        "Write a short story about a robot:",
++        "Explain why the sky is blue:",
++        "The first ten prime numbers are",
++    ]
++    results = []
++    logprob_results = []
++    acceptance_rates = []
++    scales = (None, 0.0, 0.5)
++    for scale in scales:
++        spec_config: dict[str, Any] = {
++            "method": method,
++            "model": model,
++            "num_speculative_tokens": 3,
++            "draft_sample_method": "greedy" if scale is None else "probabilistic",
++        }
++        if scale is not None:
++            spec_config["draft_temperature_scale"] = scale
++        with vllm_runner(
++            model,
++            block_size=None,
++            enable_chunked_prefill=None,
++            max_model_len=256,
++            max_num_seqs=len(prompts),
++            speculative_config=spec_config,
++            disable_log_stats=False,
++            limit_mm_per_prompt={"image": 0, "video": 0},
++        ) as runner:
++            outputs = runner.llm.generate(
++                prompts,
++                SamplingParams(
++                    temperature=0,
++                    seed=42,
++                    max_tokens=32,
++                    ignore_eos=True,
++                    logprobs=5 if method == "mtp" else None,
++                ),
++            )
++            results.append([list(out.outputs[0].token_ids) for out in outputs])
++            if method == "mtp":
++                logprob_results.append(
++                    [
++                        (
++                            list(out.outputs[0].token_ids),
++                            out.outputs[0].text,
++                            out.outputs[0].logprobs,
++                        )
++                        for out in outputs
++                    ]
++                )
++            acceptance_rates.append(compute_acceptance_rate(runner.llm.get_metrics()))
++
++    assert all(rate > 0 for rate in acceptance_rates)
++    if method == "draft_model":
++        for scale, result in zip(scales[1:], results[1:]):
++            assert result == results[0], f"{scale=}"
++    else:
++        for scale, logprobs in zip(scales[1:], logprob_results[1:]):
++            check_logprobs_close(
++                outputs_0_lst=logprob_results[0],
++                outputs_1_lst=logprobs,
++                name_0="greedy_draft",
++                name_1=f"draft_temperature_scale={scale}",
++            )
++
++
++@single_gpu_only
++def test_draft_temperature_scale_handles_mixed_target_temperatures(
++    vllm_runner, monkeypatch
++):
++    """Identity scaling preserves seeded output and half scaling changes acceptance."""
++    monkeypatch.setenv("VLLM_BATCH_INVARIANT", "1")
++    model = "Qwen/Qwen3-0.6B"
++    prompts = [
++        "The capital of France is",
++        "Write a short story about a robot:",
++        "Explain why the sky is blue:",
++        "The first ten prime numbers are",
++    ]
++    temperatures = [0.0, 0.5, 1.0, 1.5]
++    params = [
++        SamplingParams(temperature=t, seed=42 + i, max_tokens=32, ignore_eos=True)
++        for i, t in enumerate(temperatures)
++    ]
++    results = []
++    acceptance_rates = []
++    for scale in (None, 1.0, 0.5):
++        options = {} if scale is None else {"draft_temperature_scale": scale}
++        with vllm_runner(
++            model,
++            max_model_len=256,
++            max_num_seqs=4,
++            speculative_config={
++                "method": "draft_model",
++                "model": model,
++                "num_speculative_tokens": 3,
++                "draft_sample_method": "probabilistic",
++                **options,
++            },
++            disable_log_stats=False,
++        ) as runner:
++            outputs = runner.llm.generate(prompts, params)
++            results.append([list(out.outputs[0].token_ids) for out in outputs])
++            acceptance_rates.append(compute_acceptance_rate(runner.llm.get_metrics()))
++    assert results[0] == results[1]
++    assert acceptance_rates[0] == acceptance_rates[1]
++    assert 0 < acceptance_rates[2] < acceptance_rates[0]
++    assert [p.temperature for p in params] == temperatures
++
++
+ cases = [
+     # Same model for draft and target, greedy sampling.
+     ArgsTest(
+diff --git a/tests/v1/spec_decode/test_dflash_prepare_inputs.py b/tests/v1/spec_decode/test_dflash_prepare_inputs.py
+index 1d1e745229..5e1cc7678e 100644
+--- a/tests/v1/spec_decode/test_dflash_prepare_inputs.py
++++ b/tests/v1/spec_decode/test_dflash_prepare_inputs.py
+@@ -32,6 +32,7 @@ def _run_prepare(
+     draft_dcp_size: int | None = None,
+     num_scheduled_tokens: int = 4,
+     attn_groups: list | None = None,
++    draft_temperature: float | None = None,
+ ):
+     device = torch.device(current_platform.device_type)
+     max_num_reqs = 4
+@@ -78,7 +79,9 @@ def _run_prepare(
+     temperature = torch.zeros(max_num_reqs, dtype=torch.float32, device=device)
+     seeds = torch.zeros(max_num_reqs, dtype=torch.int64, device=device)
+     input_temperature = torch.tensor(
+-        [0.0, 0.0, 1.0, 0.0], dtype=torch.float32, device=device
++        [0.0, 0.0, 1.0 if draft_temperature is None else draft_temperature, 0.0],
++        dtype=torch.float32,
++        device=device,
+     )
+     input_seeds = torch.tensor([0, 0, 17, 0], dtype=torch.int64, device=device)
+     last_sampled = torch.tensor([0, 0, 99, 0], dtype=torch.int64, device=device)
+@@ -157,10 +160,23 @@ def _run_prepare(
+         sample_pos=sample_pos.cpu(),
+         sample_idx_mapping=sample_idx_mapping.cpu(),
+         temperature=temperature.cpu(),
++        input_temperature=input_temperature.cpu(),
+         seeds=seeds.cpu(),
+     )
+ 
+ 
++@pytest.mark.parametrize("draft_temperature", [0.0, 0.5])
++def test_prepare_dflash_inputs_copies_resolved_draft_temperature(draft_temperature):
++    out = _run_prepare(
++        target_positions=[10, 11, 12, 13],
++        block_table_values=[0, 0, 7, 8, 9, 10, 11, 12],
++        draft_temperature=draft_temperature,
++    )
++
++    assert out.temperature[2].item() == draft_temperature
++    assert out.input_temperature[2].item() == draft_temperature
++
++
+ @pytest.mark.parametrize("cp_rank,cp_size", [(0, 1), (0, 2), (1, 2)])
+ def test_prepare_dflash_inputs_excludes_rejected_context_suffix(cp_rank, cp_size):
+     # Positions 10/11 use physical block 7. Rejected positions 12/13 would use
+diff --git a/tests/v1/spec_decode/test_rejection_sampler_utils.py b/tests/v1/spec_decode/test_rejection_sampler_utils.py
+index aaa7870062..2faa9b9262 100644
+--- a/tests/v1/spec_decode/test_rejection_sampler_utils.py
++++ b/tests/v1/spec_decode/test_rejection_sampler_utils.py
+@@ -8,10 +8,12 @@ import numpy as np
+ import pytest
+ import torch
+ 
++from vllm import SamplingParams
+ from vllm.platforms import current_platform
+ from vllm.v1.watermarking import GumbelWatermarker
+ from vllm.v1.watermarking.spec_decode import watermarked_rejection_sample
+ from vllm.v1.worker.gpu.sample.gumbel import gumbel_sample
++from vllm.v1.worker.gpu.sample.states import SamplingStates
+ from vllm.v1.worker.gpu.sample.watermark import philox_gumbel_sample
+ from vllm.v1.worker.gpu.spec_decode.draft_logits import DraftLogitsCache
+ from vllm.v1.worker.gpu.spec_decode.fly import compute_fly_entropy
+@@ -77,12 +79,13 @@ def _build_rejection_sample_inputs(
+     num_speculative_steps: int,
+     temperature: float,
+     num_trials: int,
++    draft_temperature: float | None = None,
+ ) -> dict:
+     """Build rejection_sample kwargs from a fixed target and draft distribution.
+ 
+     target_logits_1d must already have temperature applied (the sampler applies
+     sampling params before verification), whereas draft_logits_1d must not:
+-    rejection_sample divides the draft logits by the temperature on load.
++    rejection_sample divides the draft logits by the draft temperature on load.
+     """
+     device = target_logits_1d.device
+     vocab_size = target_logits_1d.shape[0]
+@@ -90,17 +93,23 @@ def _build_rejection_sample_inputs(
+     num_logits = num_trials * (K + 1)
+ 
+     target_logits = target_logits_1d.unsqueeze(0).expand(num_logits, -1).contiguous()
+-    draft_logits = (
+-        draft_logits_1d.view(1, 1, vocab_size).expand(num_trials, K, -1).contiguous()
+-    )
+-
+     scaled_draft_logits_1d = draft_logits_1d.float()
+-    if temperature > 0:
+-        scaled_draft_logits_1d = scaled_draft_logits_1d / temperature
+-    draft_probs = torch.softmax(scaled_draft_logits_1d, dim=0)
+-    draft_tokens = torch.multinomial(
+-        draft_probs.expand(num_trials, -1), K, replacement=True
+-    )
++    draft_temp = temperature if draft_temperature is None else draft_temperature
++    if draft_temp > 0:
++        scaled_draft_logits_1d = scaled_draft_logits_1d / draft_temp
++    if draft_temperature == 0.0:
++        draft_logits = None
++        draft_tokens = draft_logits_1d.argmax().expand(num_trials, K)
++    else:
++        draft_logits = (
++            draft_logits_1d.view(1, 1, vocab_size)
++            .expand(num_trials, K, -1)
++            .contiguous()
++        )
++        draft_probs = torch.softmax(scaled_draft_logits_1d, dim=0)
++        draft_tokens = torch.multinomial(
++            draft_probs.expand(num_trials, -1), K, replacement=True
++        )
+     draft_sampled_2d = torch.zeros(num_trials, K + 1, dtype=torch.int64, device=device)
+     draft_sampled_2d[:, 1:] = draft_tokens
+     draft_sampled = draft_sampled_2d.reshape(-1)
+@@ -121,7 +130,7 @@ def _build_rejection_sample_inputs(
+     )
+     seed = torch.arange(num_trials, dtype=torch.int64, device=device)
+ 
+-    return dict(
++    inputs: dict = dict(
+         target_logits=target_logits,
+         draft_logits=draft_logits,
+         draft_sampled=draft_sampled,
+@@ -133,6 +142,9 @@ def _build_rejection_sample_inputs(
+         temperature=temp_tensor,
+         seed=seed,
+     )
++    if draft_temperature is not None:
++        inputs["draft_temperature"] = torch.full_like(temp_tensor, draft_temperature)
++    return inputs
+ 
+ 
+ @pytest.mark.parametrize("temperature", [0.0, 1.0])
+@@ -691,6 +703,103 @@ NARROW_VOCAB_SIZE = 16
+ NARROW_NUM_TRIALS = 200_000
+ 
+ 
++@pytest.mark.parametrize("draft_temperature", [0.5, 2.0])
++@pytest.mark.parametrize("use_block_verification", [False, True])
++def test_draft_temperature_matches_rescaled_proposals(
++    draft_temperature: float, use_block_verification: bool
++):
++    """An override must affect q consistently, without changing target sampling.
++
++    Powers of two make the reference cache rescaling exact in float32, so
++    every emitted token and accepted length must match, including greedy rows.
++    """
++    torch.manual_seed(42)
++    K, num_trials = 3, 128
++    target = torch.randn(NARROW_VOCAB_SIZE, device=DEVICE)
++    draft = -target
++    inputs = _build_rejection_sample_inputs(
++        target, draft, K, temperature=1.0, num_trials=num_trials
++    )
++    temperatures = torch.tensor([0.0, 0.5, 1.0, 2.0], device=DEVICE).repeat(
++        num_trials // 4
++    )
++    inputs["temperature"] = temperatures
++    target_scales = torch.where(temperatures > 0, temperatures, 1.0)
++    inputs["target_logits"] /= target_scales.repeat_interleave(K + 1).unsqueeze(1)
++    inputs["draft_temperature"] = torch.where(temperatures > 0, draft_temperature, 0.0)
++    inputs["draft_sampled"] = _gumbel_drafted_tokens(inputs, draft, num_trials, K)
++
++    sampled, num_sampled = _rejection_sample(
++        **inputs, num_speculative_steps=K, use_block_verification=use_block_verification
++    )
++
++    inputs.pop("draft_temperature")
++    inputs["draft_logits"] = (
++        inputs["draft_logits"] * target_scales[:, None, None] / draft_temperature
++    )
++    expected, expected_num_sampled = _rejection_sample(
++        **inputs, num_speculative_steps=K, use_block_verification=use_block_verification
++    )
++    torch.testing.assert_close(num_sampled, expected_num_sampled, rtol=0, atol=0)
++    emitted = torch.arange(K + 1, device=DEVICE)[None, :] < num_sampled[:, None]
++    torch.testing.assert_close(sampled[emitted], expected[emitted], rtol=0, atol=0)
++
++
++@pytest.mark.parametrize("use_block_verification", [False, True])
++def test_mixed_draft_temperatures_match_individual_proposal_distributions(
++    use_block_verification: bool,
++):
++    """Mixed batches use scaled proposals and ignore draft logits for greedy targets."""
++    torch.manual_seed(42)
++    k, num_reqs = 3, 4
++    target = torch.randn(NARROW_VOCAB_SIZE, device=DEVICE)
++    draft = -target
++    inputs = _build_rejection_sample_inputs(target, draft, k, 1.0, num_reqs)
++    temperatures = torch.tensor([0.0, 0.5, 1.0, 2.0], device=DEVICE)
++    draft_temperatures = torch.tensor([99.0, 0.0, 0.25, 0.5, 1.0], device=DEVICE)[1:]
++    inputs["temperature"] = temperatures
++    inputs["draft_temperature"] = draft_temperatures
++    scales = torch.where(temperatures > 0, temperatures, 1.0)
++    inputs["target_logits"] /= scales.repeat_interleave(k + 1).unsqueeze(1)
++    inputs["draft_sampled"] = _gumbel_drafted_tokens(inputs, draft, num_reqs, k)
++    inputs["draft_logits"][0] = float("nan")
++    sampled, lengths = _rejection_sample(
++        **inputs, num_speculative_steps=k, use_block_verification=use_block_verification
++    )
++
++    for row, draft_temp in enumerate((0.0, 0.25, 0.5, 1.0)):
++        lo, hi = row * (k + 1), (row + 1) * (k + 1)
++        reference = inputs.copy()
++        reference.pop("draft_temperature")
++        for name in (
++            "target_logits",
++            "draft_sampled",
++            "pos",
++            "expanded_idx_mapping",
++            "expanded_local_pos",
++        ):
++            reference[name] = inputs[name][lo:hi]
++        reference["idx_mapping"] = inputs["idx_mapping"][row : row + 1]
++        reference["cu_num_logits"] = inputs["cu_num_logits"][:2]
++        reference["draft_logits"] = (
++            None
++            if draft_temp == 0.0
++            else inputs["draft_logits"] * scales[:, None, None] / draft_temp
++        )
++        expected, expected_length = _rejection_sample(
++            **reference,
++            num_speculative_steps=k,
++            use_block_verification=use_block_verification,
++        )
++        torch.testing.assert_close(
++            lengths[row : row + 1], expected_length, rtol=0, atol=0
++        )
++        emitted = torch.arange(k + 1, device=DEVICE) < expected_length[0]
++        torch.testing.assert_close(
++            sampled[row, emitted], expected[0, emitted], rtol=0, atol=0
++        )
++
++
+ def _gumbel_drafted_tokens(
+     inputs: dict,
+     draft_logits_1d: torch.Tensor,
+@@ -714,7 +823,11 @@ def _gumbel_drafted_tokens(
+         .view(num_trials, k + 1)[:, :k]
+         .reshape(-1)
+         .contiguous(),
+-        inputs["temperature"],
++        (
++            inputs["temperature"]
++            if inputs.get("draft_temperature") is None
++            else inputs["draft_temperature"]
++        ),
+         inputs["seed"],
+         inputs["pos"].view(num_trials, k + 1)[:, :k].reshape(-1).contiguous(),
+         apply_temperature=True,
+@@ -726,7 +839,10 @@ def _gumbel_drafted_tokens(
+ 
+ 
+ @pytest.mark.parametrize("num_speculative_steps", [1, 3])
+-def test_gumbel_drafted_rejection_sample_is_unbiased(num_speculative_steps: int):
++@pytest.mark.parametrize("draft_temperature", [None, 0.0, 0.5, 2.0])
++def test_gumbel_drafted_rejection_sample_is_unbiased(
++    num_speculative_steps: int, draft_temperature: float | None
++):
+     """The proposal and the residual resample must not share a noise vector.
+ 
+     Draws proposals on the same (seed, pos) stream the sampler verifies and
+@@ -759,6 +875,7 @@ def test_gumbel_drafted_rejection_sample_is_unbiased(num_speculative_steps: int)
+         num_speculative_steps,
+         temperature=1.0,
+         num_trials=NARROW_NUM_TRIALS,
++        draft_temperature=draft_temperature,
+     )
+     inputs["draft_sampled"] = _gumbel_drafted_tokens(
+         inputs, draft_logits_1d, NARROW_NUM_TRIALS, num_speculative_steps
+@@ -1207,13 +1324,14 @@ def test_verify_rejects_unproposed_drafts():
+     # decode step after a P/D remote KV load.
+     first_pos = inputs["pos"].view(num_trials, K + 1)[:, 0]
+     prefill_len = first_pos + 1
++    sampling_states = SamplingStates(num_trials, VOCAB_SIZE)
++    for row in range(num_trials):
++        sampling_states.add_request(row, SamplingParams(temperature=1.0, seed=row))
++    sampling_states.apply_staged_writes()
+     rejection_sampler = object.__new__(RejectionSampler)
+     rejection_sampler.sampler = SimpleNamespace(
+         apply_sampling_params=lambda logits, *args: logits,
+-        sampling_states=SimpleNamespace(
+-            temperature=SimpleNamespace(gpu=inputs["temperature"]),
+-            seeds=SimpleNamespace(gpu=inputs["seed"]),
+-        ),
++        sampling_states=sampling_states,
+         use_fp64_gumbel=False,
+         trace_replay_state=None,
+         may_mask_logits=np.zeros(num_trials, dtype=bool),
+diff --git a/tests/v1/worker/test_gpu_logits_processors.py b/tests/v1/worker/test_gpu_logits_processors.py
+index 7230be0b46..5606781f72 100644
+--- a/tests/v1/worker/test_gpu_logits_processors.py
++++ b/tests/v1/worker/test_gpu_logits_processors.py
+@@ -70,7 +70,9 @@ def _make_sampler(processor: RecordingProcessor) -> Sampler:
+         device=DEVICE,
+     )
+     return Sampler(
+-        vllm_config=SimpleNamespace(reasoning_config=MockReasoningConfig()),
++        vllm_config=SimpleNamespace(
++            reasoning_config=MockReasoningConfig(), speculative_config=None
++        ),
+         max_num_reqs=4,
+         vocab_size=VOCAB_SIZE,
+         device=DEVICE,
+diff --git a/tests/v1/worker/test_gpu_rejection_sampler_chunking.py b/tests/v1/worker/test_gpu_rejection_sampler_chunking.py
+index 99ad5237f0..6ec14da92d 100644
+--- a/tests/v1/worker/test_gpu_rejection_sampler_chunking.py
++++ b/tests/v1/worker/test_gpu_rejection_sampler_chunking.py
+@@ -14,7 +14,7 @@ from vllm.sampling_params import SamplingParams
+ from vllm.v1.worker.gpu.sample.logprob import LogprobTokenIdsState
+ from vllm.v1.worker.gpu.sample.output import SamplingMaskTensors
+ from vllm.v1.worker.gpu.sample.sampler import Sampler
+-from vllm.v1.worker.gpu.sample.states import NO_LOGPROBS
++from vllm.v1.worker.gpu.sample.states import NO_LOGPROBS, SamplingStates
+ from vllm.v1.worker.gpu.spec_decode.draft_logits import DraftLogitsCache
+ from vllm.v1.worker.gpu.spec_decode.rejection_sampler import (
+     RejectionSampler,
+@@ -418,17 +418,15 @@ def test_replay_on_off_preserves_rejection_sampling_and_rng(monkeypatch):
+     )
+     draft_sampled[:, 1:] = torch.tensor([0, 1, 2], device=device)
+     draft_sampled = draft_sampled.flatten()
++    sampling_states = SamplingStates(num_reqs, vocab_size)
++    for row in range(num_reqs):
++        sampling_states.add_request(row, SamplingParams(temperature=1.0, seed=row))
++    sampling_states.apply_staged_writes()
+     sampler = SimpleNamespace(
+         logprobs_mode="processed_logprobs",
+         return_sampling_mask=False,
+         logprob_token_ids_state=None,
+-        sampling_states=SimpleNamespace(
+-            top_k=SimpleNamespace(np=np.full(num_reqs, vocab_size)),
+-            temperature=SimpleNamespace(gpu=torch.ones(num_reqs, device=device)),
+-            seeds=SimpleNamespace(
+-                gpu=torch.arange(num_reqs, dtype=torch.int64, device=device)
+-            ),
+-        ),
++        sampling_states=sampling_states,
+         use_fp64_gumbel=False,
+         apply_sampling_params=lambda logits, *_: logits,
+         trace_replay_state=None,
+diff --git a/tests/v1/worker/test_gpu_sampler_flags.py b/tests/v1/worker/test_gpu_sampler_flags.py
+index f1ac8e5624..5a724cb23f 100644
+--- a/tests/v1/worker/test_gpu_sampler_flags.py
++++ b/tests/v1/worker/test_gpu_sampler_flags.py
+@@ -14,12 +14,14 @@ pytest.importorskip("triton")
+ if not (current_platform.is_cuda_alike() or current_platform.is_xpu()):
+     pytest.skip("CUDA or XPU required for sampler flag tests", allow_module_level=True)
+ 
++from vllm.config import ModelConfig, ParallelConfig, SpeculativeConfig
+ from vllm.sampling_params import SamplingParams
+ from vllm.v1.worker.gpu.sample.logits_processor import (
+     LogitsContext,
+     LogitsProcessor,
+ )
+ from vllm.v1.worker.gpu.sample.sampler import Sampler
++from vllm.v1.worker.gpu.sample.states import SamplingStates
+ from vllm.v1.worker.gpu.states import RequestState
+ 
+ DEVICE = torch.device(current_platform.device_type)
+@@ -42,7 +44,9 @@ def _make_sampler(custom_logits_processors: Sequence[LogitsProcessor] = ()) -> S
+         device=DEVICE,
+     )
+     return Sampler(
+-        vllm_config=SimpleNamespace(reasoning_config=MockReasoningConfig()),
++        vllm_config=SimpleNamespace(
++            reasoning_config=MockReasoningConfig(), speculative_config=None
++        ),
+         max_num_reqs=4,
+         vocab_size=VOCAB_SIZE,
+         device=DEVICE,
+@@ -51,6 +55,76 @@ def _make_sampler(custom_logits_processors: Sequence[LogitsProcessor] = ()) -> S
+     )
+ 
+ 
++@pytest.mark.parametrize(
++    ("scale", "draft_temperatures", "reused_draft_temperatures"),
++    [
++        (None, (0.0, 1.5), (0.5, 1.5)),
++        (0.0, (0.0, 0.0), (0.0, 0.0)),
++        (0.5, (0.0, 0.75), (0.25, 0.75)),
++        (1.0, (0.0, 1.5), (0.5, 1.5)),
++        (1.5, (0.0, 2.25), (0.75, 2.25)),
++        (0.01, (0.0, 0.015), (0.01, 0.015)),
++        pytest.param(1e-40, (0.0, 0.01), (0.01, 0.01), id="tiny-scale"),
++        pytest.param(5e-324, (0.0, 0.01), (0.01, 0.01), id="subnormal-scale"),
++    ],
++)
++def test_draft_temperature_scale_preserves_target_and_reused_slots(
++    tmp_path, scale, draft_temperatures, reused_draft_temperatures
++):
++    """Scaling changes only draft temperatures, including when a slot is reused."""
++    from transformers import LlamaConfig
++
++    LlamaConfig(
++        architectures=["LlamaForCausalLM"],
++        hidden_size=32,
++        intermediate_size=64,
++        num_hidden_layers=1,
++        num_attention_heads=2,
++        num_key_value_heads=2,
++    ).save_pretrained(tmp_path)
++    target = ModelConfig(
++        model=str(tmp_path),
++        skip_tokenizer_init=True,
++        dtype="float32",
++        max_model_len=128,
++    )
++    spec = SpeculativeConfig(
++        method="draft_model",
++        model=str(tmp_path),
++        num_speculative_tokens=1,
++        target_model_config=target,
++        target_parallel_config=ParallelConfig(),
++        draft_sample_method="probabilistic",
++        draft_temperature_scale=scale,
++    )
++    states = SamplingStates(2, VOCAB_SIZE, spec)
++    effective_scale = 1.0 if scale is None else scale
++    assert (states.draft_temperature is states.temperature) == (effective_scale == 1.0)
++    for index, temperature in enumerate((0.0, 1.5)):
++        states.add_request(index, SamplingParams(temperature=temperature, seed=42))
++    states.apply_staged_writes()
++    torch.testing.assert_close(
++        states.temperature.gpu, torch.tensor([0.0, 1.5], device=DEVICE), rtol=0, atol=0
++    )
++    torch.testing.assert_close(
++        states.draft_temperature.gpu,
++        torch.tensor(draft_temperatures, device=DEVICE),
++        rtol=0,
++        atol=0,
++    )
++    states.add_request(0, SamplingParams(temperature=0.5, seed=42))
++    states.apply_staged_writes()
++    torch.testing.assert_close(
++        states.temperature.gpu, torch.tensor([0.5, 1.5], device=DEVICE), rtol=0, atol=0
++    )
++    torch.testing.assert_close(
++        states.draft_temperature.gpu,
++        torch.tensor(reused_draft_temperatures, device=DEVICE),
++        rtol=0,
++        atol=0,
++    )
++
++
+ @pytest.mark.parametrize(
+     ("sampling_params", "expected", "may_mask"),
+     [
+diff --git a/tests/v1/worker/test_gpu_thinking_budget.py b/tests/v1/worker/test_gpu_thinking_budget.py
+index 901294f89e..83b6788710 100644
+--- a/tests/v1/worker/test_gpu_thinking_budget.py
++++ b/tests/v1/worker/test_gpu_thinking_budget.py
+@@ -202,7 +202,9 @@ def test_v2_greedy_sampling_applies_thinking_budget():
+     """Greedy-only requests must not bypass thinking-budget processing."""
+     req_states = _make_req_states([1, START, 10, 11, 12], prompt_len=1)
+     sampler = Sampler(
+-        vllm_config=SimpleNamespace(reasoning_config=MockReasoningConfig()),
++        vllm_config=SimpleNamespace(
++            reasoning_config=MockReasoningConfig(), speculative_config=None
++        ),
+         max_num_reqs=4,
+         vocab_size=VOCAB_SIZE,
+         device=DEVICE,
+diff --git a/vllm/benchmarks/forward/speculator.py b/vllm/benchmarks/forward/speculator.py
+index bbd45ba48a..e873fab555 100644
+--- a/vllm/benchmarks/forward/speculator.py
++++ b/vllm/benchmarks/forward/speculator.py
+@@ -73,7 +73,7 @@ class DraftBench:
+                 self.num_rejected,
+                 self.last_sampled,
+                 runner.req_states.next_prefill_tokens,
+-                runner.sampler.sampling_states.temperature.gpu,
++                runner.sampler.sampling_states.draft_temperature.gpu,
+                 runner.sampler.sampling_states.seeds.gpu,
+                 dp_sync_state=self.dp_sync_state,
+                 num_speculative_tokens=runner.num_speculative_steps,
+diff --git a/vllm/config/speculative.py b/vllm/config/speculative.py
+index 86ecff04ba..ef8c22d516 100644
+--- a/vllm/config/speculative.py
++++ b/vllm/config/speculative.py
+@@ -125,6 +125,7 @@ DraftSampleMethod = Literal["greedy", "probabilistic"]
+ _QWEN3_OMNI_DSPARK_ARCHITECTURE = "Qwen3OmniDSparkModel"
+ # See `SpeculatorConfig.supported_options`.
+ _METHOD_SPECIFIC_OPTIONS = (
++    "draft_temperature_scale",
+     "dspark_draft_topk",
+     "draft_lm_head_quantization",
+     "index_share_for_mtp_iteration",
+@@ -691,6 +692,18 @@ class SpeculativeConfig:
+     during rejection sampling. This comes at the cost of additional GPU memory
+     usage."""
+ 
++    draft_temperature_scale: float | None = Field(
++        default=None, ge=0, allow_inf_nan=False
++    )
++    """Scale each request's target temperature for draft proposals:
++    `T_draft = draft_temperature_scale * T_target`. Unset preserves existing
++    behavior: greedy drafts use argmax and probabilistic drafts inherit the
++    target temperature. Positive scales require draft_sample_method='probabilistic';
++    zero selects greedy drafting without caching draft logits. Positive resolved
++    draft temperatures have a minimum of 0.01, matching regular temperatures.
++    Only valid for model-based speculators. Target sampling parameters are
++    unchanged."""
++
+     dspark_draft_topk: int | None = Field(default=None, ge=1)
+     """For Qwen3 DSpark drafting, evaluate the Markov projection only for the
+     top-k base-logit candidates. Requires draft tensor parallel size 1."""
+@@ -755,6 +768,7 @@ class SpeculativeConfig:
+             "synthetic_acceptance_length",
+             "enable_adaptive_verification",
+             "draft_sample_method",
++            "draft_temperature_scale",
+             "dspark_draft_topk",
+             "xpress_topc",
+             "fly_window_size",
+@@ -1470,6 +1484,22 @@ class SpeculativeConfig:
+         return None
+ 
+     def __post_init__(self):
++        if self.draft_temperature_scale == 0.0:
++            if self.draft_sample_method == "probabilistic":
++                logger.info(
++                    "draft_temperature_scale=0 selects greedy drafting; "
++                    "overriding draft_sample_method='probabilistic'."
++                )
++            self.draft_sample_method = "greedy"
++        elif (
++            self.draft_temperature_scale is not None
++            and self.draft_sample_method != "probabilistic"
++        ):
++            raise ValueError(
++                "A positive draft_temperature_scale requires "
++                "draft_sample_method='probabilistic'."
++            )
++
+         # Note: "method" is a new parameter that helps to extend the
+         # configuration of non-model-based proposers, and the "model" parameter
+         # will be used to set the draft model, eagle head, or additional weight
+diff --git a/vllm/v1/worker/gpu/model_runner.py b/vllm/v1/worker/gpu/model_runner.py
+index 7f560c6b74..88b83840f6 100644
+--- a/vllm/v1/worker/gpu/model_runner.py
++++ b/vllm/v1/worker/gpu/model_runner.py
+@@ -1044,7 +1044,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
+                     ),
+                     last_sampled=self.req_states.last_sampled_tokens,
+                     next_prefill_tokens=self.req_states.next_prefill_tokens,
+-                    temperature=self.sampler.sampling_states.temperature.gpu,
++                    temperature=self.sampler.sampling_states.draft_temperature.gpu,
+                     seeds=self.sampler.sampling_states.seeds.gpu,
+                     dp_sync_state=dp_sync_state,
+                     dummy_run=True,
+@@ -2453,7 +2453,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
+                     num_rejected,
+                     self.req_states.last_sampled_tokens,
+                     self.req_states.next_prefill_tokens,
+-                    self.sampler.sampling_states.temperature.gpu,
++                    self.sampler.sampling_states.draft_temperature.gpu,
+                     self.sampler.sampling_states.seeds.gpu,
+                     num_speculative_tokens=num_spec_tokens,
+                     dp_sync_state=dp_sync_state,
+diff --git a/vllm/v1/worker/gpu/sample/sampler.py b/vllm/v1/worker/gpu/sample/sampler.py
+index 853e3ff849..4b3ebdf1a1 100644
+--- a/vllm/v1/worker/gpu/sample/sampler.py
++++ b/vllm/v1/worker/gpu/sample/sampler.py
+@@ -59,7 +59,9 @@ class Sampler:
+         self.use_fp64_gumbel = use_fp64_gumbel
+ 
+         self.req_states = req_states
+-        self.sampling_states = SamplingStates(max_num_reqs, vocab_size)
++        self.sampling_states = SamplingStates(
++            max_num_reqs, vocab_size, vllm_config.speculative_config
++        )
+ 
+         lp_req_state = LogitsProcRequestState.from_request_state(req_states)
+         self.penalties_state = PenaltiesState(vllm_config, lp_req_state)
+diff --git a/vllm/v1/worker/gpu/sample/states.py b/vllm/v1/worker/gpu/sample/states.py
+index 0027e88669..1fac584379 100644
+--- a/vllm/v1/worker/gpu/sample/states.py
++++ b/vllm/v1/worker/gpu/sample/states.py
+@@ -1,25 +1,44 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
++from typing import TYPE_CHECKING
++
+ import numpy as np
+ import torch
+ 
+-from vllm.sampling_params import SamplingParams
++from vllm.sampling_params import _MAX_TEMP, SamplingParams
+ from vllm.v1.sample.ops.topk_topp_sampler import apply_top_k_top_p
+ from vllm.v1.worker.gpu.buffer_utils import UvaBackedTensor
+ from vllm.v1.worker.gpu.sample.gumbel import apply_temperature
+ from vllm.v1.worker.gpu.sample.min_p import apply_min_p
+ 
++if TYPE_CHECKING:
++    from vllm.config import SpeculativeConfig
++
+ NO_LOGPROBS = -1
+ _NP_INT64_MIN = np.iinfo(np.int64).min
+ _NP_INT64_MAX = np.iinfo(np.int64).max
+ 
+ 
+ class SamplingStates:
+-    def __init__(self, max_num_reqs: int, vocab_size: int):
++    def __init__(
++        self,
++        max_num_reqs: int,
++        vocab_size: int,
++        speculative_config: "SpeculativeConfig | None" = None,
++    ):
+         self.max_num_reqs = max_num_reqs
+         self.vocab_size = vocab_size
+ 
+         self.temperature = UvaBackedTensor(max_num_reqs, dtype=torch.float32)
++        self.draft_temperature_scale = 1.0
++        if (
++            speculative_config is not None
++            and speculative_config.draft_temperature_scale is not None
++        ):
++            self.draft_temperature_scale = speculative_config.draft_temperature_scale
++        self.draft_temperature = self.temperature
++        if self.draft_temperature_scale != 1.0:
++            self.draft_temperature = UvaBackedTensor(max_num_reqs, dtype=torch.float32)
+         self.top_k = UvaBackedTensor(max_num_reqs, dtype=torch.int32)
+         self.top_p = UvaBackedTensor(max_num_reqs, dtype=torch.float32)
+         self.min_p = UvaBackedTensor(max_num_reqs, dtype=torch.float32)
+@@ -45,6 +64,12 @@ class SamplingStates:
+         min_p = sampling_params.min_p
+ 
+         self.temperature.np[req_idx] = temperature
++        if self.draft_temperature is not self.temperature:
++            self.draft_temperature.np[req_idx] = (
++                max(temperature * self.draft_temperature_scale, _MAX_TEMP)
++                if temperature != 0.0 and self.draft_temperature_scale != 0.0
++                else 0.0
++            )
+         self.top_p.np[req_idx] = top_p
+         if top_k <= 0 or top_k > self.vocab_size:
+             top_k = self.vocab_size
+@@ -73,6 +98,8 @@ class SamplingStates:
+ 
+     def apply_staged_writes(self) -> None:
+         self.temperature.copy_to_uva()
++        if self.draft_temperature is not self.temperature:
++            self.draft_temperature.copy_to_uva()
+         self.top_p.copy_to_uva()
+         self.top_k.copy_to_uva()
+         self.min_p.copy_to_uva()
+diff --git a/vllm/v1/worker/gpu/spec_decode/dflash/speculator.py b/vllm/v1/worker/gpu/spec_decode/dflash/speculator.py
+index fc3f42ebca..525e7b5daf 100644
+--- a/vllm/v1/worker/gpu/spec_decode/dflash/speculator.py
++++ b/vllm/v1/worker/gpu/spec_decode/dflash/speculator.py
+@@ -982,9 +982,10 @@ def _prepare_dflash_inputs_kernel(
+             tl.minimum(last_valid_pos + 1 + num_query_per_req, max_model_len),
+         )
+         # Copy sampling state.
++        draft_temp = tl.load(temperature_ptr + req_state_idx)
+         tl.store(
+             out_temperature_ptr + req_state_idx,
+-            tl.load(temperature_ptr + req_state_idx),
++            draft_temp,
+         )
+         tl.store(out_seeds_ptr + req_state_idx, tl.load(seeds_ptr + req_state_idx))
+ 
+diff --git a/vllm/v1/worker/gpu/spec_decode/dspark/config.py b/vllm/v1/worker/gpu/spec_decode/dspark/config.py
+index 946a49f3f0..716582d152 100644
+--- a/vllm/v1/worker/gpu/spec_decode/dspark/config.py
++++ b/vllm/v1/worker/gpu/spec_decode/dspark/config.py
+@@ -32,7 +32,10 @@ class DSparkSpeculatorConfig(DFlashSpeculatorConfig):
+     speculator_class = (
+         "vllm.v1.worker.gpu.spec_decode.dspark.speculator.DSparkSpeculator"
+     )
+-    supported_options = frozenset({"dspark_draft_topk", "draft_lm_head_quantization"})
++    supported_options = DFlashSpeculatorConfig.supported_options | {
++        "dspark_draft_topk",
++        "draft_lm_head_quantization",
++    }
+     uses_separate_workspace_lane = True
+     # DSpark predicts acceptance with its own confidence head.
+     adaptive_verification_uses_draft_logits = False
+diff --git a/vllm/v1/worker/gpu/spec_decode/eagle/config.py b/vllm/v1/worker/gpu/spec_decode/eagle/config.py
+index fe4296c6b1..03baf8007a 100644
+--- a/vllm/v1/worker/gpu/spec_decode/eagle/config.py
++++ b/vllm/v1/worker/gpu/spec_decode/eagle/config.py
+@@ -34,7 +34,9 @@ def check_draft_lm_head_quantization(spec: SpeculativeConfig) -> None:
+ class EagleSpeculatorConfig(DraftModelSpeculatorConfig):
+     base_method = "eagle"
+     speculator_class = "vllm.v1.worker.gpu.spec_decode.eagle.speculator.EagleSpeculator"
+-    supported_options = frozenset({"draft_lm_head_quantization"})
++    supported_options = DraftModelSpeculatorConfig.supported_options | {
++        "draft_lm_head_quantization"
++    }
+     uses_target_hidden_states = True
+     one_token_draft_decodes = True
+     supports_watermarking = True
+diff --git a/vllm/v1/worker/gpu/spec_decode/rejection_sampler.py b/vllm/v1/worker/gpu/spec_decode/rejection_sampler.py
+index 0fddc253d9..bfdc9dcf52 100644
+--- a/vllm/v1/worker/gpu/spec_decode/rejection_sampler.py
++++ b/vllm/v1/worker/gpu/spec_decode/rejection_sampler.py
+@@ -301,6 +301,7 @@ class RejectionSampler:
+             self.sampler.sampling_states.seeds.gpu,
+             self.num_speculative_steps,
+             self.synthetic_conditional_rates,
++            draft_temperature=self.sampler.sampling_states.draft_temperature.gpu,
+             use_fp64=self.sampler.use_fp64_gumbel,
+             use_block_verification=self.use_block_verification,
+             fly_window_size=self.fly_window_size,
+diff --git a/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py b/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py
+index e1b2461575..8150f13392 100644
+--- a/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py
++++ b/vllm/v1/worker/gpu/spec_decode/rejection_sampler_utils.py
+@@ -132,7 +132,7 @@ def _compute_global_logprobs_and_logsumexp(
+     logit_idx,
+     req_state_idx,
+     draft_step,
+-    temp,
++    draft_temp,
+     # [num_logits, V]
+     target_logits_ptr,
+     target_logits_stride,
+@@ -185,7 +185,7 @@ def _compute_global_logprobs_and_logsumexp(
+                 mask=mask & (token < draft_vocab_size),
+                 other=float("-inf"),
+             ).to(tl.float32)
+-            / temp
++            / draft_temp
+         )
+         draft_lse = _compute_global_logsumexp(
+             draft_local_max_ptr,
+@@ -251,6 +251,7 @@ def _compute_local_logits_stats_kernel(
+     num_logits,
+     BLOCK_SIZE: tl.constexpr,
+     HAS_DRAFT_LOGITS: tl.constexpr,
++    draft_temp_ptr,
+ ):
+     logit_idx = tl.program_id(0).to(tl.int64)
+ 
+@@ -261,6 +262,7 @@ def _compute_local_logits_stats_kernel(
+     draft_step_idx = tl.load(expanded_local_pos_ptr + logit_idx)
+     req_state_idx = tl.load(expanded_idx_mapping_ptr + logit_idx).to(tl.int64)
+     temp = tl.load(temp_ptr + req_state_idx).to(tl.float32)
++    draft_temp = tl.load(draft_temp_ptr + req_state_idx).to(tl.float32)
+ 
+     block_idx = tl.program_id(1)
+     block_offsets = block_idx * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+@@ -319,7 +321,7 @@ def _compute_local_logits_stats_kernel(
+                     mask=draft_mask,
+                     other=float("-inf"),
+                 ).to(tl.float32)
+-                / temp
++                / draft_temp
+             )
+             draft_max, draft_sumexp = _compute_max_and_sumexp(draft_logits)
+             tl.store(
+@@ -370,6 +372,7 @@ def _compute_cumulative_log_p_kernel(
+     vocab_num_blocks,
+     PADDED_VOCAB_NUM_BLOCKS: tl.constexpr,
+     HAS_DRAFT_LOGITS: tl.constexpr,
++    draft_temp_ptr,
+ ):
+     req_idx = tl.program_id(0)
+     req_state_idx = tl.load(idx_mapping_ptr + req_idx).to(tl.int64)
+@@ -377,6 +380,7 @@ def _compute_cumulative_log_p_kernel(
+     end_idx = tl.load(cu_num_logits_ptr + req_idx + 1)
+     num_draft_tokens = end_idx - start_idx - 1
+     temp = tl.load(temp_ptr + req_state_idx).to(tl.float32)
++    draft_temp = tl.load(draft_temp_ptr + req_state_idx).to(tl.float32)
+     if temp == 0.0:
+         return
+ 
+@@ -394,7 +398,7 @@ def _compute_cumulative_log_p_kernel(
+                     logit_idx,
+                     req_state_idx,
+                     step,
+-                    temp,
++                    draft_temp,
+                     target_logits_ptr,
+                     target_logits_stride,
+                     target_local_max_ptr,
+@@ -460,6 +464,7 @@ def _compute_local_residual_mass_kernel(
+     vocab_num_blocks,
+     BLOCK_SIZE: tl.constexpr,
+     PADDED_VOCAB_NUM_BLOCKS: tl.constexpr,
++    draft_temp_ptr,
+ ):
+     logit_idx = tl.program_id(0).to(tl.int64)
+     # Adaptive verification can end before num_speculative_steps.
+@@ -481,6 +486,7 @@ def _compute_local_residual_mass_kernel(
+     temp = tl.load(temp_ptr + req_state_idx).to(tl.float32)
+     if temp == 0.0:
+         return
++    draft_temp = tl.load(draft_temp_ptr + req_state_idx).to(tl.float32)
+ 
+     block_idx = tl.program_id(1)
+     block_offsets = block_idx * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
+@@ -491,7 +497,7 @@ def _compute_local_residual_mass_kernel(
+         logit_idx,
+         req_state_idx,
+         draft_step_idx,
+-        temp,
++        draft_temp,
+         target_logits_ptr,
+         target_logits_stride,
+         target_local_max_ptr,
+@@ -586,6 +592,7 @@ def _rejection_kernel(
+     SYNTHETIC_MODE: tl.constexpr,
+     USE_BLOCK_VERIFICATION: tl.constexpr,
+     FLY_WINDOW_SIZE: tl.constexpr,
++    draft_temp_ptr,
+ ):
+     req_idx = tl.program_id(0)
+     req_state_idx = tl.load(idx_mapping_ptr + req_idx).to(tl.int64)
+@@ -594,6 +601,7 @@ def _rejection_kernel(
+     num_draft_tokens = end_idx - start_idx - 1
+     seed = tl.load(seed_ptr + req_state_idx)
+     temp = tl.load(temp_ptr + req_state_idx).to(tl.float32)
++    draft_temp = tl.load(draft_temp_ptr + req_state_idx).to(tl.float32)
+     is_greedy = temp == 0.0
+ 
+     accepted_length = tl.zeros((), tl.int64)
+@@ -692,7 +700,7 @@ def _rejection_kernel(
+                         logit_idx,
+                         req_state_idx,
+                         i,
+-                        temp,
++                        draft_temp,
+                         target_logits_ptr,
+                         target_logits_stride,
+                         target_local_max_ptr,
+@@ -886,6 +894,7 @@ def _resample_kernel(
+     WATERMARK: tl.constexpr,
+     DEDUPLICATE_CONTEXTS: tl.constexpr,
+     SKIP_MASKED_BLOCKS: tl.constexpr,
++    draft_temp_ptr,
+ ):
+     req_idx = tl.program_id(0)
+     resample_idx = tl.load(rejected_step_ptr + req_idx)
+@@ -895,6 +904,7 @@ def _resample_kernel(
+     req_state_idx = tl.load(expanded_idx_mapping_ptr + resample_token_idx).to(tl.int64)
+ 
+     temp = tl.load(temp_ptr + req_state_idx).to(tl.float32)
++    draft_temp = tl.load(draft_temp_ptr + req_state_idx).to(tl.float32)
+     is_bonus = resample_token_idx == end_idx - 1
+     if temp == 0.0 and not is_bonus:
+         # Greedy + non-bonus token. No resampling needed because
+@@ -971,7 +981,7 @@ def _resample_kernel(
+                 mask=draft_mask,
+                 other=float("-inf"),
+             ).to(tl.float32)
+-            / temp
++            / draft_temp
+         )
+         target_lse = tl.load(target_rejected_logsumexp_ptr + req_idx)
+         draft_lse = tl.load(draft_rejected_logsumexp_ptr + req_idx)
+@@ -1169,8 +1179,12 @@ def rejection_sample(
+     fly_entropy_threshold: float = 0.3,
+     fly_entropy_top_k: int = 3,
+     skip_masked_vocab_blocks: bool = False,
++    draft_temperature: torch.Tensor | None = None,
+ ) -> tuple[torch.Tensor, torch.Tensor]:
+     assert target_logits.ndim == 2 and target_logits.stride(-1) == 1
++    if draft_temperature is None:
++        draft_temperature = temperature
++    assert draft_temperature.shape == temperature.shape
+     draft_logits = None
+     draft_logits_row_mapping = None
+     if draft_logits_cache is not None:
+@@ -1277,6 +1291,7 @@ def rejection_sample(
+         num_logits,
+         BLOCK_SIZE=VOCAB_BLOCK_SIZE,
+         HAS_DRAFT_LOGITS=has_draft_logits,
++        draft_temp_ptr=draft_temperature,
+     )
+ 
+     # Precompute the running joint ratio and residual mass for block
+@@ -1314,6 +1329,7 @@ def rejection_sample(
+             vocab_num_blocks,
+             PADDED_VOCAB_NUM_BLOCKS=padded_vocab_num_blocks,
+             HAS_DRAFT_LOGITS=has_draft_logits,
++            draft_temp_ptr=draft_temperature,
+             num_warps=1,
+         )
+ 
+@@ -1353,6 +1369,7 @@ def rejection_sample(
+                 vocab_num_blocks,
+                 BLOCK_SIZE=VOCAB_BLOCK_SIZE,
+                 PADDED_VOCAB_NUM_BLOCKS=padded_vocab_num_blocks,
++                draft_temp_ptr=draft_temperature,
+             )
+         else:
+             local_residual_mass = None
+@@ -1410,6 +1427,7 @@ def rejection_sample(
+         USE_BLOCK_VERIFICATION=use_block_verification,
+         FLY_WINDOW_SIZE=fly_window_size,
+         num_warps=1,
++        draft_temp_ptr=draft_temperature,
+     )
+ 
+     # Resample the rejected/bonus tokens.
+@@ -1461,6 +1479,7 @@ def rejection_sample(
+         WATERMARK=watermark,
+         DEDUPLICATE_CONTEXTS=watermarking_skip_mask is not None,
+         SKIP_MASKED_BLOCKS=skip_masked_vocab_blocks,
++        draft_temp_ptr=draft_temperature,
+     )
+ 
+     # Insert the resampled tokens into the output sampled.
+diff --git a/vllm/v1/worker/gpu/spec_decode/speculator_config.py b/vllm/v1/worker/gpu/spec_decode/speculator_config.py
+index d4ea04a0e0..c7f8ef6661 100644
+--- a/vllm/v1/worker/gpu/spec_decode/speculator_config.py
++++ b/vllm/v1/worker/gpu/spec_decode/speculator_config.py
+@@ -188,6 +188,8 @@ class SpeculatorConfig:
+ class DraftModelSpeculatorConfig(SpeculatorConfig):
+     """A speculator whose draft model is loaded from the `model` checkpoint."""
+ 
++    supported_options = frozenset({"draft_temperature_scale"})
++
+     # The draft model takes the target's positions, so its
+     # max_position_embeddings is raised to the target's max_model_len where its
+     # RoPE type allows.

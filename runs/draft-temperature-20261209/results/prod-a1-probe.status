@@ -1,0 +1,4 @@
+2026-12-10T07:26:47Z PROBE start: vllm-jump-test:f8d35134 started 2026-12-10T06:22:54.696283569Z restarts 0; yml sha16 11f6a319fd5d738a
+2026-12-10T07:37:11Z step probe-n1: rc=0 in 624 s; N=1 TOTAL: acceptance 57.3% tok/step 3.29 per-req mean 211.2 tok/s; lanes with foreign traffic 0; errors 0|N=1 TOTAL: acceptance 57.6% tok/step 3.30 per-req mean 211.1 tok/s; lanes with foreign traffic 0; errors 0|
+2026-12-10T07:38:38Z step probe-n8: rc=0 in 87 s; N=8 TOTAL: acceptance 58.0% tok/step 3.32 per-req mean 142.4 tok/s; lanes with foreign traffic 0; errors 0|
+2026-12-10T07:38:38Z PROBE DONE; HTTP 200, restarts 0

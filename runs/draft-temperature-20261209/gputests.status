@@ -1,0 +1,10 @@
+2026-12-09T13:56:08Z DTS GPUTESTS start: GPU 1, image vllm-jump-test:f8d35134, one container at a time; PLE resident=47.68/47.68GiB (100.0%)
+2026-12-09T13:57:53Z prod test_rejection_sampler_utils: [W1209 13:57:17.598763731 CUDACachingAllocator.cpp:3934] memory allocation failed with OOM on device 0 while trying to allocate 8053063680 bytes (free: 3064463360, total: 85145354240).|29 failed, 90 passed, 438 warnings in 84.85s (0:01:24)|
+2026-12-09T13:59:46Z cand test_rejection_sampler_utils: [W1209 13:59:10.356820381 CUDACachingAllocator.cpp:3934] memory allocation failed with OOM on device 0 while trying to allocate 8053063680 bytes (free: 3064463360, total: 85145354240).|29 failed, 102 passed, 473 warnings in 90.03s (0:01:30)|
+2026-12-09T14:00:16Z prod test_dflash_prepare_inputs: cuda True NVIDIA CMP 170HX (8, 0)|7 passed in 7.25s|
+2026-12-09T14:00:46Z cand test_dflash_prepare_inputs: cuda True NVIDIA CMP 170HX (8, 0)|9 passed in 7.80s|
+2026-12-09T14:00:53Z PLE after the GPU tests resident=47.68/47.68GiB (100.0%)
+== test_rejection_sampler_utils: failing ids on production 29, on the candidate 29; only on the candidate 0; fixed by it 0
+== test_dflash_prepare_inputs: failing ids on production 0, on the candidate 0; only on the candidate 0; fixed by it 0
+TOTAL failing ids only on the candidate: 0; logs without a summary line: 0
+2026-12-09T14:00:53Z DTS GPUTESTS DONE: no failing test id only on the candidate

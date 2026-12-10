@@ -186,6 +186,11 @@ preconditions() {
   [ -f "$PLE" ] || stop "no PLE holder status at $PLE (ple-lock.service)"
   [ "$(health)" = 200 ] || stop "production does not answer /health with 200"
   [ "$(code)" = 200 ] || stop "production does not answer /v1/models with 200"
+  # an nftables flush takes docker's chains away, and then no container gets
+  # its rules (2026-12-09: 9 min 20 s with production down): the suite
+  # containers would die at their start
+  iptables -t nat -S DOCKER > /dev/null 2>&1 \
+    || stop "docker has no DOCKER chain in the nat table (an nftables flush): its containers cannot start - restart docker in CT 101 first"
   [ "$(serving_image)" = "$PROD_IMAGE" ] || stop "the serving container is on $(serving_image), not on $PROD_IMAGE"
   [ "$(sha16 "$LAUNCH")" = "$PROD_LAUNCH_SHA16" ] || stop "the production launcher is not the expected one ($(sha16 "$LAUNCH"))"
   [ "$(sha16 "$YML")" = "$PROD_YML_SHA16" ] || stop "the production yml is not the expected one ($(sha16 "$YML"))"

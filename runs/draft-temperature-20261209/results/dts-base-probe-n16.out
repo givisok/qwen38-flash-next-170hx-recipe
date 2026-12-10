@@ -1,0 +1,8 @@
+pass 1 N=16 code       ok 32/32 tokens   9526 acceptance  77.2% per pos 0.91 0.82 0.73 0.64 tok/step 4.09 ms/step   0.0 per-req  112.6 tok/s aggregate  1196.7 tok/s finish {'stop': 18, 'length': 14} foreign 0/+0
+pass 1 N=16 prose-en   ok 16/16 tokens   6400 acceptance  44.2% per pos 0.72 0.50 0.33 0.22 tok/step 2.76 ms/step   0.0 per-req   69.7 tok/s aggregate   974.7 tok/s finish {'length': 16} foreign 0/+0
+pass 1 N=16 prose-ru   ok 16/16 tokens   6400 acceptance  39.0% per pos 0.68 0.44 0.27 0.16 tok/step 2.56 ms/step   0.0 per-req   70.0 tok/s aggregate   900.6 tok/s finish {'length': 16} foreign 0/+0
+pass 1 N=16 reason     ok 16/16 tokens   6081 acceptance  48.7% per pos 0.72 0.54 0.39 0.30 tok/step 2.94 ms/step   0.0 per-req   78.4 tok/s aggregate   801.8 tok/s finish {'stop': 9, 'length': 7} foreign 0/+0
+pass 1 N=16 agent      ok 16/16 tokens   2242 acceptance  55.7% per pos 0.77 0.57 0.48 0.41 tok/step 3.22 ms/step   0.0 per-req  112.5 tok/s aggregate   486.5 tok/s finish {'tool_calls': 16} foreign 0/+0
+pass 1 N=16 structured ok 4/4 tokens   1600 acceptance 100.0% per pos 1.00 1.00 1.00 1.00 tok/step 5.00 ms/step   0.0 per-req  254.1 tok/s aggregate   929.8 tok/s finish {'length': 4} foreign 0/+0
+pass 1 N=16 TOTAL: acceptance 53.9% tok/step 3.15 per-req mean 116.2 tok/s; lanes with foreign traffic 0; errors 0
+wrote /root/qwen38fn/runs/nd/dts/dts-base-probe-n16.json

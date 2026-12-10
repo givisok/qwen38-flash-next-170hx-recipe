@@ -1,0 +1,8 @@
+pass 1 N=1 code       ok 32/32 tokens  10292 acceptance  75.8% per pos 0.90 0.80 0.71 0.62 tok/step 4.03 ms/step  17.3 per-req  239.4 tok/s aggregate   239.4 tok/s finish {'stop': 14, 'length': 18} foreign 0/+0
+pass 1 N=1 prose-en   ok 16/16 tokens   6400 acceptance  45.1% per pos 0.73 0.51 0.34 0.22 tok/step 2.80 ms/step  17.3 per-req  162.7 tok/s aggregate   162.7 tok/s finish {'length': 16} foreign 0/+0
+pass 1 N=1 prose-ru   ok 16/16 tokens   6400 acceptance  41.2% per pos 0.72 0.47 0.29 0.18 tok/step 2.65 ms/step  17.0 per-req  159.9 tok/s aggregate   159.9 tok/s finish {'length': 16} foreign 0/+0
+pass 1 N=1 reason     ok 16/16 tokens   6217 acceptance  49.1% per pos 0.73 0.54 0.40 0.29 tok/step 2.96 ms/step  17.4 per-req  180.5 tok/s aggregate   180.5 tok/s finish {'stop': 8, 'length': 8} foreign 0/+0
+pass 1 N=1 agent      ok 16/16 tokens   2977 acceptance  53.5% per pos 0.76 0.57 0.45 0.37 tok/step 3.13 ms/step  17.3 per-req  231.0 tok/s aggregate   231.0 tok/s finish {'tool_calls': 15, 'length': 1} foreign 0/+0
+pass 1 N=1 structured ok 4/4 tokens   1600 acceptance 100.0% per pos 1.00 1.00 1.00 1.00 tok/step 5.00 ms/step  17.5 per-req  286.3 tok/s aggregate   286.3 tok/s finish {'length': 4} foreign 0/+0
+pass 1 N=1 TOTAL: acceptance 54.8% tok/step 3.19 per-req mean 210.0 tok/s; lanes with foreign traffic 0; errors 0
+wrote /root/qwen38fn/runs/nd/dts/dts-s02-probe-n1.json

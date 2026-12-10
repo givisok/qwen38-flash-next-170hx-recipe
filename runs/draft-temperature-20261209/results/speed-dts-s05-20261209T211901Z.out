@@ -1,0 +1,37 @@
+== 2026-12-09T21:19:01Z stack: vllm-jump-test:f8d35134 started 2026-12-09T21:10:59.931502781Z tree a2184930ac
+== at start: vllm:request_success_total{engine="0",finished_reason="error",model_name="qwen3.8"}=0  vllm:num_requests_waiting{engine="0",model_name="qwen3.8"}=0  vllm:num_requests_running{engine="0",model_name="qwen3.8"}=0  vllm:request_success_total{engine="0",finished_reason="length",model_name="qwen3.8"}=20  vllm:request_success_total{engine="0",finished_reason="repetition",model_name="qwen3.8"}=0  vllm:request_success_total{engine="0",finished_reason="abort",model_name="qwen3.8"}=0  vllm:request_success_total{engine="0",finished_reason="stop",model_name="qwen3.8"}=4  
+== battery: std_battery
+=== 1. SOLO TG (code battery, temp 0, 400 tok, x2 rounds) ===
+  py: [169.8, 172.7] median 171.2 tok/s (decode-only)
+  rust: [222.8, 224.2] median 223.5 tok/s (decode-only)
+  edit: [228.5, 229.9] median 229.2 tok/s (decode-only)
+  sql: [375.4, 354.3] median 364.8 tok/s (decode-only)
+  battery acceptance: 64.6% | emitted/step 3.59
+=== 2. N=6 AGGREGATE (6 concurrent code tasks, 400 tok) ===
+  wall 3.7s | aggregate 656 tok/s | acceptance 62.6% | emitted/step 3.50
+=== 3. COLD PREFILL 32k (x2, unique nonce each) ===
+  run0: TTFT 3.17s | ~prefill 10.09k tok/s (approx tokens/TTFT)
+  run1: TTFT 3.13s | ~prefill 10.23k tok/s (approx tokens/TTFT)
+=== 4. NEEDLE at 64k ===
+  secret=1167 | found=True | answer head: '<think>\nThe user is asking me to recall the secret access code for the north gat'
+=== 5. GREEDY x2 byte-identity ===
+  byte-identical: True (len 1288 vs 1288)
+== battery: sd_bench 1 4
+== code ==
+  N=1: per-req median 244.9 tok/s | aggregate 244.9 tok/s | TTFT 118 ms | passes 3/3
+  N=4: per-req median 175.1 tok/s | aggregate 510.0 tok/s | TTFT 203 ms | passes 3/3
+== prose ==
+  N=1: per-req median 183.4 tok/s | aggregate 183.4 tok/s | TTFT 116 ms | passes 3/3
+  N=4: per-req median 155.3 tok/s | aggregate 580.5 tok/s | TTFT 254 ms | passes 3/3
+== structured ==
+  N=1: per-req median 284.1 tok/s | aggregate 284.1 tok/s | TTFT 119 ms | passes 3/3
+  N=4: per-req median 245.9 tok/s | aggregate 928.6 tok/s | TTFT 147 ms | passes 3/3
+== battery: sd_bench 8
+== code ==
+  N=8: per-req median 164.0 tok/s | aggregate 979.0 tok/s | TTFT 246 ms | passes 3/3
+== prose ==
+  N=8: per-req median 110.7 tok/s | aggregate 846.9 tok/s | TTFT 246 ms | passes 3/3
+== structured ==
+  N=8: per-req median 183.0 tok/s | aggregate 1391.2 tok/s | TTFT 258 ms | passes 3/3
+== at end: vllm:request_success_total{engine="0",finished_reason="error",model_name="qwen3.8"}=0  vllm:num_requests_waiting{engine="0",model_name="qwen3.8"}=0  vllm:num_requests_running{engine="0",model_name="qwen3.8"}=0  vllm:request_success_total{engine="0",finished_reason="length",model_name="qwen3.8"}=163  vllm:request_success_total{engine="0",finished_reason="repetition",model_name="qwen3.8"}=0  vllm:request_success_total{engine="0",finished_reason="abort",model_name="qwen3.8"}=0  vllm:request_success_total{engine="0",finished_reason="stop",model_name="qwen3.8"}=24  
+over 2026-12-09T21:21:44Z

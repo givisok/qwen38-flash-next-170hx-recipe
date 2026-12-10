@@ -1,0 +1,268 @@
+# switch-to.sh hardened on 2026-12-10 (offers 33 and 34, on the user's «Делай
+# как считаешь нужным» of 07:50 MSK), after the three ways it helped make a
+# mess on 2026-12-09: two switches fought for the one container name while I
+# ran a switch of my own beside the trial's, the EXIT trap of a switch that
+# was dying with the host's shutdown tried to launch the old stack over the
+# daemon's own death, and a switch went ahead with docker's nat chain
+# flushed - production was down 9 min 20 s for that one
+# (23:22:18-23:31:38 MSK). The new script (sha16 bee5afe29f99900e) is on the
+# rig at runs/jump-next/scripts/switch-to.sh since 08:20 MSK, the old one
+# beside it as switch-to.v1.sh; its checks ran live on production without
+# stopping anything (PREFLIGHT ok, PREFLIGHT ONLY), and its first real
+# switch was the A1 rollout of offer 26 (09:22:53-09:26:27 MSK, SWITCHED
+# in 214 s), section 5.
+#
+# SUMMARY
+# 1. One switch at a time. The run holds runs/jump-next/switch.lock with
+#    flock; a second one exits 3 with "another switch runs" before it writes
+#    a word. The launcher and the PLE warm do not inherit the lock.
+# 2. Without docker's DOCKER chain in the nat table the switch is ABORT
+#    before anything is stopped, while the serving container still serves.
+#    The trial driver and upstream-prep.sh refuse on it too.
+# 3. A TERM or HUP ends the switch through the EXIT trap, as a kill always
+#    did - and STOPPED is set before the stop, so a signal that lands while
+#    the serving container is being stopped still brings the fallback back
+#    (the old order left the rig stopped; after a reboot it would have
+#    stayed down, an explicitly stopped container is not restarted).
+# 4. During a system shutdown the trap removes nothing and launches
+#    nothing: a container this switch had stopped is started again, so that
+#    it comes back after the boot, and the last line says SIGNALED.
+# 5. The trap and the fallback remove two containers only: the one that
+#    served before the switch and the one the switch launched. Another's
+#    container is left alone and waited for, and a 200 from it is not
+#    reported as SWITCHED.
+# 6. tests/switch-to-mock-test.sh runs the script on a mock rig - docker, curl,
+#    iptables, systemctl and sleep are stubs - through 19 such paths, 81
+#    checks: 81 ok on the workstation and on the rig. The old script with
+#    only the two test knobs added fails 33 of them, in exactly the paths
+#    above. The suite also found three defects in my own drafts before
+#    anything reached the rig (section 3).
+# 7. nftables.service is disabled in CT 101 (07:58 MSK) and the CT was
+#    rebooted for its pending upgrade (08:03:16-08:07 MSK): the service
+#    loaded only Debian's empty skeleton, and its stop is `nft flush
+#    ruleset`, which took docker's chains away on 2026-12-09.
+#
+# Timeline (MSK): 2026-12-10 07:50 the user's go-ahead read (07:54 by the
+# clock); 07:55 the rig read: production on its boot of 01:12:39, HTTP 200,
+# quiet, the nat chain present, nftables.service enabled, reboot-required;
+# 07:58 nftables.service disabled; 08:03:16 the CT rebooted (pct reboot),
+# the container started again 08:03:26, HTTP 200 at 08:07:16, five nft
+# tables, the flag gone; 08:07-08:19 the script rewritten and the mock
+# suite built (three rounds: 65/74, 79/80, 81/81); 08:20 installed on the
+# rig, the suite run there (81/81, bash 5.2.21), the live PREFLIGHT ONLY
+# check; 08:20:25 the A1 rollout prepared (section 5); 08:24 the baseline
+# chain of the rollout started.
+
+## 1. What changed in the script
+
+- The lock. `exec 9> "$LOCK"; flock -n 9` right after the run directory
+  exists, before the status file is named: a refused instance prints one
+  line to stderr and exits 3. The launcher runs as `( … ) 9>&-` and the
+  warm as `timeout … 9>&-`, so nothing a switch starts keeps the lock once
+  the switch is gone.
+- The nat check, in the preflight after the tree checks and before the
+  "PREFLIGHT ok" line: `iptables -t nat -S DOCKER` must succeed. On failure:
+  "ABORT: docker cannot publish a port: no DOCKER chain in the nat table (an
+  nftables flush takes it away) - restart docker in CT 101 first; the
+  serving container is not touched". A restart of docker belongs between
+  two serving periods, never inside a switch: with the chain missing the
+  launch fails after the stop, and on 2026-12-09 so did both fallbacks.
+- `STOPPED=1` before `docker stop` instead of after it: from the moment the
+  switch is about to stop production, the rig is the switch's to bring back.
+- `PREV_ID` read before the stop and `LAUNCHED_ID` read when the launcher
+  has returned; `drop_ours` removes the container with the name only when
+  its id is one of the two, and says so otherwise. A launch that died at
+  the port leaves its container in "created": it holds the name, and it is
+  this switch's (the id is read from docker, not from the launcher's
+  output).
+- Signals: `trap 'on_signal TERM' TERM` and the same for HUP; `on_signal`
+  sets the flag and exits 143, and the EXIT trap does the rest. `shutting_down`
+  reads `/run/systemd/shutdown/scheduled` and the unit column of `systemctl
+  list-jobs` (shutdown, reboot, halt, poweroff, kexec). In that state the
+  trap starts a container it had stopped (when nothing was launched yet)
+  and writes one line: "SIGNALED (TERM) while the system shuts down: nothing
+  removed, nothing launched - the container as it is comes back after the
+  boot; it is the one this switch launched - switch to production if that
+  is not it".
+- `try` no longer takes any 200 for its own stack: when the container with
+  the name is not the one the launch made, the line says "another's
+  container answers 200 (image), not the one go launched" and the launch
+  counts as failed. `restore` then leaves that container alone and waits for
+  it; `HOW` tells the caller whether the fallback was launched or another's
+  container serves, so the trap no longer writes "FELL BACK" over the
+  second.
+- `PREFLIGHT_ONLY=1`: the checks, the line "PREFLIGHT ONLY: nothing
+  stopped", exit 0. `RUN=` and `QWEN38FN_ENV=` exist for the test only.
+- What did not change: the verdict lines (SWITCHED to … in N s | FELL BACK
+  to … in N s | DOWN: neither stack serves - needs a hand | ABORT), the
+  dead-engine rule, the warm and the boot marks, exit 0 on SWITCHED and 1
+  on a fallback.
+
+## 2. The mock rig
+
+`tests/switch-to-mock-test.sh` builds a fixture under /tmp and runs the real
+script against it: `RUN=` and `QWEN38FN_ENV=` point it at the fixture, and
+a directory of stubs comes first on the PATH. The stub docker keeps its
+container in four files (id, image, status, serving) and writes one line
+per call to an events file, which is what the tests assert on: the order
+of stop, rm, run and start, and what must not be there. A test writes its
+knobs into a fresh state directory before it runs. Nothing can reach the
+rig: the script's only paths are under `RUN`, and every command that could
+touch docker is a stub. About 40 s; `SWITCH_SCRIPT=<file>` tests another
+copy.
+
+| test | path | the old script |
+|-----:|------|----------------|
+| 1 | stop, launch, 200, SWITCHED, exit 0 | passes |
+| 2-4 | GO never serves / its container stops running / neither serves: the fallback, DOWN | passes |
+| 5 | the lock is held: exit 3, no status file, nothing touched | runs the whole switch |
+| 6 | no DOCKER chain: ABORT, production still serving | stops production and goes on |
+| 7 | PREFLIGHT_ONLY=1 | switches |
+| 8 | TERM during GO's boot: the trap brings the fallback back | passes |
+| 9 | TERM during GO's boot while the system shuts down: nothing removed or launched | launches the fallback, removing GO's container |
+| 10 | another's booting container holds the name, then TERM: left alone, waited for | removes it and launches the fallback |
+| 10b | another's container serves before GO does: no SWITCHED, exit 1 | says SWITCHED to GO |
+| 11 | TERM while the serving container is being stopped: the fallback back | production left stopped |
+| 12 | the same during a shutdown: the stopped container started again, nothing else | production left stopped |
+| 13 | a launch that dies at the port (rc=125, one left in "created"): removed, the fallback | passes |
+| 14 | the engine dies twice in its start-up: the fallback at once | passes |
+| 15 | nothing serves when the switch starts and GO fails: the fallback brings the rig up | passes |
+| 16 | a second switch during the first one's boot: refused, the first goes on | the two fight: two stops, three runs |
+| 17 | HUP during GO's boot: the fallback by the trap | brings it back, exit status 129 |
+| 18 | the lock is free after an abort and after a fallback | - |
+
+81 checks: the new script 81 ok, on the workstation and on the rig; the old
+one with only `RUN=` and `QWEN38FN_ENV=` added, 48 ok and 33 failed.
+
+## 3. What the suite caught in my own drafts
+
+- The shutdown guard never fired: `systemctl list-jobs` prints JOB UNIT
+  TYPE STATE, and the regular expression stood on the third column, the
+  type. The unit is the second.
+- The lock was inherited: the stub's background job (the thing that makes a
+  container serve two seconds later) was started under the switch and held
+  the lock after the switch's death - "the lock is free after it" failed.
+  On the rig nothing a switch starts outlives it, but the warm can run 40
+  minutes and a killed switch would have left it holding the lock: hence
+  `9>&-` on the launcher and the warm.
+- The trap wrote "FELL BACK to …" when another's container was what served
+  (10b as I first wrote it: the foreign container served before the signal,
+  the trap had nothing to do, and the verdict line was the stop's).
+- Two of the harness, worth as much: a scene wrote its `serving` flag
+  outside the state directory, and a background job of one scene wrote into
+  the next one's. Every scene has its own directory now.
+- And one in the old order of the script, seen when test 11 was written:
+  `docker stop; STOPPED=1` - a TERM during the stop found STOPPED=0 and the
+  trap did nothing. The old script leaves the rig stopped there.
+
+## 4. nftables.service and the reboot
+
+- `/etc/nftables.conf` in CT 101 is Debian's skeleton: `flush ruleset` and
+  an `inet filter` table with three empty chains. ufw is a running unit with
+  its firewall inactive. Nothing used the service; its `ExecStop` is `nft
+  flush ruleset`, which also erased docker's iptables-nft tables when
+  `apt-get upgrade` restarted it on 2026-12-09 at 18:59 MSK.
+- `systemctl disable nftables.service` (07:58 MSK; not stopped by hand - a
+  stop flushes the ruleset again). The CT's reboot took the service down
+  with everything else: `pct reboot 101` at 08:03:16, the CT up 08:03:22,
+  the container started again by docker at 08:03:26 (unless-stopped), HTTP
+  200 at 08:07:16, PLE 47.68/47.68 GiB; the nat DOCKER chain rebuilt by
+  docker's own start; five tables where there were six (the skeleton is
+  gone); `/var/run/reboot-required` gone (libc, systemd and python3.12 were
+  upgraded on 2026-12-09).
+- The check is now in three places: switch-to.sh (ABORT), the trial driver
+  `runs/nd/dts/bin/dts-trial.sh` (a precondition since 12-09 23:34 MSK) and
+  upstream-prep.sh (a precondition; its side containers get their rules
+  from the same tables).
+
+## 5. The first live run: the A1 rollout of offer 26
+
+Prepared at 08:20:25 MSK by `runs/draft-temperature-20261209/kit/
+a1-rollout.sh prepare`: the backup of the production yml
+(`configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml.bak-pre-a1`, mode 600, on the
+rig only - it holds the key), the new yml beside it (one line added against
+the old one, and byte-identical to the trial's `stack-p1.yml`), and the
+fallback launcher `runs/nd/dts/run-qwen38fn-jump.a1-back.sh` - the
+production launcher with its `CONFIG` default pointing at the backup. The
+switch itself is `a1-go.sh`: `switch-to.sh run-qwen38fn-jump.sh runs/nd/
+dts/run-qwen38fn-jump.a1-back.sh`, started by `scripts/ct.sh launch`.
+The baseline chain of the old configuration (`prod-pre-a1-20261210`) ran
+08:24-09:21 MSK, every part rc=0.
+
+The first live run, 09:22:53-09:26:27 MSK: one process (pid 45143), the
+status file's lines in the old order - PREFLIGHT ok (the nat check had
+passed in silence), "before: … /v1/models 200", "stopped the serving
+container", "go: HTTP 200 after 192 s", "WARM rc=0", the overlay and boot
+lines, "SWITCHED to run-qwen38fn-jump.sh in 214 s" - and afterwards no
+switch process and no lock held. What serves: the production yml (sha16
+11f6a319fd5d738a) with the one line in it, the production tree, KV pool
+8,518,855 tokens, PLE 100 %, 0 errors in the log. The fallback was not
+needed; the chain on that boot is in `runs/draft-temperature-20261209.txt`,
+section 7.
+
+## 6. Rules from here
+
+- "Another switch runs (it holds …/switch.lock)" means what it says: find
+  the running one (`ps -eo pid,etimes,cmd | grep switch-to`) and wait for
+  its final line. Do not remove the lock file - the lock is the open file,
+  not its name.
+- Never signal a running switch-to.sh unless its fallback is what must
+  serve: a TERM now goes through the trap and brings the fallback back. To
+  stop a trial, kill the driver only.
+- No switch alive at a reboot: after a boot, read the last line of the
+  newest `runs/jump-next/switch-*.status`. "SIGNALED … while the system
+  shuts down" means the container that came back may be the one the switch
+  launched.
+- After a switch to a new yml, `scripts/upstream-run.sh --learn-prod`: the
+  watch compares the serving yml's sha16 with the one it learned.
+
+## 7. Not done; offers
+
+- Offer 35 (new): a boot guardian in CT 101. If a reboot finds no
+  `qwen-intel` container at all (removed, never replaced), nothing starts
+  production until a hand does. A oneshot unit after docker.service that
+  runs the production launcher when the name is free would close that.
+- The switch still checks the nat table only. A second flush would be
+  caught the same way, but not repaired by itself: the repair is a docker
+  restart, which is a server restart.
+- Offer 36 (new, from the trial of offer 26): the structured lane of the
+  sampled probe flips between two speeds for the same four prompts at
+  N=8 and N=16 (about 183 and 254 tok/s a request; the two identical
+  baselines of the night differ by 18 % there). Until its cause is known,
+  a speed rule that averages the lane medians is decided by a coin flip
+  there: either pin the cause down, or leave the lane out of that rule.
+
+## 8. Lessons
+
+- A script whose every path touches production gets a mock before its next
+  live run, not after the incident that showed the need: the suite took
+  about as long as the rewrite and found three real defects in it.
+- A status is not a flag (the 12-09 lesson, now with a test behind it), and
+  a guard is not a guard until a test makes it fire: the shutdown guard
+  passed its own reading for two rounds because no test put a shutdown job
+  in front of it.
+- Know the output format a guard parses: `systemctl list-jobs` was read
+  with the columns swapped.
+- An inherited descriptor is a lock that outlives its holder: give the
+  long-lived children `9>&-`.
+- Do not stop `nftables.service` by hand on a serving rig; disable it and
+  let the next reboot end it.
+
+## 9. State at the end (2026-12-10 10:45 MSK)
+
+Production: `run-qwen38fn-jump.sh`, image vllm-jump-test:f8d35134, main
+f8d35134 + jump/develop a2184930ac, the yml with `draft_sample_method:
+probabilistic` (sha16 11f6a319fd5d738a) since the switch, the container
+started 09:22:54 MSK, HTTP 200, PLE 100 %, restarts 0; the chain
+`prod-a1-20261210` on it ran 09:27-10:23, every part rc=0, and reads as
+the baseline on every deterministic gate. The yml before a1 is
+kept as `configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml.bak-pre-a1` (mode 600,
+on the rig only); `a1-rollout.sh rollback` puts it back. CT 101: nftables.service disabled and inactive, no
+reboot-required. On the rig: `runs/jump-next/scripts/switch-to.sh` = the
+new script (sha16 bee5afe29f99900e), `switch-to.v1.sh` = the old one,
+`switch-to-mock-test.sh` beside them; `runs/nd/dts/` holds the a1 rollout
+(`a1-rollout.sh`, `a1-go.sh`, `a1-chain.sh`, the prepared `…yml.a1-new`,
+the backup `.bak-pre-a1`, the fallback launcher). In this repository: this
+record, `scripts/switch-to.sh`, `tests/switch-to-mock-test.sh`, the nat
+precondition in `scripts/upstream-prep.sh`, the rollout scripts in the
+kit of `runs/draft-temperature-20261209/`. Nothing committed.

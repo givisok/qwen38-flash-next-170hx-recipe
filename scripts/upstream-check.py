@@ -47,6 +47,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -397,7 +398,16 @@ def preflight(repo, base, patch, target, dry, watch_dir):
         new = [p for p in pys if p not in stock]
 
         def ruff(*args):
-            r = subprocess.run(["uvx", f"ruff@{ver}", *args], cwd=wt, capture_output=True, check=False)
+            # uvx when it is on the PATH, else pipx with the same pinned
+            # version: on 2026-12-09 uvx was gone from the workstation and the
+            # pre-flight stopped with FileNotFoundError before it said a word.
+            if shutil.which("uvx"):
+                cmd = ["uvx", f"ruff@{ver}", *args]
+            elif shutil.which("pipx"):
+                cmd = ["pipx", "run", f"ruff=={ver}", *args]
+            else:
+                raise RuntimeError("neither uvx nor pipx is on the PATH: ruff cannot run")
+            r = subprocess.run(cmd, cwd=wt, capture_output=True, check=False)
             return r.returncode, r.stdout.decode(errors="replace")
         ver = ruff_version(wt)
         _, o = ruff("check", "--no-cache", "--output-format", "concise", *pys) if pys else (0, "")

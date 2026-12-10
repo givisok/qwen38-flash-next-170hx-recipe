@@ -1,0 +1,149 @@
+2026-12-10T05:23:59Z FULLCHAIN prod-pre-a1-20261210: vllm-jump-test:f8d35134 started 2026-12-10T05:03:26.179066795Z restarts 0; tree a2184930ac; idle; PLE resident=47.68/47.68GiB (100.0%)
+2026-12-10T05:24:19Z == A-base-arm: start (load 0, finished 0)
+2026-12-10T05:57:40Z == A-base-arm: rc=0 in 2001 s; requests finished 653; load 0; HTTP 200
+2026-12-10T05:57:40Z   A | 15:r3 CHARLIE@40%: PASS | ptok=1010361 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '815557'
+2026-12-10T05:57:40Z   A | 16:r3 DELTA@60%: PASS | ptok=1010360 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '150011'
+2026-12-10T05:57:40Z   A | 17:r3 ECHO@80%: PASS | ptok=1010360 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '976679'
+2026-12-10T05:57:40Z   A | 18:r3 FOXTROT@95%: PASS | ptok=1010361 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '044416'
+2026-12-10T05:57:40Z   A | 22:ALPHA@5%: ['PASS', 'PASS', 'PASS']
+2026-12-10T05:57:40Z   A | 23:BRAVO@20%: ['PASS', 'PASS', 'PASS']
+2026-12-10T05:57:40Z   A | 24:CHARLIE@40%: ['PASS', 'PASS', 'PASS']
+2026-12-10T05:57:40Z   A | 25:DELTA@60%: ['PASS', 'PASS', 'PASS']
+2026-12-10T05:57:40Z   A | 26:ECHO@80%: ['PASS', 'PASS', 'PASS']
+2026-12-10T05:57:40Z   A | 27:FOXTROT@95%: ['PASS', 'PASS', 'PASS']
+2026-12-10T05:57:40Z   A | 29:needle queries passed: 18/18
+2026-12-10T05:57:40Z   A | 30:rc=0
+2026-12-10T05:57:40Z   A | 33:PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=72.0 M
+2026-12-10T05:57:40Z   A | ns rc=0 in 39 s
+2026-12-10T05:57:40Z   A | = prod-pre-a1-20261210-arm-turns: first message ~40000 tokens, replies capped at 600
+2026-12-10T05:57:40Z   A | urn 1: prompt=59248 cached=0 new=59248 (new user msg ~59248 tok) | reply=2 tok finish=stop | ttft=3.443s hdr=0.116s
+2026-12-10T05:57:40Z   A | urn 2: prompt=60556 cached=59232 new=1324 (new user msg ~1355 tok) | reply=600 tok finish=length | ttft=0.416s hdr=0.132s
+2026-12-10T05:57:40Z   A | urn 3: prompt=62777 cached=60544 new=2233 (new user msg ~1659 tok) | reply=542 tok finish=stop | ttft=0.514s hdr=0.132s
+2026-12-10T05:57:40Z   A | urn 4: prompt=65130 cached=62768 new=2362 (new user msg ~1850 tok) | reply=494 tok finish=stop | ttft=0.490s hdr=0.133s
+2026-12-10T05:57:40Z   A | urn 5: prompt=67211 cached=65120 new=2091 (new user msg ~1626 tok) | reply=562 tok finish=stop | ttft=0.511s hdr=0.135s
+2026-12-10T05:57:40Z   A | urn 6: prompt=69363 cached=67392 new=1971 (new user msg ~1629 tok) | reply=522 tok finish=stop | ttft=0.527s hdr=0.142s
+2026-12-10T05:57:40Z   A | rote /root/qwen38fn/runs/mnbt-ab/prod-pre-a1-20261210-arm-turns-turns.json
+2026-12-10T05:57:40Z   A | all rc=0 in 439 s
+2026-12-10T05:57:40Z   A | |      5245 |   5184/  5420 |          236 |  0.32/ 0.75  |     6 | 6+0+0             | 6+0+0            | True     |     0.39 | True ,True  | quotes exact res/cold/cold2: 1/1
+2026-12-10T05:57:40Z   A | |      4541 |   3456/  4717 |         1261 |  0.30/ 0.59  |     6 | 6+0+0             | 6+0+0            | True     |     0.42 | True ,True  | quotes exact res/cold/cold2: 1/1
+2026-12-10T05:57:40Z   A | |      6672 |   5184/  6848 |         1664 |  0.33/ 0.80  |     6 | 6+0+0             | 6+0+0            | True     |     0.33 | True ,True  | quotes exact res/cold/cold2: 1/1
+2026-12-10T05:57:40Z   A | |      4448 |   3456/  4623 |         1167 |  0.29/ 0.64  |     6 | 6+0+0             | 6+0+0            | True     |     0.39 | True ,True  | quotes exact res/cold/cold2: 1/1
+2026-12-10T05:57:40Z   A | |      4906 |   3456/  5087 |         1631 |  0.32/ 0.59  |     6 | 6+0+0             | 6+0+0            | True     |     0.49 | False,True  | quotes exact res/cold/cold2: 1/1
+2026-12-10T05:57:40Z   A | |      4657 |   3456/  4833 |         1377 |  0.30/ 0.58  |     6 | 6+0+0             | 6+0+0            | True     |     0.75 | True ,True  | quotes exact res/cold/cold2: 1/1
+2026-12-10T05:57:40Z   A | 
+2026-12-10T05:57:40Z   A | UMMARY prod-pre-a1-20261210-arm-recall: conversations 6; landed on a block boundary (re-prefilled < 1728 tok): 6
+2026-12-10T05:57:40Z   A | odes  resume ok/hall/miss (36, 0, 0) | cold (36, 0, 0) | codes in replies 36
+2026-12-10T05:57:40Z   A | dentical answers resume==cold: codes 6/6, summary 0/6; summary word overlap mean 0.461
+2026-12-10T05:57:40Z   A | IRST/LAST both correct: resume 5/6, cold 6/6
+2026-12-10T05:57:40Z   A | xact sentence quotation (resume / cold / cold2): 11 / 10 / 10 of 11
+2026-12-10T05:57:40Z   A | ummary word overlap: resume-cold 0.461, cold-cold2 1.000, resume-cold2 0.461
+2026-12-10T05:57:40Z   A | tft codes resume [0.32, 0.3, 0.33, 0.29, 0.32, 0.3] cold [0.75, 0.59, 0.8, 0.64, 0.59, 0.58]
+2026-12-10T05:57:40Z   A | bench 8 rc=0 in 48 s
+2026-12-10T05:57:40Z   A | = code ==
+2026-12-10T05:57:40Z   A | =8: per-req median 161.2 tok/s | aggregate 1039.6 tok/s | TTFT 273 ms | passes 3/3
+2026-12-10T05:57:40Z   A | = prose ==
+2026-12-10T05:57:40Z   A | =8: per-req median 119.0 tok/s | aggregate 907.0 tok/s | TTFT 248 ms | passes 3/3
+2026-12-10T05:57:40Z   A | = structured ==
+2026-12-10T05:57:40Z   A | =8: per-req median 178.6 tok/s | aggregate 1361.4 tok/s | TTFT 254 ms | passes 3/3
+2026-12-10T05:57:40Z   A | pcheck rc=0 in 13 min
+2026-12-10T05:57:40Z   A | c=0 in 130 s
+2026-12-10T05:57:40Z   A | c=0 in 7 s
+2026-12-10T05:57:40Z   A | c=0 in 227 s
+2026-12-10T05:57:40Z   A | c=0 in 72 s
+2026-12-10T05:57:40Z   A | c=0 in 81 s
+2026-12-10T05:57:40Z   A | c=0 in 83 s
+2026-12-10T05:57:40Z   A | c=0 in 33 s
+2026-12-10T05:57:40Z   A | c=0 in 90 s
+2026-12-10T05:57:40Z   A | c=0 in 58 s
+2026-12-10T05:57:40Z   A | p logprobs rc=0 in 131 s
+2026-12-10T05:57:40Z   A | c=0 in 2 s
+2026-12-10T05:57:40Z   A | c=0 in 6 s
+2026-12-10T05:57:40Z   A | c=0 in 62 s
+2026-12-10T05:57:40Z   A | c=0 in 61 s
+2026-12-10T05:57:40Z   A | done: health 200
+2026-12-10T05:58:00Z == B-speed-arm: start (load 0, finished 653)
+2026-12-10T06:04:01Z == B-speed-arm: rc=0 in 361 s; requests finished 449; load 0; HTTP 200
+2026-12-10T06:04:01Z   B | ## 2026-12-10T05:58:00Z stack: vllm-jump-test:f8d35134 started 2026-12-10T05:03:26.179066795Z tree a2184930ac
+2026-12-10T06:04:01Z   B | ## load 0
+2026-12-10T06:04:01Z   B | ## battery
+2026-12-10T06:04:01Z   B | ## prose x6
+2026-12-10T06:04:01Z   B | ## prose fingerprints
+2026-12-10T06:04:01Z   B | ## code x3
+2026-12-10T06:04:01Z   B | ## prose x4 again
+2026-12-10T06:04:01Z   B | ## sd_bench 8 run 1: 159.7 1009.5 109.6 839.5 221.0 1649.8
+2026-12-10T06:04:01Z   B | ## sd_bench 8 run 2: 156.8 921.8 118.8 893.6 221.1 1651.5
+2026-12-10T06:04:01Z   B | ## load at end 0
+2026-12-10T06:04:01Z   B | ## over 2026-12-10T06:04:01Z
+2026-12-10T06:04:21Z == C-conv-arm: start (load 0, finished 1102)
+2026-12-10T06:16:15Z == C-conv-arm: rc=0 in 714 s; requests finished 519; load 0; HTTP 200
+2026-12-10T06:16:15Z   C | bench 1 rc=0 N=1 medians tok/s (code prose structured): 242.4 182.0 285.4 | dt=81.9s steps=4294 52.4 steps/s 19.08 ms/step acc_len=4.06 out=212.8 tok/s prompt=3171 tok
+2026-12-10T06:16:15Z   C | bench 2 rc=0 N=1 medians tok/s (code prose structured): 243.8 182.7 286.7 | dt=81.7s steps=4269 52.3 steps/s 19.14 ms/step acc_len=4.08 out=213.2 tok/s prompt=3171 tok
+2026-12-10T06:16:15Z   C | bench 3 rc=0 N=1 medians tok/s (code prose structured): 243.6 182.7 285.3 | dt=82.9s steps=4323 52.2 steps/s 19.17 ms/step acc_len=4.08 out=213.2 tok/s prompt=3171 tok
+2026-12-10T06:16:15Z   C | bench 4 rc=0 N=1 medians tok/s (code prose structured): 242.5 182.8 285.8 | dt=80.8s steps=4328 53.6 steps/s 18.66 ms/step acc_len=4.08 out=218.8 tok/s prompt=3171 tok
+2026-12-10T06:16:15Z   C | bench 5 rc=0 N=1 medians tok/s (code prose structured): 243.6 181.4 286.3 | dt=80.5s steps=4265 53.0 steps/s 18.88 ms/step acc_len=4.08 out=216.2 tok/s prompt=3171 tok
+2026-12-10T06:16:15Z   C | bench 6 rc=0 N=1 medians tok/s (code prose structured): 242.5 181.7 283.4 | dt=81.7s steps=4282 52.4 steps/s 19.07 ms/step acc_len=4.07 out=213.5 tok/s prompt=3171 tok
+2026-12-10T06:16:15Z   C | probe rc=0 :       run 1 vs 2: differ     0/862 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+2026-12-10T06:16:15Z   C | _battery rc=0 :   battery acceptance: 63.4% | emitted/step 3.54|  wall 3.7s | aggregate 656 tok/s | acceptance 65.8% | emitted/step 3.63|  run0: TTFT 3.16s | ~prefill 10.12k tok/s (approx tokens/TTFT)|  run1: TTFT 3.17s | ~prefill 10.11k tok/s (approx tokens/TTFT)|  secret=3206 | found=True | answer head:
+2026-12-10T06:16:15Z   C | edy texts rc=0 : 4 tasks
+2026-12-10T06:16:15Z   C | dle_1m rc=0 : ctrl-ZULU: ['OK-neg'] needle queries passed: 18/18
+2026-12-10T06:16:15Z   C | DONE
+2026-12-10T06:16:15Z   C | V ARM DONE in 714 s
+2026-12-10T06:16:35Z == D1-nd-probe: start (load 0, finished 1621)
+2026-12-10T06:17:16Z == D1-nd-probe: rc=0 in 41 s; requests finished 145; load 0; HTTP 200
+2026-12-10T06:17:16Z   D | run 1 vs 2: differ     0/910 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+2026-12-10T06:17:16Z   D | run 0 vs 1: differ     0/862 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+2026-12-10T06:17:16Z   D | run 0 vs 2: differ     0/862 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+2026-12-10T06:17:16Z   D | run 1 vs 2: differ     0/862 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+2026-12-10T06:17:16Z   D | == length: prefixes of one text
+2026-12-10T06:17:16Z   D | 16 tokens: distinct results 1/3; 0/15 differ, first None, max 0.0000, flips 0 | 0/15 differ, first None, max 0.0000, flips 0 | 0/15 differ, first None, max 0.0000, flips 0
+2026-12-10T06:17:16Z   D | 32 tokens: distinct results 1/3; 0/31 differ, first None, max 0.0000, flips 0 | 0/31 differ, first None, max 0.0000, flips 0 | 0/31 differ, first None, max 0.0000, flips 0
+2026-12-10T06:17:16Z   D | 64 tokens: distinct results 1/3; 0/63 differ, first None, max 0.0000, flips 0 | 0/63 differ, first None, max 0.0000, flips 0 | 0/63 differ, first None, max 0.0000, flips 0
+2026-12-10T06:17:16Z   D | 128 tokens: distinct results 1/3; 0/127 differ, first None, max 0.0000, flips 0 | 0/127 differ, first None, max 0.0000, flips 0 | 0/127 differ, first None, max 0.0000, flips 0
+2026-12-10T06:17:16Z   D | 256 tokens: distinct results 1/3; 0/255 differ, first None, max 0.0000, flips 0 | 0/255 differ, first None, max 0.0000, flips 0 | 0/255 differ, first None, max 0.0000, flips 0
+2026-12-10T06:17:16Z   D | 512 tokens: distinct results 1/3; 0/511 differ, first None, max 0.0000, flips 0 | 0/511 differ, first None, max 0.0000, flips 0 | 0/511 differ, first None, max 0.0000, flips 0
+2026-12-10T06:17:16Z   D | 1024 tokens: distinct results 1/3; 0/1023 differ, first None, max 0.0000, flips 0 | 0/1023 differ, first None, max 0.0000, flips 0 | 0/1023 differ, first None, max 0.0000, flips 0
+2026-12-10T06:17:16Z   D | 1536 tokens: distinct results 1/3; 0/1535 differ, first None, max 0.0000, flips 0 | 0/1535 differ, first None, max 0.0000, flips 0 | 0/1535 differ, first None, max 0.0000, flips 0
+2026-12-10T06:17:16Z   D | 2048 tokens: distinct results 1/3; 0/2047 differ, first None, max 0.0000, flips 0 | 0/2047 differ, first None, max 0.0000, flips 0 | 0/2047 differ, first None, max 0.0000, flips 0
+2026-12-10T06:17:16Z   D | 3072 tokens: distinct results 1/3; 0/3071 differ, first None, max 0.0000, flips 0 | 0/3071 differ, first None, max 0.0000, flips 0 | 0/3071 differ, first None, max 0.0000, flips 0
+2026-12-10T06:17:16Z   D | 4096 tokens: distinct results 1/3; 0/4095 differ, first None, max 0.0000, flips 0 | 0/4095 differ, first None, max 0.0000, flips 0 | 0/4095 differ, first None, max 0.0000, flips 0
+2026-12-10T06:17:16Z   D | 6144 tokens: distinct results 1/3; 0/6143 differ, first None, max 0.0000, flips 0 | 0/6143 differ, first None, max 0.0000, flips 0 | 0/6143 differ, first None, max 0.0000, flips 0
+2026-12-10T06:17:16Z   D | == batch: one prompt alone vs 4 near-identical copies in one request
+2026-12-10T06:17:16Z   D | batch of 4 (same first 719 tokens): prompt_tokens 2880 cached 0 wall 0.46 s (solo 0.25 s)
+2026-12-10T06:17:16Z   D | batch of 4 (same first 719 tokens): prompt_tokens 2880 cached 0 wall 0.47 s (solo 0.25 s)
+2026-12-10T06:17:16Z   D | batch of 4 (same first 719 tokens): prompt_tokens 2880 cached 0 wall 0.47 s (solo 0.25 s)
+2026-12-10T06:17:16Z   D | batch run 0: inside one step, copy0 vs others -> 705 differ, max 1.8368 | 710 differ, max 1.9984 | 710 differ, max 2.3516
+2026-12-10T06:17:16Z   D | same run, copy0 vs the solo re-read -> differ     0/719 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+2026-12-10T06:17:16Z   D | every copy vs the solo re-read (first 719 positions), differ -> [0, 705, 710, 710]
+2026-12-10T06:17:16Z   D | batch run 1: inside one step, copy0 vs others -> 703 differ, max 2.4734 | 709 differ, max 2.8391 | 703 differ, max 1.6096
+2026-12-10T06:17:16Z   D | same run, copy0 vs the solo re-read -> differ   710/719 (98.7%)  first at     1  mean|d| 0.05221  max|d| 2.0117  top-1 flips   5 (first 21)
+2026-12-10T06:17:16Z   D | every copy vs the solo re-read (first 719 positions), differ -> [709, 710, 710, 713]
+2026-12-10T06:17:16Z   D | batch run 2: inside one step, copy0 vs others -> 703 differ, max 2.4734 | 709 differ, max 2.8391 | 703 differ, max 1.6096
+2026-12-10T06:17:16Z   D | same run, copy0 vs the solo re-read -> differ   710/719 (98.7%)  first at     1  mean|d| 0.05221  max|d| 2.0117  top-1 flips   5 (first 21)
+2026-12-10T06:17:16Z   D | every copy vs the solo re-read (first 719 positions), differ -> [709, 710, 710, 713]
+2026-12-10T06:17:16Z   D | batch run vs batch run (copy0): differ   710/719 (98.7%)  first at     1  mean|d| 0.05221  max|d| 2.0117  top-1 flips   5 (first 21)
+2026-12-10T06:17:16Z   D | batch run vs batch run (copy0): differ   710/719 (98.7%)  first at     1  mean|d| 0.05221  max|d| 2.0117  top-1 flips   5 (first 21)
+2026-12-10T06:17:16Z   D | batch run vs batch run (copy0): differ     0/719 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+2026-12-10T06:17:16Z   D | == hist: the same prompt Q after conditioner A and after conditioner B
+2026-12-10T06:17:16Z   D | Q-after-A pairwise: 0 differ | 0 differ | 0 differ
+2026-12-10T06:17:16Z   D | Q-after-B pairwise: 0 differ | 0 differ
+2026-12-10T06:17:16Z   D | Q-after-A[0] vs Q-after-B[0]: differ     0/719 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+2026-12-10T06:17:16Z   D | == converge: the same prompt many times
+2026-12-10T06:17:16Z   D | 60 identical prompts: distinct results 1 (first half 1, second half 1); last two: 0 differ, max 0.0000
+2026-12-10T06:17:16Z   D | == wrote /root/qwen38fn/runs/ssm-ab/prod-pre-a1-20261210-nd.json (40 s)
+2026-12-10T06:17:36Z == D2-logprob-ref: start (load 0, finished 1766)
+2026-12-10T06:17:38Z == D2-logprob-ref: rc=0 in 2 s; requests finished 1; load 0; HTTP 200
+2026-12-10T06:17:38Z   D | prompt tokens 14844, logprobs 14843, 1.92 s, sha256 882fad510bc0d6c3 -> runs/nd/prod-pre-a1-20261210.ref.json
+2026-12-10T06:17:58Z == D3-parser: start (load 0, finished 1767)
+2026-12-10T06:19:24Z == D3-parser: rc=0 in 86 s; requests finished 428; load 0; HTTP 200
+2026-12-10T06:19:24Z   D | parser output: runs/jump-next/sw-parser-20261210T061758Z.out
+2026-12-10T06:19:45Z == D4-verify16: start (load 0, finished 2195)
+2026-12-10T06:20:07Z == D4-verify16: rc=0 in 22 s; requests finished 16; load 0; HTTP 200
+2026-12-10T06:20:07Z   D | === AGGREGATE: 12690 tok / 14.4s wall = 878.2 tok/s (sum of per-req: 1069.4) ===
+2026-12-10T06:20:27Z == D5-prefill: start (load 0, finished 2211)
+2026-12-10T06:20:43Z == D5-prefill: rc=0 in 16 s; requests finished 5; load 0; HTTP 200
+2026-12-10T06:20:43Z   D | p8k-a: prompt_tokens=13385 TTFT=1.20s -> 11.20k tok/s
+2026-12-10T06:20:43Z   D | p8k-b: prompt_tokens=13385 TTFT=1.19s -> 11.27k tok/s
+2026-12-10T06:20:43Z   D | p32k-a: prompt_tokens=54435 TTFT=3.18s -> 17.12k tok/s
+2026-12-10T06:20:43Z   D | p32k-b: prompt_tokens=54435 TTFT=3.23s -> 16.84k tok/s
+2026-12-10T06:20:43Z   D | p64k-a: prompt_tokens=110627 TTFT=5.97s -> 18.52k tok/s
+2026-12-10T06:20:48Z end: 2026-12-10T05:03:26.179066795Z restarts 0; PLE resident=47.68/47.68GiB (100.0%); HTTP 200; idle; errors in the log 0 FULLCHAIN DONE

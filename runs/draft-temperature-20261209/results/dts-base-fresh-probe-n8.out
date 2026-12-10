@@ -1,0 +1,15 @@
+pass 1 N=8 code       ok 32/32 tokens  10296 acceptance  75.4% per pos 0.89 0.80 0.71 0.62 tok/step 4.01 ms/step   0.0 per-req  149.2 tok/s aggregate   801.3 tok/s finish {'stop': 15, 'length': 17} foreign 0/+0
+pass 1 N=8 prose-en   ok 16/16 tokens   6400 acceptance  42.7% per pos 0.71 0.47 0.31 0.22 tok/step 2.70 ms/step   0.0 per-req   94.0 tok/s aggregate   643.0 tok/s finish {'length': 16} foreign 0/+0
+pass 1 N=8 prose-ru   ok 16/16 tokens   6400 acceptance  40.6% per pos 0.70 0.46 0.29 0.17 tok/step 2.62 ms/step   0.0 per-req   97.4 tok/s aggregate   648.3 tok/s finish {'length': 16} foreign 0/+0
+pass 1 N=8 reason     ok 16/16 tokens   5952 acceptance  45.5% per pos 0.69 0.49 0.36 0.27 tok/step 2.82 ms/step   0.0 per-req  109.1 tok/s aggregate   564.5 tok/s finish {'stop': 10, 'length': 6} foreign 0/+0
+pass 1 N=8 agent      ok 16/16 tokens   2616 acceptance  51.1% per pos 0.74 0.53 0.42 0.35 tok/step 3.03 ms/step   0.0 per-req  129.3 tok/s aggregate   378.6 tok/s finish {'tool_calls': 15, 'length': 1} foreign 0/+0
+pass 1 N=8 structured ok 4/4 tokens   1600 acceptance 100.0% per pos 1.00 1.00 1.00 1.00 tok/step 5.00 ms/step   0.0 per-req  253.9 tok/s aggregate   927.8 tok/s finish {'length': 4} foreign 0/+0
+pass 1 N=8 TOTAL: acceptance 53.0% tok/step 3.12 per-req mean 138.8 tok/s; lanes with foreign traffic 0; errors 0
+pass 2 N=8 code       ok 32/32 tokens  10903 acceptance  78.1% per pos 0.91 0.82 0.74 0.65 tok/step 4.12 ms/step   0.0 per-req  147.9 tok/s aggregate   930.5 tok/s finish {'stop': 13, 'length': 19} foreign 0/+0
+pass 2 N=8 prose-en   ok 16/16 tokens   6400 acceptance  44.6% per pos 0.72 0.50 0.33 0.22 tok/step 2.78 ms/step   0.0 per-req   93.6 tok/s aggregate   658.1 tok/s finish {'length': 16} foreign 0/+0
+pass 2 N=8 prose-ru   ok 16/16 tokens   6400 acceptance  40.6% per pos 0.71 0.46 0.28 0.16 tok/step 2.62 ms/step   0.0 per-req   97.4 tok/s aggregate   645.1 tok/s finish {'length': 16} foreign 0/+0
+pass 2 N=8 reason     ok 16/16 tokens   5905 acceptance  47.7% per pos 0.71 0.52 0.39 0.30 tok/step 2.90 ms/step   0.0 per-req  114.1 tok/s aggregate   515.4 tok/s finish {'stop': 8, 'length': 8} foreign 0/+0
+pass 2 N=8 agent      ok 16/16 tokens   2160 acceptance  61.0% per pos 0.79 0.65 0.54 0.47 tok/step 3.43 ms/step   0.0 per-req  138.8 tok/s aggregate   549.8 tok/s finish {'tool_calls': 16} foreign 0/+0
+pass 2 N=8 structured ok 4/4 tokens   1600 acceptance 100.0% per pos 1.00 1.00 1.00 1.00 tok/step 5.00 ms/step   0.0 per-req  253.3 tok/s aggregate   925.4 tok/s finish {'length': 4} foreign 0/+0
+pass 2 N=8 TOTAL: acceptance 55.5% tok/step 3.22 per-req mean 140.8 tok/s; lanes with foreign traffic 0; errors 0
+wrote /root/qwen38fn/runs/nd/dts/dts-base-fresh-probe-n8.json

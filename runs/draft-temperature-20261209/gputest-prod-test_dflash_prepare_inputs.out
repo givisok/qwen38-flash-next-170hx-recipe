@@ -1,0 +1,3 @@
+rc=0
+cuda True NVIDIA CMP 170HX (8, 0)
+7 passed in 7.25s

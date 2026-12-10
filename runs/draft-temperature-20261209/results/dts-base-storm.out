@@ -1,0 +1,11 @@
+=== draw 1 2026-12-09T20:21:15Z out=/root/qwen38fn/runs/gdnmix-20261209T202040Z-dts-base/d1 K=4 storm_chars=540000
+decoders started in 0.60 s; not streaming yet: []
+storm: prompt_tokens=139242 ttft=15.01 s prefill=9274 tok/s error=None
+  decoders A_pure_before: 207.6 196.9 193.4 175.1  mean 193.2 tok/s
+  decoders B_storm: 14.2 14.9 16.1 16.9  mean 15.5 tok/s
+  decoders C_after: 10.2 0.0 14.9 10.3  mean 8.9 tok/s
+  decoder errors: {}
+  ctl window 10.02 s: drafts +1912 iter +956 iter_tokens +8256
+  storm window 15.05 s: drafts +314 iter +159 iter_tokens +140633 accepted +1080 preemptions +0
+  metric keys: ['iteration_count', 'iteration_sum', 'preemptions', 'running', 'spec_decode_num_accepted_tokens_total', 'spec_decode_num_draft_tokens_total', 'spec_decode_num_drafts_total']
+health after: 200 errors 2

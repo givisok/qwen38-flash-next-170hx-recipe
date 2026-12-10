@@ -1,0 +1,13 @@
+agents prefix 0: samples 600 (short 3, errors 0); first token ' France' in 84.5% of them
+agents prefix 1: samples 600 (short 2, errors 0); first token ' gold' in 30.8% of them
+agents prefix 2: samples 600 (short 118, errors 0); first token '4' in 53.3% of them
+agents prefix 3: samples 600 (short 141, errors 0); first token ' dog' in 100.0% of them
+agents prefix 4: samples 600 (short 0, errors 0); first token 'rt' in 69.0% of them
+agents prefix 5: samples 600 (short 0, errors 0); first token ' +' in 79.2% of them
+agents prefix 6: samples 600 (short 0, errors 0); first token ' Пари' in 90.5% of them
+agents prefix 7: samples 600 (short 0, errors 0); first token ' Цель' in 87.8% of them
+plain prefix 0: samples 600 (short 3, errors 0); first token ' France' in 79.5% of them
+plain prefix 1: samples 600 (short 4, errors 0); first token ' gold' in 31.5% of them
+plain prefix 2: samples 600 (short 98, errors 0); first token '4' in 50.5% of them
+plain prefix 3: samples 600 (short 144, errors 0); first token ' dog' in 99.0% of them
+wrote /root/qwen38fn/runs/nd/dts/dts-base-dist.json

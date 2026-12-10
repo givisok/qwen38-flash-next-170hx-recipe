@@ -1,0 +1,11 @@
+2026-12-09T21:10:57Z PREFLIGHT ok: runs/nd/dts/run-qwen38fn-jump.dts-s05.sh = vllm-jump-test:f8d35134 + /root/src/vllm-jump/feat-draft-temp (7652f12598, jump/feat/draft-temperature-scale), overlay 41 files; fallback run-qwen38fn-jump.sh
+2026-12-09T21:10:58Z before: vllm-jump-test:f8d35134 since 2026-12-09T20:40:10.390208038Z, /v1/models 200
+qwen-intel
+2026-12-09T21:10:59Z stopped the serving container
+2026-12-09T21:14:17Z go: HTTP 200 after 197 s (vllm-jump-test:f8d35134)
+2026-12-09T21:14:37Z WARM rc=0 resident=47.68/47.68GiB (100.0%)
+2026-12-09T21:14:37Z overlay: overlay: 41 files of /root/src/vllm-jump/feat-draft-temp over vllm-jump-test:f8d35134 (base f8d35134050854e7f3fabae9d16a070d98132e05)
+2026-12-09T21:14:37Z boot: (EngineCore pid=272) INFO 12-09 21:14:10 [kv_cache_utils.py:1218] GPU KV cache size: 8,518,855 tokens, Maximum concurrency for 1,048,576 tokens per request: 8.12x
+2026-12-09T21:14:37Z boot: INFO:     Application startup complete.
+2026-12-09T21:14:37Z container: vllm-jump-test:f8d35134 started 2026-12-09T21:10:59.931502781Z restarts 0 policy unless-stopped binds 46
+2026-12-09T21:14:37Z SWITCHED to runs/nd/dts/run-qwen38fn-jump.dts-s05.sh in 219 s

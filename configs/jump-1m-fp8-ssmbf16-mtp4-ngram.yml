@@ -58,6 +58,7 @@ speculative-config:
   ngram_lookup: true
   prompt_lookup_min: 12
   prompt_lookup_max: 16
+  draft_sample_method: probabilistic
 
 # templates & parsers (model's own chat template mounted at /opt)
 chat-template: /opt/chat_template.jinja

@@ -1,0 +1,53 @@
+== p1: rc=0, tree a2184930ac
+   (MainProcess pid=83) INFO 12-09 13:22:58 [model.py:791] Resolved architecture: Qwen4ExpMTP
+   (MainProcess pid=83) INFO 12-09 13:22:58 [model.py:2441] Using max model len 262144
+   (MainProcess pid=83) WARNING 12-09 13:22:58 [config.py:97] Enabling num_speculative_tokens > 1 will run multiple times of forward on same MTP layer,which may result in lower acceptance rate
+   (MainProcess pid=83) INFO 12-09 13:22:58 [scheduler.py:421] Chunked prefill is enabled with max_num_batched_tokens=8192.
+   (MainProcess pid=83) WARNING 12-09 13:22:58 [config.py:1599] Qwen3.5 model specifies mamba_ssm_dtype='float32' in its config, but --mamba-ssm-cache-dtype='bfloat16' was passed. Using the user-specified value.
+   (MainProcess pid=83) INFO 12-09 13:22:58 [vllm.py:1649] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transp
+   (MainProcess pid=83) INFO 12-09 13:22:58 [vllm.py:938] Auto-enabling VLLM_USE_BREAKABLE_CUDAGRAPH=1. Set VLLM_USE_BREAKABLE_CUDAGRAPH=0 to opt out.
+   (MainProcess pid=83) INFO 12-09 13:22:58 [kernel.py:604] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['native'], rotary_embedding=['native'
+   (MainProcess pid=83) INFO 12-09 13:22:59 [compilation.py:446] Enabled custom fusions: norm_quant, act_quant
+   speculator NgramMTPSpeculatorConfig; supports ['draft_lm_head_quantization', 'index_share_for_mtp_iteration', 'prompt_lookup_max', 'prompt_lookup_min']
+   method mtp K=4 ngram_lookup=True lookup 12..16
+   draft_sample_method probabilistic; draft_temperature_scale <no such field on this tree> (the yml gives <not in the yml>)
+== s05: rc=0, tree 7652f12598
+   (MainProcess pid=83) INFO 12-09 13:23:38 [model.py:791] Resolved architecture: Qwen4ExpMTP
+   (MainProcess pid=83) INFO 12-09 13:23:38 [model.py:2441] Using max model len 262144
+   (MainProcess pid=83) WARNING 12-09 13:23:38 [config.py:97] Enabling num_speculative_tokens > 1 will run multiple times of forward on same MTP layer,which may result in lower acceptance rate
+   (MainProcess pid=83) INFO 12-09 13:23:38 [scheduler.py:421] Chunked prefill is enabled with max_num_batched_tokens=8192.
+   (MainProcess pid=83) WARNING 12-09 13:23:38 [config.py:1599] Qwen3.5 model specifies mamba_ssm_dtype='float32' in its config, but --mamba-ssm-cache-dtype='bfloat16' was passed. Using the user-specified value.
+   (MainProcess pid=83) INFO 12-09 13:23:38 [vllm.py:1649] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transp
+   (MainProcess pid=83) INFO 12-09 13:23:38 [vllm.py:938] Auto-enabling VLLM_USE_BREAKABLE_CUDAGRAPH=1. Set VLLM_USE_BREAKABLE_CUDAGRAPH=0 to opt out.
+   (MainProcess pid=83) INFO 12-09 13:23:38 [kernel.py:604] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['native'], rotary_embedding=['native'
+   (MainProcess pid=83) INFO 12-09 13:23:38 [compilation.py:446] Enabled custom fusions: norm_quant, act_quant
+   speculator NgramMTPSpeculatorConfig; supports ['draft_lm_head_quantization', 'draft_temperature_scale', 'index_share_for_mtp_iteration', 'prompt_lookup_max', 'prompt_lookup_min']
+   method mtp K=4 ngram_lookup=True lookup 12..16
+   draft_sample_method probabilistic; draft_temperature_scale 0.5 (the yml gives 0.5)
+== s02: rc=0, tree 7652f12598
+   (MainProcess pid=83) INFO 12-09 13:24:18 [model.py:791] Resolved architecture: Qwen4ExpMTP
+   (MainProcess pid=83) INFO 12-09 13:24:18 [model.py:2441] Using max model len 262144
+   (MainProcess pid=83) WARNING 12-09 13:24:18 [config.py:97] Enabling num_speculative_tokens > 1 will run multiple times of forward on same MTP layer,which may result in lower acceptance rate
+   (MainProcess pid=83) INFO 12-09 13:24:18 [scheduler.py:421] Chunked prefill is enabled with max_num_batched_tokens=8192.
+   (MainProcess pid=83) WARNING 12-09 13:24:18 [config.py:1599] Qwen3.5 model specifies mamba_ssm_dtype='float32' in its config, but --mamba-ssm-cache-dtype='bfloat16' was passed. Using the user-specified value.
+   (MainProcess pid=83) INFO 12-09 13:24:18 [vllm.py:1649] Resolved Engram configuration: EngramConfig(cpu_offload=True, disk_offload=False, embedding_across_dp=False, dp_shared_memory=False, use_thp=False, peer_group_size=0, peer_group_transp
+   (MainProcess pid=83) INFO 12-09 13:24:18 [vllm.py:938] Auto-enabling VLLM_USE_BREAKABLE_CUDAGRAPH=1. Set VLLM_USE_BREAKABLE_CUDAGRAPH=0 to opt out.
+   (MainProcess pid=83) INFO 12-09 13:24:18 [kernel.py:604] Final IR op priority after setting platform defaults: IrOpPriorityConfig(rms_norm=['native'], fused_add_rms_norm=['native'], gelu_and_mul_sparse=['native'], rotary_embedding=['native'
+   (MainProcess pid=83) INFO 12-09 13:24:18 [compilation.py:446] Enabled custom fusions: norm_quant, act_quant
+   speculator NgramMTPSpeculatorConfig; supports ['draft_lm_head_quantization', 'draft_temperature_scale', 'index_share_for_mtp_iteration', 'prompt_lookup_max', 'prompt_lookup_min']
+   method mtp K=4 ngram_lookup=True lookup 12..16
+   draft_sample_method probabilistic; draft_temperature_scale 0.2 (the yml gives 0.2)
+== s05-on-prod-tree: rc=1, tree a2184930ac
+           target_model_config=model_config,
+           target_parallel_config=parallel_config,
+       )
+     File "/work/vllm/engine/arg_utils.py", line 2196, in create_speculative_config
+       return SpeculativeConfig(**self.speculative_config)
+     File "/usr/local/lib/python3.14/dist-packages/pydantic/_internal/_dataclasses.py", line 121, in __init__
+       <token>(ArgsKwargs(args, kwargs), self_instance=s)
+       ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   <token>: 1 validation error for SpeculativeConfig
+   draft_temperature_scale
+     Unexpected keyword argument [type=unexpected_keyword_argument, input_value=0.5, input_type=float]
+       For further information visit https://errors.pydantic.dev/2.14/v/unexpected_keyword_argument
+config checks in 148 s

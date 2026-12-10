@@ -1,0 +1,11 @@
+2026-12-09T22:12:37Z PREFLIGHT ok: run-qwen38fn-jump.sh = vllm-jump-test:f8d35134 + /root/src/vllm-jump/develop-next (a2184930ac, jump/develop), overlay 31 files; fallback runs/nd/run-qwen38fn-jump.prev-7a0af7b49f.sh
+2026-12-09T22:12:37Z before: vllm-jump-test:f8d35134 since 2026-12-09T21:41:49.47050438Z, /v1/models 200
+qwen-intel
+2026-12-09T22:12:38Z stopped the serving container
+2026-12-09T22:15:51Z go: HTTP 200 after 192 s (vllm-jump-test:f8d35134)
+2026-12-09T22:16:11Z WARM rc=0 resident=47.68/47.68GiB (100.0%)
+2026-12-09T22:16:11Z overlay: overlay: 31 files of /root/src/vllm-jump/develop-next over vllm-jump-test:f8d35134 (base f8d35134050854e7f3fabae9d16a070d98132e05)
+2026-12-09T22:16:11Z boot: (EngineCore pid=272) INFO 12-09 22:15:46 [kv_cache_utils.py:1218] GPU KV cache size: 8,522,153 tokens, Maximum concurrency for 1,048,576 tokens per request: 8.13x
+2026-12-09T22:16:11Z boot: INFO:     Application startup complete.
+2026-12-09T22:16:11Z container: vllm-jump-test:f8d35134 started 2026-12-09T22:12:39.059027464Z restarts 0 policy unless-stopped binds 36
+2026-12-09T22:16:11Z SWITCHED to run-qwen38fn-jump.sh in 214 s

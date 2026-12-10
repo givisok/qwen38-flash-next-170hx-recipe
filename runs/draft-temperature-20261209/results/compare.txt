@@ -1,0 +1,97 @@
+arm       end          sha               nd       needle  restarts errors FOREIGN rc≠0
+A0 base   DONE         882fad510bc0d6c3  0/862    18/18          0      2       0    0
+A1 p=1    DONE         882fad510bc0d6c3  0/862    18/18          0      0       0    0
+A2 s=0.5  DONE         882fad510bc0d6c3  0/862    18/18          0      0       0    0
+A3 s=0.2  DONE         882fad510bc0d6c3  0/862    18/18          0      0       0    0
+A0' base  DONE         882fad510bc0d6c3  0/862    18/18          0      0       0    0
+
+sampled traffic, the agents' sampling (acceptance of the draft tokens; tokens a step; per-request decode tok/s = the mean of the lane medians)
+arm        N=1 acc tok/step   tok/s pass |  N=8 acc   tok/s pass |  N=16 acc   tok/s |  all acc for.lanes
+A0 base      54.3%     3.17   207.3    1 |    53.3%   126.0    2 |     53.9%   116.2 |    53.7%        0
+A1 p=1       57.3%     3.29   211.3    1 |    57.4%   135.6    2 |     58.2%   118.2 |    57.6%        0
+A2 s=0.5     57.8%     3.31   213.7    1 |    57.2%   132.0    2 |     58.3%   106.1 |    57.6%        0
+A3 s=0.2     54.8%     3.19   210.0    1 |    55.7%   128.3    2 |     55.8%   114.5 |    55.5%        0
+A0' base     53.9%     3.15   206.1    1 |    54.3%   139.8    2 |     52.7%   101.7 |    53.8%        0
+
+N=1, by lane: acceptance, % of the draft tokens
+arm       code        prose-en    prose-ru    reason      agent       structured      ALL   per position 0/1/2/3, % (all lanes)
+A0 base          74.8        43.9        40.1        48.7        54.4       100.0   54.3   77 59 46 36
+A1 p=1           77.8        47.4        41.2        53.6        58.9        99.8   57.3   80 63 48 38
+A2 s=0.5         79.8        48.0        43.4        51.9        55.8        99.8   57.8   81 63 49 38
+A3 s=0.2         75.8        45.1        41.2        49.1        53.5       100.0   54.8   78 60 46 36
+A0' base         73.5        43.9        40.1        48.7        54.3       100.0   53.9   77 58 45 35
+N=1, by lane: per-request decode tok/s (the lane medians, the mean over passes)
+A0 base         238.3       162.3       158.5       176.8       220.1       287.9  207.3   time-weighted 191.6
+A1 p=1          244.6       165.3       158.0       186.2       229.2       284.7  211.3   time-weighted 195.8
+A2 s=0.5        247.3       179.7       161.4       180.0       229.1       285.0  213.7   time-weighted 199.7
+A3 s=0.2        239.4       162.7       159.9       180.5       231.0       286.3  210.0   time-weighted 193.4
+A0' base        236.6       161.7       157.6       176.0       217.9       286.7  206.1   time-weighted 190.2
+N=1, by lane: ms per verification step / tokens a step
+A0 base    17.3/3.99 17.2/2.76 17.0/2.60 17.3/2.95 17.3/3.17 17.4/5.00
+A1 p=1     17.3/4.11 17.3/2.89 17.1/2.65 17.4/3.14 17.3/3.35 17.5/4.98
+A2 s=0.5   17.3/4.19 17.2/2.91 17.0/2.74 17.4/3.07 17.4/3.22 17.5/4.98
+A3 s=0.2   17.3/4.03 17.3/2.80 17.0/2.65 17.4/2.96 17.3/3.13 17.5/5.00
+A0' base   17.3/3.94 17.3/2.76 17.0/2.60 17.4/2.95 17.4/3.16 17.5/5.00
+
+N=8, by lane: acceptance, % of the draft tokens
+arm       code        prose-en    prose-ru    reason      agent       structured      ALL   per position 0/1/2/3, % (all lanes)
+A0 base          76.3        43.8        39.9        45.7        49.9       100.0   53.3   76 58 45 35
+A1 p=1           78.2        47.1        40.2        58.0        56.1       100.0   57.4   80 63 49 38
+A2 s=0.5         79.8        48.0        42.8        52.1        53.5        99.9   57.2   80 63 49 38
+A3 s=0.2         77.0        44.8        42.8        47.9        56.3       100.0   55.7   78 61 47 37
+A0' base         76.8        43.6        40.6        46.6        55.3       100.0   54.3   77 59 46 36
+N=8, by lane: per-request decode tok/s (the lane medians, the mean over passes)
+A0 base         146.7        95.4        93.0       106.1       131.7       183.3  126.0   time-weighted 114.8
+A1 p=1          153.3        99.2        92.2       119.8       138.6       210.5  135.6   time-weighted 120.2
+A2 s=0.5        156.7       100.6        99.0       111.5       140.2       184.3  132.0   time-weighted 120.8
+A3 s=0.2        149.5        93.1       100.2       109.7       139.9       177.6  128.3   time-weighted 117.9
+A0' base        148.5        93.8        97.4       111.6       134.1       253.6  139.8   time-weighted 117.9
+
+N=16, by lane: acceptance, % of the draft tokens
+arm       code        prose-en    prose-ru    reason      agent       structured      ALL   per position 0/1/2/3, % (all lanes)
+A0 base          77.2        44.2        39.0        48.7        55.7       100.0   53.9   77 59 45 35
+A1 p=1           81.2        48.8        40.0        56.1        56.7       100.0   58.2   81 64 49 39
+A2 s=0.5         80.3        49.7        41.4        54.1        58.2       100.0   58.3   81 63 50 39
+A3 s=0.2         79.3        45.1        40.7        48.4        65.8       100.0   55.8   78 60 47 37
+A0' base         73.9        42.2        39.6        47.9        51.0       100.0   52.7   76 58 44 34
+N=16, by lane: per-request decode tok/s (the lane medians, the mean over passes)
+A0 base         112.6        69.7        70.0        78.4       112.5       254.1  116.2   time-weighted 86.8
+A1 p=1          114.7        86.1        66.0        85.2       102.8       254.3  118.2   time-weighted 91.8
+A2 s=0.5        114.9        73.2        69.6        85.1       110.4       183.6  106.1   time-weighted 89.6
+A3 s=0.2        112.6        68.8        70.4        82.7        98.5       253.8  114.5   time-weighted 87.2
+A0' base        110.4        66.5        66.8        83.5        98.0       185.2  101.7   time-weighted 85.0
+
+temperature 0 (the battery's file: solo py/rust/edit/sql tok/s, its acceptance % solo and N=6, N=6 aggregate tok/s, sd_bench N=1 and N=4 per-request medians, N=8 per-request and aggregate tok/s; code prose structured)
+A0 base   solo 173 224 229 354 | acceptance 64.6 64.9 | N=6 720 tok/s 3.59 tok/step | cold TTFT 3.13/3.13 s | greedy x2 byte-identical True
+          sd_bench N=1 245.7 183.1 287.0 | N=4 216.9 122.5 187.5 | N=8 per-req 156.7 113.7 221.3 aggregate 1069 844 1653 | distribution gate measured
+A1 p=1    solo 173 224 230 355 | acceptance 64.6 64.0 | N=6 642 tok/s 3.56 tok/step | cold TTFT 3.19/3.15 s | greedy x2 byte-identical True
+          sd_bench N=1 244.7 182.1 286.8 | N=4 179.0 119.7 180.1 | N=8 per-req 152.3 111.4 220.6 aggregate 961 826 1646 | distribution gate measured
+A2 s=0.5  solo 173 224 230 354 | acceptance 64.6 62.6 | N=6 656 tok/s 3.50 tok/step | cold TTFT 3.17/3.13 s | greedy x2 byte-identical True
+          sd_bench N=1 244.9 183.4 284.1 | N=4 175.1 155.3 245.9 | N=8 per-req 164.0 110.7 183.0 aggregate 979 847 1391 | distribution gate measured
+A3 s=0.2  solo 173 223 229 354 | acceptance 64.6 66.7 | N=6 713 tok/s 3.67 tok/step | cold TTFT 3.16/3.14 s | greedy x2 byte-identical True
+          sd_bench N=1 244.8 183.0 287.4 | N=4 178.2 155.5 187.9 | N=8 per-req 164.9 110.1 181.7 aggregate 963 844 1386 | distribution gate measured
+A0' base  solo 173 224 228 354 | acceptance 64.6 63.5 | N=6 659 tok/s 3.54 tok/step | cold TTFT 3.23/3.14 s | greedy x2 byte-identical True
+          sd_bench N=1 244.8 183.1 287.1 | N=4 179.0 121.7 185.7 | N=8 per-req 157.3 118.9 183.6 aggregate 901 891 1398 | distribution gate measured
+storm A0 base: d1 K=4: storm TTFT 15.01 s, prefill 9274.4 tok/s; decoders tok/s before 193.2, during 15.5, after 8.9; control 956.0 engine steps in 10.02 s = 10.5 ms
+storm A0 base: d2: no summary
+storm A0 base: d3: no summary
+storm A1 p=1: d1 K=4: storm TTFT 15.96 s, prefill 8725.7 tok/s; decoders tok/s before 193.5, during 14.7, after 6.2; control 956.0 engine steps in 10.02 s = 10.5 ms
+storm A1 p=1: d2: no summary
+storm A1 p=1: d3: no summary
+storm A2 s=0.5: d1 K=4: storm TTFT 15.65 s, prefill 8897.0 tok/s; decoders tok/s before 193.2, during 17.7, after 10.1; control 1101.0 engine steps in 10.02 s = 9.1 m
+storm A2 s=0.5: d2: no summary
+storm A2 s=0.5: d3: no summary
+storm A3 s=0.2: d1 K=4: storm TTFT 16.05 s, prefill 8677.5 tok/s; decoders tok/s before 179.7, during 15.0, after 10.6; control 1082.0 engine steps in 10.02 s = 9.3 m
+storm A3 s=0.2: d2: no summary
+storm A3 s=0.2: d3: no summary
+storm A0' base: d1 K=4: storm TTFT 14.93 s, prefill 9323.6 tok/s; decoders tok/s before 148.6, during 10.7, after 4.1; control 1099.0 engine steps in 10.02 s = 9.1 ms
+storm A0' base: d2: no summary
+storm A0' base: d3: no summary
+
+baselines: acceptance over N=1/8/16 A0 base 53.7%, A0' base 53.8%; N=1 tok/s A0 base 207.3, A0' base 206.1
+
+A1 p=1: NOT kept: N=8 per-request tok/s below the better baseline −1.0%; sd_bench N=8 aggregate structured 1645.9 against the baselines' mean 1525.2 (±5%)
+
+A2 s=0.5: NOT kept: N=8 per-request tok/s below the better baseline −1.0%; N=16 per-request tok/s below the better baseline −1.0%; the battery's N=6 acceptance 62.6 against the baselines' mean 64.2 (±1.5); sd_bench N=8 aggregate structured 1391.2 against the baselines' mean 1525.2 (±5%)
+
+A3 s=0.2: NOT kept: acceptance +1.7 pp over the better baseline (needs ≥ +2.0); N=8 per-request tok/s below the better baseline −1.0%; N=16 per-request tok/s below the better baseline −1.0%; the battery's N=6 acceptance 66.7 against the baselines' mean 64.2 (±1.5); sd_bench N=8 aggregate structured 1385.8 against the baselines' mean 1525.2 (±5%)

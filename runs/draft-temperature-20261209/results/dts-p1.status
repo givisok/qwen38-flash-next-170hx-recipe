@@ -1,0 +1,23 @@
+2026-12-09T20:46:18Z arm dts-p1: vllm-jump-test:f8d35134 started 2026-12-09T20:40:10.390208038Z restarts 0 binds 36; yml /root/qwen38fn/runs/nd/dts/stack-p1.yml; tree /root/src/vllm-jump/develop-next; KV GPU KV cache size: 8,518,855 tokens; PLE resident=47.68/47.68GiB (100.0%); HTTP 200
+2026-12-09T20:46:19Z draft keys in the yml the container serves: 1/  (probabilistic x<n> / <scale>)
+2026-12-09T20:46:56Z step logprob-ref: rc=0 in 2 s; requests finished 1; load 0; HTTP 200
+2026-12-09T20:46:56Z   logprob ref: prompt tokens 14844, logprobs 14843, 2.44 s, sha256 882fad510bc0d6c3 -> runs/nd/dts-p1.ref.json
+2026-12-09T20:47:37Z step nd-probe: rc=0 in 6 s; requests finished 18; load 0; HTTP 200
+2026-12-09T20:47:37Z   nd_probe:       run 1 vs 2: differ     0/862 ( 0.0%)  first at  None  mean|d| 0.00000  max|d| 0.0000  top-1 flips   0 (first None)
+2026-12-09T20:50:58Z step battery: rc=0 in 166 s; requests finished 163; load 0; HTTP 200
+2026-12-09T20:50:58Z   battery:   battery acceptance: 64.6% | emitted/step 3.59|
+2026-12-09T20:56:52Z step probe-n1: rc=0 in 319 s; requests finished 106; load 0; HTTP 200
+2026-12-09T20:56:52Z   probe N=1: pass 1 N=1 TOTAL: acceptance 57.3% tok/step 3.29 per-req mean 211.3 tok/s; lanes with foreign traffic 0; errors 0|
+2026-12-09T21:00:34Z step probe-n8: rc=0 in 187 s; requests finished 288; load 0; HTTP 200
+2026-12-09T21:00:34Z   probe N=8: pass 1 N=8 TOTAL: acceptance 57.9% tok/step 3.31 per-req mean 130.4 tok/s; lanes with foreign traffic 0; errors 0|pass 2 N=8 TOTAL: acceptance 56.9% tok/step 3.27 per-req mean 140.8 tok/s; lanes with foreign traffic 0; errors 0|
+2026-12-09T21:02:19Z step probe-n16: rc=0 in 69 s; requests finished 184; load 0; HTTP 200
+2026-12-09T21:02:19Z   probe N=16: pass 1 N=16 TOTAL: acceptance 58.2% tok/step 3.32 per-req mean 118.2 tok/s; lanes with foreign traffic 0; errors 0|
+2026-12-09T21:07:03Z step dist: rc=0 in 249 s; requests finished 7224; load 0; HTTP 200
+2026-12-09T21:07:03Z   distribution gate: 12 prefixes measured
+2026-12-09T21:09:26Z step needle: rc=0 in 107 s; requests finished 19; load 0; HTTP 200
+2026-12-09T21:09:26Z   needle_1m: ctrl-ZULU: ['OK-neg'] needle queries passed: 18/18 
+2026-12-09T21:10:33Z step storm: rc=0 in 31 s; requests finished 2; load 0; HTTP 200
+2026-12-09T21:10:33Z   storm d1 K=4: storm TTFT 15.96 s, prefill 8725.7 tok/s; decoders tok/s before 193.5, during 14.7, after 6.2; control 956.0 engine steps in 10.02 s = 10.5 ms/step; storm 157.0 steps = 101.9 ms/step; errors storm=None decoders=0
+2026-12-09T21:10:33Z   storm d2: no summary
+2026-12-09T21:10:34Z   storm d3: no summary
+2026-12-09T21:10:34Z ARM DONE in 24 min; HTTP 200; restarts 0; errors in the log 0

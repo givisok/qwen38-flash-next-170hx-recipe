@@ -1,0 +1,15 @@
+rc=1
+cuda True NVIDIA CMP 170HX (8, 0)
+29 failed, 90 passed, 438 warnings in 84.85s (0:01:24)
+FAILED tests/v1/spec_decode/test_rejection_sampler_utils.py::test_stochastic_rejection_sample[draft_logits_dtype0-3-0.6]
+FAILED tests/v1/spec_decode/test_rejection_sampler_utils.py::test_stochastic_rejection_sample[draft_logits_dtype0-1-1.0]
+FAILED tests/v1/spec_decode/test_rejection_sampler_utils.py::test_stochastic_rejection_sample[draft_logits_dtype0-3-1.0]
+FAILED tests/v1/spec_decode/test_rejection_sampler_utils.py::test_stochastic_rejection_sample[draft_logits_dtype1-1-0.6]
+FAILED tests/v1/spec_decode/test_rejection_sampler_utils.py::test_stochastic_rejection_sample[draft_logits_dtype1-3-0.6]
+FAILED tests/v1/spec_decode/test_rejection_sampler_utils.py::test_stochastic_rejection_sample[draft_logits_dtype1-1-1.0]
+FAILED tests/v1/spec_decode/test_rejection_sampler_utils.py::test_stochastic_rejection_sample[draft_logits_dtype1-3-1.0]
+FAILED tests/v1/spec_decode/test_rejection_sampler_utils.py::test_greedy_rejection_sample[3]
+FAILED tests/v1/spec_decode/test_rejection_sampler_utils.py::test_synthetic_rejection_sample[3-1.0-unconditional_rates0]
+FAILED tests/v1/spec_decode/test_rejection_sampler_utils.py::test_synthetic_rejection_sample[3-0.0-unconditional_rates1]
+FAILED tests/v1/spec_decode/test_rejection_sampler_utils.py::test_synthetic_rejection_sample[3-1.0-unconditional_rates2]
+FAILED tests/v1/spec_decode/test_rejection_sampler_utils.py::test_synthetic_rejection_sample[3-0.0-unconditional_rates3]
