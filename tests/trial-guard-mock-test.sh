@@ -2,7 +2,7 @@
 # trial-guard-mock-test.sh <trial-guard.sh> - the guard of a trial on a mock rig: the
 # status file, health, the image and the driver are files and functions; the
 # switch is a command that writes a marker. Every path the guard can take.
-G=${1:?guard.sh}
+G=$(readlink -f "${1:?guard.sh}")   # absolute: the mock cds elsewhere
 W=$(mktemp -d /tmp/guard-mock.XXXXXX)
 ok=0; bad=0
 check() { if [ "$1" = 0 ]; then ok=$((ok + 1)); else bad=$((bad + 1)); echo "  FAIL: $2"; fi; }

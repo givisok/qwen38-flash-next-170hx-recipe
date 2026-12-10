@@ -11,6 +11,13 @@
 # nightly was published, so inside no nightly image yet. One commit on the
 # rig: jump/trial-a796-69899 at 60cec85a22, 62 files, +7,323/-202.
 #
+# THE RETRY OF THE EVENING (offers 39-44, on «делай все предложения» at
+# 20:25 MSK; the last part of this record): THE CANDIDATE BOOTED, WAS
+# MEASURED END TO END, AND IS NOT SWITCHABLE BY THE RULE - the N=8 aggregate
+# -5.8 %, the likelihood of code and prose marginally under the floor, one
+# sampled gate 6/6 -> 5/6. Production is as before, verified after every
+# restore. The summary below is the first trial's, of the afternoon.
+#
 # SUMMARY
 #
 # THE CANDIDATE DID NOT BOOT, and the cause is the serving yml, not the port.
@@ -459,3 +466,470 @@ command are given, not defaulted; a restore due without a command is
     trial: not tried.
   - Offer 38 (#69899 as a fix on the fork) is moot while the retry puts
     the commit on the candidate itself.
+
+## The retry: offers 39 to 44 on «делай все предложения» (20:25 MSK)
+
+The word covered all six offers of the first trial; a switch was not in it.
+The order was chosen so that the server is down only for the trial itself: a
+fresh baseline arm on the serving production first (the one of 17:27 was
+taken on the previous boot of the stack), then every check that can run
+beside production, then the trial, then the second boot.
+
+**The outcome.** The candidate booted at the first attempt (`NEW healthy in
+373 s`), passed the suites and the boot line (the KV pool is production's:
+8,515,558 against 8,518,855 on the second boot), and was measured end to
+end. **It is not switchable by the rule.** The N=8 aggregate is 5.8 % below
+production's (the prose lane 13.6 %); the likelihood of code and of prose
+is marginally under the floor (-0.0110 and -0.0105 nat/token against
+-0.010); one sampled gate of the recall probe (FIRST/LAST on the resume
+path) went from 6/6 to 5/6. Outside the rule, the Hermes probe through the
+parser follows the instruction in 40-48 % of its answers against
+production's 72 % - the same prompt on both stacks, on two boots of the
+candidate. Alone the candidate is faster (solo decode +2 to +9 %); with
+company it is slower (the battery's N=6 -13.9 %, parallel agent turns -11 %
+and -19 %), although its draft acceptance is higher. Production is as
+before, verified after each restore: the four corpora of teacher-forced
+logprobs of the restored boot are the same bytes as the baseline arm's.
+
+### Offers 40 to 44, done before the trial (20:30-21:12)
+
+- **40 - base-trial.sh.** Phase 0: before anything is stopped, the two
+  gates beside the serving stack on the candidate's image, tree and the very
+  yml (`jump-config-check.py` with its layer-type gate, 4g; then
+  `jump-modelcheck.py`, 6g; the tree mounted as the launcher mounts it; the
+  serving container's short `VLLM_*` variables in, through an env file that
+  is removed). A gate that does not hold is `GATES failed` and the trial
+  aborts with the serving stack untouched; `SKIP_GATES=1` runs them not,
+  `GATES_ONLY=1` is the gates and out. The candidate's boot ends its wait
+  when the engine has died `DEAD_AFTER` times in its start-up (2;
+  `DEAD_LINE` is switch-to.sh's, "Engine core initialization failed" - 16
+  lines in the first trial's crash log, one per death); the restore's wait
+  is as before. `tests/base-trial-gates-test.sh`: 14 scenarios, 32 checks,
+  on the workstation and on the rig; the resume test still green. Live,
+  beside production: `GATES_ONLY=1` at 21:06:03-21:07:29 on the candidate
+  with the dense config and at 21:07:29-21:08:53 on production's image and
+  tree with the renamed-bridge config - config rc=0, model rc=0 both times,
+  about 45 s per gate; and again in the trial's own preflight (below).
+- **41 - the fork's test on upstream's arm.** `test_hc_small_m_sm80.py` on
+  the candidate's tree: the fake platform answers the capability family for
+  80; 17 tokens are fused; the warmup covers 32 rows; and a second stand-in
+  for the Triton up-projection, which upstream's SM80 arm takes from 32
+  tokens on (the first attempt, without it, failed the 48-token case:
+  "Pointer argument cannot be accessed from Triton (cpu tensor?)" - 26
+  passed, 1 failed, reverted). The second: **27 passed** on GPU 1 in the
+  candidate's image (21:05:01-21:05:47). Committed on the rig as 9ce787768d
+  on `jump/trial-a796-69899`, on 60cec85a22: one file, +26/-9, nothing under
+  `vllm/` changed between the two commits. The diff on the workstation:
+  `rebase-rc0/on-main-a7969e711d-69899-hc-test-20261210.diff` (sha16
+  a379b27520d7856f). Production's own increment keeps its test: it matches
+  its own SM80 arm.
+- **42 - the bridge renamed in production's own config.** On the rig,
+  mode 600, mounted by nothing: `jump-1m-fp8-ssmbf16-mtp4-ngram-idx.yml`,
+  sha16 84f908723f0f2542 - production's yml with the 12 lines of the bridge
+  changed and nothing else (retention 17280 as production serves it). The
+  two gates pass it on production's image and tree (21:07-21:08). It goes
+  into serving at the next switch by a word - on the old base both
+  spellings serve, so a restart for it alone is not worth one; on any base
+  after #71846 the gates refuse the old spelling. Production's yml is as it
+  was (sha16 11f6a319fd5d738a).
+- **43 - the stock copies on the rig synced** to the repository's (21:03:13),
+  the old ones kept as `*.bak-20261210`: `runs/jump-next/scripts/base-trial.sh`
+  105ad6f3dccce0f8 -> 3948c7db6b2cd46e, with `jump-config-check.py`
+  (e11d5b44c955a2a3) and `jump-modelcheck.py` (3e96cf59690c3137) next to it,
+  `trial-guard.sh`, `trial-window.sh`, `second-boot.sh`;
+  `runs/jump/scripts/jump-test.sh` c2da7cfd60a561c1 -> 3657bfee8660b15e;
+  `probes/retention-branch.sh` -> e880f9f1d6dea61d (it names the config it
+  was given: `YML`, default production's; before, it always named
+  production's). The trial's own `bin/` and `bin2/` carry the same files.
+  The resume test on the stock copy: 0 failures.
+- **44 - dense retention, read in the second boot** (below), not in the
+  trial's own arm: `…-a1-rnull-idx.yml`, sha16 c7b6ac968cb98213, the
+  trial's corrected config with the one line
+  `prefix-cache-retention-interval: null`; the two gates pass on it
+  (21:06-21:07).
+
+### The baseline
+
+nextbase-20261210T173029Z on the serving production (the boot of 18:33),
+20:30:29-21:02:52: ARM done, health 200, every step rc=0 (ab_run, turns,
+recall, sd_bench 8, the deep check, the logprobs).
+
+### The trial, as it ran
+
+- 21:11:52 the guard on (a grace of 1500 s); 21:11:55 PREFLIGHT ok.
+- 21:11:55-21:13:19 phase 0 beside the serving stack: the config gate rc=0
+  (the layer types pass), the model gate rc=0 (the target and the draft
+  built on the candidate's image, tree and the very yml). `GATES ok`
+  21:13:19.
+- 21:13:19 the baseline arm skipped (nextbase-20261210T173029Z reused);
+  21:13:20 the serving stack stopped.
+- 21:13:25-21:30:56 the GPU tests on the freed cards, 17 minutes, 15 logs.
+  Every file of the fork passes - draft-head 9, pp-hop 11, ple 156,
+  worker-utils 78, conv1d 328, hc-ops 93, `hc-small-m-sm80` 27 (the adapted
+  test of offer 41), qsa-tiefix 7, marlin-order 54 - and the five logs with
+  failures are the stock tree's own (stock-qsa-ref 26 failed = the fork's
+  qsa-ref with the tie-fix on and off; stock-qsa-prepare 13 failed;
+  stock-topk-topp 7 failed).
+- 21:30:56 the candidate launched; **21:37:09 `NEW healthy in 373 s`.**
+- The boot log: 0 Traceback, 0 ERROR; every switch of the port in the log
+  (PP int8 handoff, router logits FP32, canonical top-k x3, the FN12 cap,
+  the W4A16 draft head, `MTP draft head: loaded` x3, ngram_lookup, the disk
+  offload x3); no JIT compilation during inference; 6 x "Unknown vLLM
+  environment variable" - the same six as in production's boot log (the
+  fork's knobs, read from the environment on both bases). KV cache groups of
+  1728; **GPU KV cache size 8,119,869 tokens** (production 8,518,855:
+  -4.68 %; the second boot's reading, below, is production's), the
+  maximum concurrency 7.74x (8.12x).
+- 21:37:09-22:10:18 the arm trial-new-20261210T181154Z: every step rc=0
+  (ab_run about 9 min, turns 39 s, recall 429 s, sd_bench 8, the deep check
+  12 min, the logprobs 131 s); the PLE table 100 % at the end.
+- 22:10:21 `KEPT candidate serving`; 22:10:26 the window opens on it.
+- 22:10:26-22:13:32 the window's four probes: retention (9 s), hermes (63
+  s), interleave (91 s), hermes-raw (23 s).
+- 22:13:33-22:15:09 the hold: sd_bench 4 and 6 on the candidate (45 s and 51
+  s); the reader released the window.
+- 22:15:12 the window restored production through switch-to.sh: the serving
+  container stopped 22:15:13, started 22:15:14, `SWITCHED … in 219 s` at
+  22:18:51; the guard saw `RESTORED 200`, wrote "production is back; the
+  guard leaves" at 22:18:37 and went. The watchers of the first trial's
+  defect did their work this time.
+- 22:22:33-22:24:46 production verified (`after.sh`): image f8d35134, the
+  container started 22:15:14, 0 restarts, the yml of sha16 11f6a319fd5d738a
+  mounted, health 200, 0 Traceback and 0 ERROR, the KV pool 8,518,855, the
+  PLE 100 %, one container; the teacher-forced logprobs of this boot and the
+  baseline arm's are the same bytes (cmp) on all four corpora.
+- 22:24:46-22:27:42 the same four probes on production: the references of
+  the window's readings.
+
+Nothing served 21:13:20-21:37:09 (24 minutes) and 22:15:13-22:18:30 (3
+minutes); the candidate served instead of production 21:37:09-22:15:13 (38
+minutes).
+
+**The candidate's config differed from production's in two lines, not one.**
+The base, as intended - and `prefix-cache-retention-interval: 0` against
+production's 17280: the first trial's choice ("The configs", above), kept
+for the retry. It touches every measurement that depends on the prefix
+cache (the parallel agent turns, the contention, the recall's cached count,
+the window's retention probe); it does not touch sd_bench (decode of fresh
+prompts), the battery's N=6, solo decode, the needle, or the logprobs (one
+prompt a corpus). `…-ngram-idx.yml` (offer 42) is production's yml with the
+bridge alone changed: the config of the next trial.
+
+### What was measured
+
+#### Speed (baseline -> candidate)
+
+| measurement | baseline | candidate | movement |
+|---|---|---|---|
+| sd_bench N=1, code | 245.3 | 252.8 | +3.1 % |
+| sd_bench N=1, prose | 184.2 | 200.6 | +8.9 % |
+| sd_bench N=1, structured | 287.2 | 293.0 | +2.0 % |
+| sd_bench N=8, code | 1046.5 | 1015.6 | -3.0 % |
+| sd_bench N=8, prose | 841.8 | 727.5 | -13.6 % |
+| sd_bench N=8, structured | 1653.2 | 1593.1 | -3.6 % |
+| the mean of the three lanes at N=8 | 1180.5 | 1112.1 | **-5.8 %** |
+| the battery's N=6 aggregate (6 code tasks of 400 tokens) | 667 | 574 | -13.9 % |
+| the battery's acceptance at T=0, solo / N=6 | 64.6 % / 65.3 % | 67.6 % / 69.4 % | +3.0 / +4.1 points |
+| emitted tokens a step, solo / N=6 | 3.59 / 3.61 | 3.70 / 3.77 | |
+| parallel agent turns, N=4: aggregate | 9951 | 8848 | -11.1 % |
+| parallel agent turns, N=8: aggregate | 12492 | 10121 | -19.0 % |
+| all-served TTFT, N=4 / N=8 | 2.308 s / 3.767 s | 2.605 s / 4.585 s | +12.9 % / +21.7 % |
+| contention: a 500-token decode beside a 200k prefill | 22.67 s | 26.93 s | +18.8 % |
+| contention: the 200k prefill's TTFT | 20.36 s | 24.74 s | +21.5 % |
+| grown-tail TTFT on a cached prefix, tails of 652 to 25,612 tokens | | | -1.6 % to -6.6 % (faster) |
+| cold prefill, 8k / 32k / 120k / 256k | | | -0.0 / -0.2 / +0.1 / +0.5 % |
+| the needle's cold TTFT at 1M | 58.3 s | 58.0 s | |
+| the median TTFT of a turn, turns 2-6 | 0.516 s | 0.511 s | -1 % |
+
+The sd_bench, battery and parallel-turn rows are tok/s (at N=1, per
+request); the rest are seconds. The battery's rows are the battery's own
+measurement (code tasks of 400 tokens at T=0, acceptance from the
+speculation counters). Greedy x2 byte-identity: true on both.
+
+N=4 and N=6 were read once more on each stack (`sd_bench.py 4` and `6`,
+45-51 s a run: production at 21:10-21:11, the candidate in the window),
+aggregate tok/s:
+
+| N | stack | code | prose | structured |
+|---|---|---|---|---|
+| 4 | production | 527.4 | 553.2 | 720.8 |
+| 4 | candidate | 615.2 | 522.8 | 830.9 |
+| 6 | production | 899.1 | 653.1 | 1051.1 |
+| 6 | candidate | 680.4 | 590.9 | 902.3 |
+
+One run at N=4 or N=6 is worth little by the lane: production's own N=4 in
+the battery, half an hour earlier, was 541.6 / 468.8 / 932.9 (the
+candidate's: 535.7 / 405.6 / 878.6). N=6 is the reading that agrees with
+everything else: all three lanes lower on the candidate.
+
+#### Quality by likelihood
+
+Teacher-forced logprobs, one prompt a corpus; both stacks reproduced
+bit-identical against themselves (the noise pairs 0.0000 everywhere).
+
+| corpus | positions | signed mean d | top-1, baseline -> candidate | top-1 flips |
+|---|---|---|---|---|
+| code | 673,265 | **-0.01099 nat/token** | 87.98 % -> 87.58 % (-0.39 points) | 2.71 % |
+| prose | 68,092 | **-0.01051 nat/token** | 57.80 % -> 57.78 % (-0.02 points) | 9.35 % |
+| Russian | 16,306 | -0.00257 nat/token | 64.36 % -> 64.22 % (-0.14 points) | 6.83 % |
+
+The corpus means are computed from the two .bin files of a corpus, not
+summed from the 50k bands of the comparison (`scripts/corpusd.py`).
+
+- Two-sided and nearly symmetric: in the code corpus 289,763 positions
+  moved up (mean +0.0687 nat) and 378,192 down (mean -0.0722).
+- Not uniform. In bands of 5,000 tokens the code corpus loses in
+  80,000-115,000 (-0.10 to -0.18 nat/token a band, top-1 down 3.8 to 6.1
+  points in each of its seven bands) and in 135,000-145,000 (-0.09, -0.08;
+  top-1 -2.9, -3.1); 160,000-170,000 is +0.02 and +0.03; the rest is within
+  +-0.04.
+  The prose corpus loses in 10,000-20,000 (-0.057, -0.029) and in
+  35,000-40,000 (-0.029). What those spans hold is ordinary Python of the
+  same kind as their neighbours, and my own notes.
+- ab_run's LOGPROB gate: top-1 flips 3,976 of 29,040 and 1,265 of 7,469.
+
+#### The deterministic gates and the deep check
+
+- **Needle 1M: 18/18 on both**, the same six codes (ALPHA 969031, BRAVO
+  091797, CHARLIE 815557, DELTA 150011, ECHO 976679, FOXTROT 044416), the
+  absent-station control negative on both, 1,009,152 tokens cached on the
+  second round on both.
+- **Tool calls at T=0**: pass on every form (auto, stream, required), the
+  call byte-identical to the baseline's (`get_weather`, Paris, celsius);
+  the Hermes form parsed 6/6; the no-tools guard holds (0 calls); the chat
+  form holds.
+- **The n-gram copy**: 80 lines found and in order on both. **Speculation**,
+  accepted tokens a draft: ngram_copy 3.98 -> 4.00, ngram_free 1.39 ->
+  1.275, depth 2.05 -> 2.01, 1.78 -> 1.98, 1.86 -> 1.97.
+- **Recall-your-own-reply** (6 conversations; every turn-2 question asked
+  twice on identical tokens, once resumed from the cache and once cold). The
+  codes: resume 36 found, 0 hallucinated, 0 missed, cold the same, on both
+  stacks. **FIRST/LAST: resume 6/6 and cold 6/6 on the baseline; resume 5/6
+  and cold 6/6 on the candidate** (conversation 3). The same answer from
+  the two paths: codes 6/6 on both, the summaries 1/6 on the baseline and
+  0/6 on the candidate; the word overlap of the two summaries 0.626 and
+  0.422. The TTFT of the resumed question 0.3 s on both; at the resume the
+  candidate had 3,456 of 4,975 tokens cached where the baseline had 5,184
+  of 5,770 (retention 0 against 17280).
+- No sampled gate of the deep check turned from pass to fail (the Hermes
+  form's "answered Paris" 4 -> 3 is a count, not a gate).
+
+#### The window: four probes on the candidate, then the same four on production
+
+Every reading has its reference: the same scripts, the same hour.
+
+| probe | production (retention 17280) | candidate (retention 0) | candidate (dense), the second boot |
+|---|---|---|---|
+| retention-branch: a branch at 19,008 / 17,280 / 34,560 / 25,920 / 20,000 tokens of a 40,000-token fill; tokens cached | 17,280 / 0 / 17,280 / 17,280 / 17,280 | 0 / 0 / 17,280 / 17,280 / 17,280 | 13,824 / 15,552 / 32,832 / 20,736 / 19,008 (twice) |
+| the fill again (the control) | 39,984 | 39,984 | 39,984 |
+| a 46,658-token conversation after 2 / 4 / 8 other requests of ~50k, a 200k one, an 800k one; tokens cached | 46,656 every time | 46,656 every time | 46,656 every time |
+| the same; the wall of the turn, s | 0.59 / 0.83 / 0.79 / 0.85 / 0.88 | 0.80 / 0.79 / 0.84 / 0.79 / 0.86 | 0.81 / 0.77 / 0.82 / 0.78 / 0.88 |
+| hermes through the parser, 120 answers: Paris/celsius - Rome/fahrenheit (the previous call) - other | **86 - 34 - 0** (twice) | **57 - 57 - 6** (3 Rome/celsius, 2 Paris/fahrenheit, 1 call without a name or arguments) | **48 - 57 - 15** (5 with no call at all, 4 Paris without a unit, 3 Paris/fahrenheit, 2 Rome/celsius, 1 without a name) |
+| hermes raw, 200 samples, no thinking: Paris/celsius in valid JSON - the previous call - a call without a name or arguments - other | 126 / 125 - 49 / 46 - 21 / 27 - 4 / 2 | 128 - 29 - 35 - 8 | 129 - 32 - 37 - 2 |
+
+Production's raw row shows both of its samples. The dense column is the
+second boot's (below): the control for the Hermes probe - another
+retention, the same candidate.
+
+The two hermes probes do not point the same way. Raw, the candidate gives
+the right pair as often as production (64 % against 63 %) and repeats the
+previous call less (14.5 % against 24.5 %), but a call without a name or
+arguments more often (17.5 % against 10.5 %). Through the parser it repeats
+the previous call as often as it follows the instruction: the right call in
+40 % and 47.5 % of the answers (two boots) against production's 71.7 %
+(twice the same 86 of 120). The rule has no line for this probe: its
+gate is that the call parses, and 6/6 parsed.
+
+### The verdict by the rule
+
+1. **Suites - holds.** CPU: 0 fork-only failing ids (the port's run). GPU:
+   every file of the fork passes on the candidate, the adapted test with 27
+   passed; the failing logs are the stock tree's own.
+2. **Boot - holds.** HTTP 200 in 373 s; 0 Traceback and 0 ERROR; every
+   switch in the log; the KV pool 8,119,869 tokens on the first boot
+   (-4.68 %, within 5 %) and 8,515,558 on the second (-0.04 %).
+3. **Deterministic gates - fails on one sampled gate.** The needle 18/18
+   with the baseline's six codes; the tool calls pass on every form and are
+   byte-identical; the deep check's gates pass; the recall probe has no
+   hallucinated code on either path. FIRST/LAST on the resume path: 5/6
+   against the baseline's 6/6.
+4. **Quality by likelihood - fails, marginally.** Code -0.01099 and prose
+   -0.01051 nat/token against the floor of -0.010; Russian -0.00257 holds.
+   The top-1 of a corpus falls 0.39, 0.02 and 0.14 points (within 0.5), but
+   two bands of 50k in the code corpus fall 2.1 and 2.3 points, and the seven
+   bands of 5k from 80,000 to 115,000 fall 3.8 to 6.1.
+5. **Speed - fails on the aggregate.** Solo decode holds (+3.1, +8.9, +2.0
+   %); cold prefill holds (within +-0.5 % at every length); the median turn
+   TTFT holds (-1 %); the battery's acceptance holds (+3.0 points). **The
+   N=8 aggregate: -5.8 %** (prose -13.6 %). Beside the rule's lines: the
+   battery's N=6 aggregate -13.9 % with a higher acceptance, the parallel
+   agent turns -11.1 % and -19.0 % (these two read with the retention
+   difference in them).
+6. **No sampled gate turned from pass to fail - holds.**
+
+**The candidate is not switchable by this trial.** Outside the rule: the
+Hermes probe through the parser gives the right call 25 to 32 points less
+often than production's, on the same prompt.
+
+### The second boot: the dead-engine rule live, dense retention (offer 44)
+
+`scripts/second-boot.sh`, 22:28:42-22:41:56, 13 minutes, under its own
+guard (the same `trial-guard.sh`, on `second-boot.status`, its driver by
+name). The preflight refused nothing: production serving on its image, the
+candidate's tree clean at 9ce787768d (the adapted test on 60cec85a22).
+
+- **The dead-engine rule, live - the negative boot.** The serving stack was
+  stopped at 22:28:45 and the candidate launched with the first trial's
+  config, the old bridge (`…-a1-r0.yml`). The wait ended after **121 s**, at
+  the second death of the engine ("the engine died in its start-up 2 times:
+  no more waiting"), the crash-looping container removed. On the first trial
+  the same situation cost 13 minutes.
+- **The second boot**, the dense config (`…-a1-rnull-idx.yml`): serving
+  after 202 s; 0 Traceback, 0 ERROR; **GPU KV cache size 8,515,558 tokens**
+  - against production's 8,518,855 that is -0.04 %. The first boot's -4.68 %
+  was the short first boot of a new image, the one the rule remembers from
+  12-05. The pool of the candidate is production's.
+- **Five probes** (22:34:17-22:38:13), the numbers in the window's table:
+  - retention-branch, twice (a new nonce the second time, 45 s later), the
+    same numbers both times. Dense retention on the new base keeps a state
+    at every boundary a prefill step through that prefix has ended on; it is
+    ahead of the other two settings at four of the five cuts and behind
+    production's interval at the first (13,824 against 17,280).
+  - interleave: as on the trial's candidate and on production.
+  - hermes through the parser, 120 answers: **48 Paris/celsius against 57
+    Rome/fahrenheit.** The control the second boot was for: with another
+    retention the candidate repeats the previous call as often as on
+    retention 0 (57 and 57 of 120). It is the candidate's forward pass, not
+    the cache path. The code that renders a chat prompt and the tool parsers
+    did not change between the bases (42 files changed under
+    vllm/entrypoints; none of them `serving_chat.py`, `chat_utils.py`, a
+    renderer or a parser; the increment touches none), so the two stacks
+    were given the same prompt.
+  - hermes raw, 200 samples: 129 Paris/celsius in valid JSON, 37 without a
+    name or arguments, 32 the previous call, 2 other - as on retention 0
+    (128 / 35 / 29 / 8), and unlike production (126 / 21 / 49 / 4).
+- **The restore**: production's launcher at 22:38:13, HTTP 200 at 22:41:36
+  (203 s), the PLE warm at 22:41:56; the guard saw `RESTORED 200` and left
+  at 22:41:43. Nothing served 22:28:45-22:34:17 and 22:38:13-22:41:36 (9
+  minutes); the candidate served 22:34:17-22:38:13.
+- Production verified after it: 22:42:37-22:44:49, as after the first
+  restore - image f8d35134, the container started 22:38:15, 0 restarts, the
+  yml of sha16 11f6a319fd5d738a mounted, health 200, 0 Traceback and 0
+  ERROR, the KV pool 8,518,855, the PLE 100 %, one container, the four
+  corpora byte-identical to the baseline arm's. The four probes ran on
+  production once more (22:44:49-22:47:44): the Hermes probe 86 - 34 again;
+  raw 125 - 46 - 27 - 2; retention and interleave as before.
+
+The evening's downtime, added up: nothing served for 36 minutes (21:13:20
+to 21:37:09, 22:15:13 to 22:18:30, 22:28:45 to 22:34:17, 22:38:13 to
+22:41:36); the candidate served in production's place for 42 minutes.
+
+### What the numbers say, and what they do not
+
+- **Faster alone, slower in company, with a better acceptance.** The
+  candidate emits more tokens a step (3.70 against 3.59 alone, 3.77 against
+  3.61 at N=6) and still gives less at N=6 and N=8: its step is the slower
+  one as soon as more than three requests are decoded together. Cold
+  prefill alone is the same; a prefill that shares the engine with a decode
+  is slower on both sides of the pair (+19 % for the decode, +21 % for the
+  prefill).
+- **Where the parallel loss sits is not found; three candidates were
+  read.**
+  1. *The hyper-connection small-M kernel at 17-31 tokens* (the candidate
+     fuses what production leaves unfused at N=4..6). The bench of 12-01
+     (`runs/hc-small-m-sm80-20261201.txt`) timed it on this card: 8.22 us a
+     layer call at 16 tokens against the unfused path's 10.51, 10.04 against
+     10.08 at 32 - a wash in that range, not a loss of 14 %. Not the cause
+     at N=4..6. The Triton up-projection that the candidate takes from 32
+     tokens on (N=7 and more, and every prefill) was never timed on this
+     card.
+  2. *#73057, the candidate's head commit* ("CuTe-DSL skinny GEMM on
+     SM80"): its plans are keyed to the shapes of Qwen4-35B-A3B (hidden
+     2048); this model's hidden size is 2560. Not taken.
+  3. *The host path of a step*: 129 files, +5,803/-1,486 lines under
+     vllm/v1, vllm/engine and vllm/config between the bases - the scheduler,
+     the engine core, `pp_utils.py` (where the fork's PP hop lives),
+     `gpu_worker.py`, the model runner, the MTP config. The defaults in
+     `arg_utils.py` did not move; the config classes (`vllm.py`,
+     `speculative.py`, `model.py`) changed by about a hundred lines each and
+     were not read line by line. On a rig whose parallel decode is host-bound
+     since 12-03, this is where I would look first.
+- **The likelihood movement is the shape of a different numeric path**: two
+  sided, +-0.07 nat a position on average, a net loss concentrated in a few
+  spans. Whether those spans are a property of their content or of their
+  place in the context is not read: the same 35,000 tokens as a prompt of
+  their own, on a candidate, would say.
+- **Retention 0 keeps a conversation's state through 800k foreign tokens**
+  on the new base (46,656 of 46,658 tokens cached, as production), and
+  loses the first branch off a fresh fill (0 against production's 17,280).
+
+### Lessons of the retry
+
+9. A candidate's config differs from production's by the one thing tried.
+  The trial's config carried retention 0 from the first trial's plan, and
+  the cache-dependent lanes were read with it in them.
+10. A wait's pattern must not match a resident service. My post-restore
+    script waited for "no ple-autowarm" while `ple-autowarm.service` runs
+    `ple-autowarm.sh --watch` for good: five minutes, and a kill of my own
+    waiting script.
+11. An arm's log is read from its start. The battery (solo, N=6, the
+    acceptance) is inside ab_run's log, before the sd_bench lines; I had it
+    for "not measured" and wrote the rule's line 5 half empty.
+12. A log's head shows the file a script was given, not what a container
+    mounted: `ab_run.sh` names production's yml in the candidate arm's head;
+    the mounted one is on the "== stack.yml mounted" line. And the token
+    mask of my reads eats file names of 40 characters and more - it hid
+    that very line.
+13. The rule has no line for a sampled agentic probe. The Hermes probe's
+    right-call rate, read on both stacks in the same hour, is one.
+14. One run of sd_bench at N=4 or N=6 is worth little by the lane
+    (production against itself: 932.9 and 720.8 half an hour apart). The
+    battery's N=6, at the same place in both arms, is the reading to keep.
+15. A probe's reading is taken with its reference, or it is taken again:
+    the window's four probes had none until the same four ran on production
+    ten minutes later.
+16. `sys.executable` is not Python under a harness that runs its commands
+    through a wrapper: a test that launched it started the wrapper seven
+    times. `python3` from the PATH.
+
+### State (22:50 MSK)
+
+- Production: as before the evening - main f8d35134 + fork a2184930ac, A1,
+  yml sha16 11f6a319fd5d738a, health 200; the serving container was started
+  22:38:15 by the second phase's restore and verified at 22:44. Rollback
+  unchanged (`a1-rollout.sh rollback` + `a1-go.sh`).
+- The repository: this record, the tools of offers 40 to 44 (commit de24693
+  on the branch) and `scripts/corpusd.py` with its test are in master after
+  8f18212; the prod tag is unchanged.
+- On the rig, for a next trial: the image vllm-jump-test:a7969e71, the tree
+  /root/src/vllm-jump/trial-a796-69899 at 9ce787768d, the stock tree
+  watch-20261210-stock; the configs `…-ngram-idx.yml` (sha16
+  84f908723f0f2542: production's yml with the bridge alone - the config of
+  the next trial), `…-a1-r0-idx.yml`, `…-a1-rnull-idx.yml`;
+  `runs/nd/trial-a796-69899/` with `bin/`, `bin2/`, `bin3/`, `after.sh`,
+  `postprod.sh`, `corpusd.py`, and the logs of the three phases. The
+  baseline arm nextbase-20261210T173029Z stands on production's stack; its
+  logprobs were reproduced byte-identical on both boots after the restores.
+- Nothing runs on the rig beside production: no watcher, no driver.
+- Offers 39 to 44 are closed, all six done; 38 is moot. Open from here: 45
+  to 48 (below), and the ones of the earlier records.
+
+### Offers open from here
+
+- **45. The Triton HC up-projection timed beside production, no downtime:**
+  the bench of 12-01 (`runs/hc-small-m-sm80-20261201/`) extended to 35-80
+  tokens and to prefill sizes, on the candidate's image - its time against
+  the unfused path and its difference from fp32. Half an hour; says whether
+  the kernel the candidate adds at N=7 and more, and in every prefill, costs
+  time or accuracy on this card.
+- **46. A short window on the candidate, about 40 minutes of downtime:**
+  py-spy on the three workers at N=6 and N=8 (the recipe of 12-01) beside
+  the step counters - whether the parallel step loses its time on the host
+  or on the GPU. By a word.
+- **47. The rule and the config of the next trial:** a line for the Hermes
+  probe's right-call rate (both stacks, the same hour); N=6 of the battery
+  as the parallel line beside N=8, and no single readings at N=4 and N=6
+  without repeats; and the candidate's config `…-ngram-idx.yml` -
+  production's yml with the bridge alone - not the trial's `-a1-r0-idx.yml`.
+- **48. Tomorrow's nightly** (about 10:07 MSK on 12-11; a796 and more): the
+  port applied in three ways, prepare only, as the watch does.

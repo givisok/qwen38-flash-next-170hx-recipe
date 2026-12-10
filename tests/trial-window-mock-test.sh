@@ -1,6 +1,6 @@
 #!/bin/bash
 # trial-window-mock-test.sh <trial-window.sh> - the window on a mock: KEPT -> probes -> hold -> restore; ended -> no window; release ends the hold
-W=${1:?window.sh}; T=$(mktemp -d /tmp/window-mock.XXXXXX); ok=0; bad=0
+W=$(readlink -f "${1:?window.sh}"); T=$(mktemp -d /tmp/window-mock.XXXXXX); ok=0; bad=0
 check() { if [ "$1" = 0 ]; then ok=$((ok + 1)); else bad=$((bad + 1)); echo "  FAIL: $2"; fi; }
 mk() { mkdir -p "$T/$1/jump-next/scripts/probes"; touch "$T/$1/trial-launch.out"; sleep 1.1; printf '%s %s\n' "$(date -u +%FT%TZ)" "$2" > "$T/$1/jump-next/trial.status"; cat > "$T/$1/jump-next/scripts/probes/retention-branch.sh" <<'P'
 #!/bin/bash
