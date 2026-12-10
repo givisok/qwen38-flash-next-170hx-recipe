@@ -1,0 +1,2 @@
+2026-12-10T21:17:46Z guard on: grace 3600 s, end wait 120 s, poll 20 s; the image now vllm-jump-test:f8d35134, healthy yes
+2026-12-10T21:20:46Z guard off by hand

@@ -1,0 +1,3 @@
+second boot 20261210T211747Z:  -> /root/qwen38fn/configs/jump-1m-fp8-ssmbf16-mtp4-ngram-idx.yml on vllm-jump-test:a7969e71
+2026-12-10T21:17:47Z PHASE stop
+2026-12-10T21:17:54Z PHASE second-boot

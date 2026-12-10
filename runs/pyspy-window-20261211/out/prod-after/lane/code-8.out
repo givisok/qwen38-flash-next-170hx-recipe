@@ -1,0 +1,3 @@
+== code N=8 wave 1: per-req median 153.0 tok/s | aggregate 859.2 tok/s | window 2.92 s | completion tokens 163..400 | steps/request 71.0, acceptance 85.7%, tokens/step 4.44, ms/step 41.2
+== code N=8 wave 2: per-req median 160.2 tok/s | aggregate 1041.9 tok/s | window 2.63 s | completion tokens 163..400 | steps/request 76.6, acceptance 87.2%, tokens/step 4.48, ms/step 34.3
+== code N=8 wave 3: per-req median 155.6 tok/s | aggregate 1012.5 tok/s | window 2.70 s | completion tokens 163..400 | steps/request 76.9, acceptance 86.7%, tokens/step 4.46, ms/step 35.1

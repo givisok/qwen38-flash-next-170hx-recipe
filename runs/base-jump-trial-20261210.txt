@@ -18,6 +18,15 @@
 # sampled gate 6/6 -> 5/6. Production is as before, verified after every
 # restore. The summary below is the first trial's, of the afternoon.
 #
+# THE WINDOW OF 2026-12-11 (offer 46, runs/pyspy-window-20261211.txt): WHERE
+# THE LOSS SITS - in the hand-off between the pipeline's stages. A cold prompt
+# beside six decoders takes 29.6 s against production's 15.5 (413 against 281
+# ms a step), every stage waiting for the one before it; in pure decode 5-9 ms
+# a step in the same place. No stage's host work is larger on the candidate.
+# The port's fix is offer 49. CORRECTION of this record: the config named for
+# the next trial (`…-ngram-idx.yml`) does not boot on the new base - it keeps
+# retention 17280; the next trial's config is `…-a1-rnull-idx.yml`.
+#
 # SUMMARY
 #
 # THE CANDIDATE DID NOT BOOT, and the cause is the serving yml, not the port.
@@ -614,6 +623,10 @@ the window's retention probe); it does not touch sd_bench (decode of fresh
 prompts), the battery's N=6, solo decode, the needle, or the logprobs (one
 prompt a corpus). `…-ngram-idx.yml` (offer 42) is production's yml with the
 bridge alone changed: the config of the next trial.
+  (CORRECTED 2026-12-11: that file does not boot on the new base - it keeps
+  retention 17280, which the base refuses for a Mamba hybrid; it cost the
+  first py-spy window, `runs/pyspy-window-20261211.txt`. The config of the
+  next trial is `…-a1-rnull-idx.yml`, gated 2026-12-11 00:25 MSK.)
 
 ### What was measured
 
@@ -905,14 +918,20 @@ to 21:37:09, 22:15:13 to 22:18:30, 22:28:45 to 22:34:17, 22:38:13 to
   /root/src/vllm-jump/trial-a796-69899 at 9ce787768d, the stock tree
   watch-20261210-stock; the configs `…-ngram-idx.yml` (sha16
   84f908723f0f2542: production's yml with the bridge alone - the config of
-  the next trial), `…-a1-r0-idx.yml`, `…-a1-rnull-idx.yml`;
+  the next trial), `…-a1-r0-idx.yml`, `…-a1-rnull-idx.yml` (CORRECTED
+  2026-12-11: `…-ngram-idx.yml` does not boot on the new base; the config of
+  the next trial is `…-a1-rnull-idx.yml`, sha16 c7b6ac968cb98213);
   `runs/nd/trial-a796-69899/` with `bin/`, `bin2/`, `bin3/`, `after.sh`,
   `postprod.sh`, `corpusd.py`, and the logs of the three phases. The
   baseline arm nextbase-20261210T173029Z stands on production's stack; its
   logprobs were reproduced byte-identical on both boots after the restores.
 - Nothing runs on the rig beside production: no watcher, no driver.
+  (CORRECTED 2026-12-11: the suites' read-only monitor.sh of 12-10 15:16
+  was alive until 12-11 01:00 MSK, logging health and memory once a minute;
+  stopped then by its own switch.)
 - Offers 39 to 44 are closed, all six done; 38 is moot. Open from here: 45
   to 48 (below), and the ones of the earlier records.
+  (2026-12-11: 45 and 46 are closed too; open are 47, 48 and 49.)
 
 ### Offers open from here
 
@@ -928,11 +947,24 @@ to 21:37:09, 22:15:13 to 22:18:30, 22:28:45 to 22:34:17, 22:38:13 to
 - **46. A short window on the candidate, about 40 minutes of downtime:**
   py-spy on the three workers at N=6 and N=8 (the recipe of 12-01) beside
   the step counters - whether the parallel step loses its time on the host
-  or on the GPU. By a word.
+  or on the GPU. By a word. (DONE 2026-12-11, 00:11-00:59 MSK, on «Да давай»:
+  `runs/pyspy-window-20261211.txt` - neither: in the hand-off between the
+  stages; the first window of the night was lost to `…-ngram-idx.yml`.)
 - **47. The rule and the config of the next trial:** a line for the Hermes
   probe's right-call rate (both stacks, the same hour); N=6 of the battery
   as the parallel line beside N=8, and no single readings at N=4 and N=6
   without repeats; and the candidate's config `…-ngram-idx.yml` -
-  production's yml with the bridge alone - not the trial's `-a1-r0-idx.yml`.
+  production's yml with the bridge alone - not the trial's `-a1-r0-idx.yml`
+  (CORRECTED 2026-12-11: `…-ngram-idx.yml` does not boot on the new base;
+  the config is `…-a1-rnull-idx.yml`, gated. A third line belongs in the
+  rule now: a mixed step - a cold prompt beside six decoders, production
+  15-16 s.)
 - **48. Tomorrow's nightly** (about 10:07 MSK on 12-11; a796 and more): the
   port applied in three ways, prepare only, as the watch does.
+- **49. The hand-off of the port, fixed and proven in a window of about ten
+  minutes (2026-12-11):** a trial branch with the overlap of the stages
+  restored (no wait_sends at a step start, the hop's metadata out at the
+  forward launch, a receive that does not block the next stage's
+  preparation - read against production's tree first), the gates, then one
+  window: the draws at K=6 and K=8 with their storms (production's: 15.5
+  and 15.7 s) and the lane pass at N=6 and 8. By a word.

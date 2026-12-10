@@ -1,0 +1,10 @@
+2026-12-10T21:17:47Z serving stack: image vllm-jump-test:f8d35134, started 2026-12-10T19:38:15.166932896Z restarts 0
+2026-12-10T21:17:47Z candidate tree: 9ce787768d, clean; base a7969e711d0c399ab6e652d833873969d54ad5e4
+2026-12-10T21:17:47Z phase 1: stop the serving stack
+2026-12-10T21:17:49Z serving stack stopped
+2026-12-10T21:17:54Z phase 2: the second boot, jump-1m-fp8-ssmbf16-mtp4-ngram-idx.yml
+2026-12-10T21:20:47Z exit with the serving stack down: restoring
+2026-12-10T21:20:47Z restore: back to the serving stack (3 min in)
+2026-12-10T21:24:08Z serving stack back: HTTP 200
+2026-12-10T21:24:28Z PLE warm rc=0: 2026-12-10T21:24:28Z warm (manual --once); before: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | 
+2026-12-10T21:24:28Z second boot over in 6 min

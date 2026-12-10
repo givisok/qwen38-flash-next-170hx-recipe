@@ -1,0 +1,340 @@
+# The py-spy window on the candidate a7969e711d (offer 46, 2026-12-11 00:11 -
+# 00:59 MSK, on the user's «Да давай»): where the parallel loss of the base
+# move sits.
+#
+# ANSWER:
+#   - The loss is in the HAND-OFF BETWEEN THE STAGES of the pipeline, not in
+#     any stage's own work. In a mixed step - a cold 139k-token prompt beside
+#     six decoders - the candidate's second and third stages wait 200 and
+#     224 ms a step for the previous stage (production: 30 and 51), and its
+#     first stage waits 197 ms a step at its one stream sync (production:
+#     18). The step takes 413 ms against 281; the prompt is prefilled in
+#     29.6 s against 15.5 (at eight decoders: 24.0 against 15.7). The host
+#     work of every stage is EQUAL OR LOWER on the candidate (the first
+#     stage's host work besides the sync: 151 against 200 ms a step; its
+#     model forward alone 110 against 137).
+#   - In pure decode the same hand-off costs less, and not always. At one
+#     stream the candidate is 0.2-0.3 ms a step the faster. At four to six
+#     streams, in the windows where the stages wait for each other, it is
+#     5-9 ms a step the slower (32.2 against 22.9-26.9 at four, 34.9 against
+#     28.0-29.3 at six, by the counters), all of it the first stage's wait at
+#     the PLE reader's stream sync (ngram_embedding.py:923: 8.8 -> 15.7 ms a
+#     step at six); the later stages then wait 17.6 and 7.6 ms for their
+#     predecessor
+#     (production in the same kind of window: 11.2 and 0.2). Wave by wave the
+#     candidate has a fast regime that is as fast as production's (prose at
+#     six: 26.1-26.4 against production's 25.9 on its first boot) and a slow
+#     one 6-9 ms slower (36.6 against 29.7).
+#   - Not it: the host code of the step (equal), the draft path (FASTER on
+#     the candidate: propose 8.0 -> 5.6, sample_tokens 13.2 -> 10.4 ms a
+#     step at six), the HC kernel (offer 45).
+#   - Where to look in the port: the fork's int8 hop (pp_hop.py, identical
+#     in both trees) is handed over through upstream's new transport on the
+#     candidate - send at the end of execute_model, a blocking metadata
+#     receive at the next stage's step start, wait_sends() at every step
+#     start, copy_received into persistent buffers (gpu_worker.py 55+/107-,
+#     pp_utils.py 168+/47-, pp_transport 140+/28-). Production's tree has no
+#     wait_sends. This is a reading of the profiles against the diff, NOT an
+#     experiment: offer 49 is the experiment.
+#   - Production came back by the drivers' own path twice and is itself:
+#     logprobs byte-identical to the baseline arm's after the second window,
+#     the lane curve before and after within +-1.8 ms (one point +4.6), the
+#     storm 15.7 s against 15.4.
+#   - Downtime of the night: 19 min 00 s in two windows - the first (6 min
+#     19 s) lost to an ungated config, mine.
+#
+# WHAT IT DOES NOT SAY: which line of the port makes the hand-off block, and
+# whether restoring the overlap brings the mixed step back to 15 s. One
+# more window of about ten minutes on a trial branch says both (offer 49).
+
+## The kit
+
+- `runs/pyspy-window-20261211/` (this directory): `w46.sh check|gates|before|
+  go` - the window's wrapper; `w46-lane.sh` + `w46-lane-table.py` - the step
+  time against N of whichever stack serves (lane_probe.py at the twelve
+  points of 12-10, three waves a point); `w46-draws.sh` + `w46-mix.py` - the
+  py-spy draws: scripts/mix_run.py with one change (the workers are found by
+  their title as before, with a fallback to the processes that hold the
+  GPUs); K decoding streams, a 10 s control window of pure decode with
+  py-spy (`--nonblocking -r 100 --threads --idle --format raw`) on the three
+  workers and the server's counters around it, then a storm: one cold
+  139k-token prompt beside the streams; `w46-profile.py` (a draw's profiles
+  and a two-draw comparison), `w46-steps.py` (the counters), `w46-handoff.py`
+  (the hand-off table below); `w46-post.sh` - what second-boot.sh runs after
+  its restore (PROD_REFS): prod-refs.sh, the logprobs of the boot against the
+  baseline arm's (after.sh), the lane pass and one draw; `kit.sh` packs the
+  kit with scripts/lane_probe.py and scripts/prod-refs.sh for the rig.
+- The drivers are the evening's: `scripts/second-boot.sh` under
+  `scripts/trial-guard.sh` (the copies in the trial's bin2/, sha16
+  c6ac8f24ef3e0839 and the guard's), BASE_TRIAL = the trial's
+  bin/base-trial.sh. What the wrapper adds is the order: gates on the very
+  yml, the before pass on the boot that serves, and only then the word.
+- `out/`: the logs of both windows, the four passes (production before the
+  first window, before the second, the candidate, production after), the
+  references and the logprob comparison after the window, and
+  `profiles.json` (every draw's profiles, trimmed). The raw py-spy captures
+  stay on the rig: runs/nd/trial-a796-69899/w46/{before.20261210T212633Z,
+  before,cand,after}/d*/raw_*.
+
+## The first window, lost (00:17:47 - 00:24:08, 6 min 19 s down)
+
+- The candidate was started with `…-ngram-idx.yml` - the config the trial
+  of 12-10 named for the next trial: "production's yml with the bridge
+  alone". It carries production's `prefix-cache-retention-interval: 17280`,
+  and the new base refuses a positive interval for a Mamba hybrid (the sweep
+  of 12-05 says so, section 4: 0 or None). The engine died at its
+  construction ten times (its docker log): `Value error,
+  prefix_cache_retention_interval (17280) must be 0 or None for Mamba and
+  hybrid Mamba models`.
+- The dead-engine rule did not fire: it counts the line "Engine core
+  initialization failed", and an engine that dies in a validation error
+  never writes it. The driver would have waited its BOOT_TIMEOUT of 900 s.
+  I stood the guard off by its ON file (00:20:46, it left in 5 s), then sent
+  the driver TERM: its exit trap restored production (00:20:47 -> HTTP 200
+  at 00:24:08, the PLE warm at 00:24:28, "second boot over in 6 min").
+- Two things of mine: the yml was never gated (the lesson of 12-10 says:
+  the gates on the very yml before the stop - I ran second-boot.sh's own
+  preflight, which checks that the file exists), and the config named for
+  the next trial on 12-10 does not boot on the new base. The config of the
+  next trial is `…-a1-rnull-idx.yml` (dense retention; sha16
+  c7b6ac968cb98213), the one that booted twice on 12-10.
+
+## The gates (00:24:48 - 00:26:20), and their two tests
+
+- `w46.sh gates` is base-trial.sh's phase 0 on the candidate's image, tree
+  and the very yml, beside the serving stack: jump-config-check.py (rc=0 in
+  48 s: linear_attention x36, indexed_attention x12) and jump-modelcheck.py
+  (rc=0 in 44 s: target and draft built on the meta device). The mark
+  w46/gates.done carries the yml's sha16; `go` refuses without it.
+- Live, negative: `go` before the gates - "ABORT: the gates have not passed
+  on …-a1-rnull-idx.yml as it is now (sha16 c7b6ac968cb98213)", rc=1,
+  nothing touched (00:24:40).
+- Live, negative, on the config of the lost window (00:55:16 - 00:56:46):
+  both gates rc=1 with the very error of the night. The gates would have
+  caught it in 90 s beside production.
+- The gates were run again on the bootable config afterwards (00:57:00 -
+  00:58:29): rc=0 and rc=0, the mark restored.
+
+## The second window (00:32:29 - 00:54:56)
+
+  00:26:33 - 00:32:04  the before pass on the fresh boot of production
+                        (the lane curve, then the draws K = 1, 2, 4, 6, 8)
+  00:32:29              the guard (grace 3600 s), then second-boot.sh
+  00:32:31              production stopped
+  00:35:48              the candidate serves, after 192 s (KV pool 8,515,558
+                        tokens, 0 Traceback, 0 ERROR)
+  00:35:48 - 00:39:37   probe 1: the lane pass on the candidate
+  00:39:40 - 00:41:49   probe 2: the five draws (a draw 16 s without a storm,
+                        45 s with one)
+  00:41:49              restore, by the raw launcher
+  00:45:12              production back: HTTP 200; the guard left at 00:45:29
+  00:45:31 - 00:54:56   post, on the production that serves: the references
+                        (178 s), the logprobs (130 s), the lane pass, one draw
+  "second boot over in 22 min". Downtime: 12 min 41 s.
+
+## Production against itself: before, after, and the candidate between
+
+The lane pass, the medians of three waves, ms a step:
+
+  lane         N   prod before   candidate   prod after
+  code         1          17.4         17.3          17.4
+  code         2          20.9         21.3          20.0
+  code         3          27.0         29.7          31.6
+  code         4          32.6         33.0          31.8
+  code         6          33.6         42.3          32.4
+  code         8          36.9         38.0          35.1
+  prose        1          17.5         17.3          17.5
+  prose        6          29.7         26.4          29.8
+  prose        8          28.8         36.8          28.9
+  structured   1          17.7         17.5          17.7
+  structured   6          28.3         33.9          28.6
+  structured   8          27.9         34.7          28.8
+
+Production before is the boot of 00:20:47 (the pass of 00:26), after is the
+boot of 00:41:50 (the pass of 00:52): the two agree within 1.8 ms at eleven
+points (code at three: +4.6, 22.4 .. 31.7 in its waves). Production's first
+pass of the night, on the boot of 22:38 (00:12 - 00:15), stands beside them
+in out/prod-boot1/: code 17.4 / 21.7 / 23.3 / 34.7 / 33.4 / 35.1, prose
+17.5 / 25.9 / 29.6, structured 17.8 / 28.4 / 28.5 - at N >= 3 production
+itself moves by several ms from boot to boot and from wave to wave.
+
+The candidate, wave by wave (three waves a point, production's first):
+
+  code     6   33.4 34.2 33.6  |  42.3 34.8 43.9
+  code     8   41.3 33.7 36.9  |  47.8 38.0 36.4
+  prose    6   29.7 29.6 29.7  |  26.4 36.6 26.1
+  prose    8   28.8 27.5 30.3  |  27.5 36.9 36.8
+  structured 6 22.9 28.3 28.4  |  34.1 25.6 33.9
+  structured 8 27.9 24.1 28.7  |  25.3 34.7 34.7
+
+Two regimes on both stacks; the candidate's fast one matches production's,
+its slow one is 6-9 ms slower and takes more of its waves. The draft
+acceptance is the same on both (code 86-88 %, prose 56-59 %): the candidate
+loses time, not drafts.
+
+By the server's counters, the control window of each draw (K streams, pure
+decode), ms a step:
+
+  K                1   2   4   6   8
+  prod, boot 1  17.4 18.9 22.9 29.3 29.2
+  prod, boot 2  17.5 20.0 26.9 28.0 30.1
+  candidate     17.2 22.0 32.2 34.9 28.4
+  prod, after       -   -   -  28.2   -
+
+One 10 s window a point: at eight the candidate's window fell in its fast
+regime. The storm of the same draws - one cold prompt of 139,242 tokens
+beside the streams:
+
+  K          prod, boot 1   prod, boot 2   candidate   prod, after
+  6   time         14.9 s        15.4 s      29.6 s       15.7 s
+      tok/s         9,333         9,026       4,704        8,850
+      decoders *    10.7          11.5        8.3         14.3
+  8   time         15.0 s        15.6 s      24.0 s         -
+      tok/s         9,306         8,922       5,791         -
+      decoders *    12.9          13.1        8.2           -
+  * a decoder's tokens a second while the prompt is prefilled
+
+## The hand-off, ms a step (w46-handoff.py)
+
+The main thread of each stage. Stage 1: its wait at the PLE reader's stream
+sync (ngram_embedding.py:923, the fork's file, identical in both trees) and
+its other host work. Stages 2 and 3: their wait in the blocking receive for
+the previous stage, their host work, and (stage 3) its wait at the GPU sync.
+
+Pure decode:
+
+  K  stack  step  | stage 1: PLE sync + other | stage 2: waits + host | stage 3: waits + host, gpu sync
+  1  prod   17.5  |   10.96 +   4.86          |   10.96 +   4.48      |    6.81 +   5.21,   3.07
+     cand   17.2  |   10.34 +   5.22          |   10.91 +   4.18      |    6.82 +   5.62,   2.61
+  2  prod   20.0  |   13.16 +   5.36          |   14.72 +   3.80      |   13.30 +   5.08,   0.00
+     cand   22.0  |    7.83 +  10.83          |    9.13 +   8.03      |    1.12 +  11.27,   4.51
+  4  prod   26.9  |    7.51 +  15.87          |    8.79 +  12.39      |    0.13 +  14.61,   5.20
+     cand   32.2  |   13.02 +  14.28          |   15.63 +  11.25      |    5.24 +  15.34,   4.41
+  6  prod   28.0  |    8.78 +  15.18          |   11.16 +  11.94      |    0.20 +  15.60,   6.07
+     cand   34.9  |   15.71 +  14.91          |   17.56 +  12.30      |    7.60 +  15.57,   4.29
+  8  prod   30.1  |   11.25 +  15.06          |   13.41 +  11.73      |    0.30 +  15.84,   7.56
+     cand   28.4  |   14.56 +  10.79          |   16.65 +   8.33      |   11.30 +  10.62,   1.90
+
+The mixed step (the storm window):
+
+  K  stack  step   | stage 1: PLE sync + other | stage 2: waits + host | stage 3: waits + host, gpu sync
+  6  prod   281.1  |   17.64 + 200.00          |   29.82 + 178.18      |   51.45 + 167.64,   6.91
+     cand   412.7  |  196.84 + 151.18          |  200.19 + 152.44      |  224.41 + 138.52,   1.81
+  8  prod   225.2  |    7.05 + 155.54          |   22.88 + 146.33      |   25.90 + 144.89,   2.88
+     cand   395.7  |  165.75 + 166.90          |  165.91 + 148.67      |  165.09 + 153.59,   1.48
+
+Read down the candidate's columns: every stage waits for the one before it,
+and the first stage waits at its sync - for a stream that holds its own
+send. Read down production's: the waits are a tenth of it in the mixed step.
+No stage's host work is larger on the candidate; in the mixed step every
+stage's is lower.
+
+## What the profiles say, function by function (K = 6, pure decode)
+
+The candidate against production's second boot, inclusive ms a step; the
+whole comparison is in out/profiles.json:
+
+  stage 1  stage_host_rows (the PLE sync)   10.62 -> 17.84   +7.22
+           execute_model (gpu_worker)       22.76 -> 29.90   +7.14
+           everything else                  within +-0.35, besides the
+                                              transport's new calls (below)
+  stage 2  recv_object, irecv_tensor_dict   11.71 -> 18.12   +6.40
+           execute_model (model_runner)      9.51 ->  9.90   +0.39
+  stage 3  irecv_tensor_dict                 1.34 ->  9.27   +7.93
+           sample_tokens (model_runner)     13.20 -> 10.35   -2.85
+           propose (mtp/speculator)          8.00 ->  5.57   -2.43
+           num_draft_steps                  6.10 ->  4.29   -1.81
+
+The transport's own calls are small on the host (send 0.7-1.1, wait_sends
+0.0-0.03 ms a step): the hand-off blocks the streams, not the threads. New
+on the candidate's stacks: send and recv (vllm/distributed/pp_transport),
+_post_recv (pp_utils), copy_received, prepare_intermediate_tensors.
+
+## Production after the window
+
+- The stack: image vllm-jump-test:f8d35134, the yml mounted
+  jump-1m-fp8-ssmbf16-mtp4-ngram.yml sha16 11f6a319fd5d738a, KV pool
+  8,518,855 tokens, PLE 47.68/47.68 GiB, 0 Traceback, 0 ERROR.
+- The teacher-forced logprobs of the boot (posttrial-20261210T214829Z-lp)
+  against the baseline arm nextbase-20261210T173029Z: IDENTICAL, file for
+  file (cmp), code1 and code2 673,266 positions, prose 68,093, ru 16,307;
+  mean d 0.0000, top-1 flips 0.0 %.
+- The references (the fourth production sample of the night): retention
+  17,280 / 0 on the checkpoint / 17,280 x 3, the control 39,984; Hermes
+  through the parser 84 : 36 (with 86, 86 and 96: 70-80 %); Hermes raw 125
+  Paris against 41 Rome. The interleave probe took 90 s on this cold boot
+  (9 s on a warm one): its foreign prompts were prefilled, not served from
+  the cache.
+- A read of mine: /health answered 000 once at 00:50:36 with a 5 s timeout
+  while the 150k-token logprob requests were in the API process; 200 in
+  1 ms six times a minute later. Not an outage.
+
+## Verdict for the base move
+
+The candidate is not switchable, and the reason is one: the stages of the
+pipeline hand their work over without the overlap production has. Alone
+(one stream) the candidate is the faster stack (0.2-0.3 ms a step, the
+draft path 3-4 ms a step lighter); as soon as a stage has to wait for
+another it loses 5-9 ms a step in pure decode and 130-170 ms a step in a
+mixed step - which is the trial's battery (+7 ms a step at N=6), its
+parallel agent turns (-11 % and -19 %) and its N=8 aggregate (-5.8 %). The
+likelihood movement of the trial is a separate matter (not touched here).
+
+## Lessons
+
+18. The gates on the very yml are a STAGE of the window, not a lesson to
+    remember: the wrapper refuses to stop production without their mark on
+    the file as it is. And a config named "for the next trial" is a claim
+    until it has booted: `…-ngram-idx.yml` never had.
+19. The dead-engine rule counts one line. An engine that dies before it (a
+    VllmConfig validation error) is not seen, and the wait runs to its
+    timeout: 900 s here, 173 s of them lived. Until the rule has a second
+    sign (the container's restart count), give a second boot a short
+    BOOT_TIMEOUT (600 in the wrapper) and watch it.
+20. To end a waiting driver: the guard off first (its ON file; wait until
+    it leaves), THEN TERM to the driver - its exit trap restores. The other
+    order lets the guard switch over the trap's restore 60 s later.
+21. `( … setsid nohup … & )` leaves the wrapper alive until the launched
+    script ends: it waits in do_wait, and so does the wrapper of a launch
+    through ct.sh. Its file is a running script all that time. I overwrote
+    w46.sh at 00:21 with the first wrapper still waiting; it had read its
+    last line and executed nothing more - luck, not design.
+22. "Nothing runs on the rig beside production" is said after `pgrep -f
+    <the trial's directory>`. The suites' read-only monitor of 12-10 15:16
+    ran until 12-11 01:00; the trial's record said otherwise at 22:50.
+23. A health probe with a 5 s timeout reads 000 while a 150k-token request
+    is in the API process. Read /health with a longer timeout, and the
+    metrics' running count, before calling an outage.
+
+## State (01:05 MSK)
+
+- Production: main f8d35134 + fork a2184930ac, A1, yml sha16
+  11f6a319fd5d738a, health 200; the container of the boot of 00:41:50,
+  verified after the window as above. Rollback unchanged
+  (`a1-rollout.sh rollback` + `a1-go.sh`).
+- On the rig, for the next step: the candidate image vllm-jump-test:a7969e71,
+  the tree /root/src/vllm-jump/trial-a796-69899 at 9ce787768d, the gated
+  config `…-a1-rnull-idx.yml` (w46/gates.done = c7b6ac968cb98213), the kit
+  and the raw captures in runs/nd/trial-a796-69899/w46/. The monitor of
+  12-10 is stopped (its monitor.on removed). Nothing else runs beside
+  production.
+- Offer 46 is closed. 47: its config part is settled by this record (the
+  next trial's config is `…-a1-rnull-idx.yml`); the rule's new lines remain
+  (a Hermes right-call line, N=6 of the battery, no single N=4/N=6
+  readings) - and one more belongs there now: a mixed step (a cold prompt
+  beside six decoders; production 15-16 s) as a line of its own.
+  48: tomorrow's nightly with the 12:30 tick, prepare only.
+
+## Offers open from here
+
+- **49. The hand-off of the port, fixed and proven in a window of about ten
+  minutes (by a word):** read the port's hand-off against production's tree
+  (gpu_worker.py, pp_utils.py, pp_transport: send at the end of
+  execute_model, the blocking metadata receive, wait_sends at every step
+  start); a trial branch with the overlap restored - the first candidates:
+  no wait_sends at a step start, the hop's metadata out at the forward
+  launch as on production, a receive that does not block the next stage's
+  preparation; the gates; then one window on the branch: the draws at K=6
+  and K=8 with their storms (production's are here: 15.5 and 15.7 s) and
+  the lane pass at N=6 and 8. The storm time says yes or no in one number.
+  If yes, the port has its fix and the next base trial has a reason.

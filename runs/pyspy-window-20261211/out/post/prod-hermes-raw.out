@@ -1,0 +1,19 @@
+## 21:48:09 stack: vllm-jump-test:f8d35134 started 2026-12-10T21:41:50
+prompt: 462 tokens; tail '"fahrenheit"}}\n</tool_call><|im_end|>\n<|im_start|>user\nThanks. Now the same for Paris, in celsius.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
+== raw completions, 200 samples (server default sampling)
+   125 x valid JSON body: name='get_weather' args={"city": "Paris", "unit": "celsius"} finish=stop
+    41 x valid JSON body: name='get_weather' args={"city": "Rome", "unit": "fahrenheit"} finish=stop
+    20 x valid JSON body: name=None args=null finish=stop
+     5 x other text finish=stop: '<tool_call>\n<function=get_weather>\n<parameter=city>\nRome\n</parameter>\n<parameter=unit>\nfahrenheit\n</'
+           e.g. '<tool_call>\n<function=get_weather>\n<parameter=city>\nRome\n</parameter>\n<parameter=unit>\nfahrenheit\n</parameter>\n</function>\n</tool_call>'
+     3 x other text finish=stop: '<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n<parameter=unit>\ncelsius\n</pa'
+           e.g. '<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n<parameter=unit>\ncelsius\n</parameter>\n</function>\n</tool_call>'
+     2 x valid JSON body: name='get_weather' args={"city": "Paris", "unit": "fahrenheit"} finish=stop
+     1 x other text finish=stop: '<tool_call>\n{"get_weather>": {"city": "Rome", "unit": "fahrenheit"}}\n</invoke>'
+           e.g. '<tool_call>\n{"get_weather>": {"city": "Rome", "unit": "fahrenheit"}}\n</invoke>'
+     1 x other text finish=stop: '<tool_call>\n{"name": "get_weather", "arguments": {"city": "Rome", "unit": "fahrenheit"}}\n\n\n<tool_cal'
+           e.g. '<tool_call>\n{"name": "get_weather", "arguments": {"city": "Rome", "unit": "fahrenheit"}}\n\n\n<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n<parameter=unit>\ncelsius\n</par
+     1 x other text finish=stop: '<tool_call>\n{"weather": {"city": "Paris", "display_location": "Paris, France", "temperature": "61", '
+           e.g. '<tool_call>\n{"weather": {"city": "Paris", "display_location": "Paris, France", "temperature": "61", "feels_like": "60", "weather": "Light Rain", "humidity": "77", "precipitation": "0.1", "wind_speed": "
+     1 x valid JSON body: name='get_weather' args={"city": "Rome", "unit": "celsius"} finish=stop
+## done 21:48:29

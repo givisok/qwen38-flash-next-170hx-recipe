@@ -1,0 +1,3 @@
+2026-12-10T21:32:29Z guard on: grace 3600 s, end wait 120 s, poll 20 s; the image now vllm-jump-test:f8d35134, healthy yes
+2026-12-10T21:45:29Z the trial: RESTORED 200
+2026-12-10T21:45:29Z production is back; the guard leaves

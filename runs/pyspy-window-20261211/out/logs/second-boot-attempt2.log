@@ -1,0 +1,43 @@
+2026-12-10T21:32:30Z serving stack: image vllm-jump-test:f8d35134, started 2026-12-10T21:20:47.756685039Z restarts 0
+2026-12-10T21:32:30Z candidate tree: 9ce787768d, clean; base a7969e711d0c399ab6e652d833873969d54ad5e4
+2026-12-10T21:32:30Z phase 1: stop the serving stack
+2026-12-10T21:32:31Z serving stack stopped
+2026-12-10T21:32:36Z phase 2: the second boot, jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml
+2026-12-10T21:35:48Z   boot log: Traceback 0, ERROR 0; GPU KV cache size: 8,515,558 tokens
+2026-12-10T21:35:48Z the candidate serves after 192 s
+2026-12-10T21:35:48Z phase 3: 2 probes (a budget of 1800 s)
+2026-12-10T21:35:48Z probe 1: timeout 900 bash /root/qwen38fn/runs/nd/trial-a796-69899/w46/w46-lane.sh /root/qwen38fn/runs/nd/trial-a796-69899/w46/cand/lane
+2026-12-10T21:39:37Z probe 1 rc=0 in 229 s -> /root/qwen38fn/runs/nd/trial-a796-69899/second-probe-1-20261210T213230Z.out
+2026-12-10T21:39:37Z   2026-12-10T21:36:05Z code N=1 rc=0 :: == code N=1 wave 2: per-req median 247.9 tok/s | aggregate 247.9 tok/s | window 1.61 s | completion tokens 400..400 | steps/request 93.0, acceptance 83.3%, tokens
+2026-12-10T21:39:37Z   2026-12-10T21:36:22Z code N=2 rc=0 :: == code N=2 wave 2: per-req median 214.7 tok/s | aggregate 414.1 tok/s | window 1.93 s | completion tokens 400..400 | steps/request 90.5, acceptance 85.9%, tokens
+2026-12-10T21:39:37Z   2026-12-10T21:36:40Z code N=3 rc=0 :: == code N=3 wave 2: per-req median 198.6 tok/s | aggregate 562.0 tok/s | window 2.13 s | completion tokens 400..400 | steps/request 88.0, acceptance 89.1%, tokens
+2026-12-10T21:39:37Z   2026-12-10T21:36:59Z code N=4 rc=0 :: == code N=4 wave 2: per-req median 186.5 tok/s | aggregate 520.4 tok/s | window 2.18 s | completion tokens 163..400 | steps/request 63.5, acceptance 87.5%, tokens
+2026-12-10T21:39:37Z   2026-12-10T21:37:19Z code N=6 rc=0 :: == code N=6 wave 2: per-req median 172.8 tok/s | aggregate 769.5 tok/s | window 2.49 s | completion tokens 146..400 | steps/request 71.5, acceptance 87.2%, tokens
+2026-12-10T21:39:37Z   2026-12-10T21:37:40Z code N=8 rc=0 :: == code N=8 wave 2: per-req median 143.2 tok/s | aggregate 935.8 tok/s | window 2.92 s | completion tokens 163..400 | steps/request 76.8, acceptance 86.8%, tokens
+2026-12-10T21:39:37Z   2026-12-10T21:37:57Z prose N=1 rc=0 :: == prose N=1 wave 2: per-req median 190.4 tok/s | aggregate 190.4 tok/s | window 2.10 s | completion tokens 400..400 | steps/request 122.0, acceptance 57.6%, tok
+2026-12-10T21:39:37Z   2026-12-10T21:38:20Z prose N=6 rc=0 :: == prose N=6 wave 2: per-req median 94.9 tok/s | aggregate 545.8 tok/s | window 4.39 s | completion tokens 400..400 | steps/request 119.8, acceptance 58.5%, toke
+2026-12-10T21:39:37Z   2026-12-10T21:38:43Z prose N=8 rc=0 :: == prose N=8 wave 2: per-req median 95.0 tok/s | aggregate 726.3 tok/s | window 4.40 s | completion tokens 400..400 | steps/request 119.2, acceptance 59.0%, toke
+2026-12-10T21:39:37Z   2026-12-10T21:38:59Z structured N=1 rc=0 :: == structured N=1 wave 2: per-req median 285.4 tok/s | aggregate 285.4 tok/s | window 1.40 s | completion tokens 400..400 | steps/request 80.0, acceptance 1
+2026-12-10T21:39:37Z   2026-12-10T21:39:18Z structured N=6 rc=0 :: == structured N=6 wave 2: per-req median 213.4 tok/s | aggregate 1167.0 tok/s | window 2.05 s | completion tokens 400..400 | steps/request 80.0, acceptance
+2026-12-10T21:39:37Z   2026-12-10T21:39:37Z structured N=8 rc=0 :: == structured N=8 wave 2: per-req median 149.7 tok/s | aggregate 1149.0 tok/s | window 2.78 s | completion tokens 400..400 | steps/request 80.0, acceptance
+2026-12-10T21:39:37Z probe 2: timeout 1200 bash /root/qwen38fn/runs/nd/trial-a796-69899/w46/w46-draws.sh /root/qwen38fn/runs/nd/trial-a796-69899/w46/cand 1 2 4 6:540000 8:540000
+2026-12-10T21:41:49Z probe 2 rc=0 in 132 s -> /root/qwen38fn/runs/nd/trial-a796-69899/second-probe-2-20261210T213230Z.out
+2026-12-10T21:41:49Z   2026-12-10T21:39:52Z draw K=1 rc=0 :: decoders started in 0.20 s; not streaming yet: [];storm: prompt_tokens=19 ttft=0.16 s prefill=116 tok/s error=None;  decoders B_storm: -0.0  mean 0.0 tok/s;  ctl
+2026-12-10T21:41:49Z   2026-12-10T21:40:08Z draw K=2 rc=0 :: decoders started in 0.20 s; not streaming yet: [];storm: prompt_tokens=19 ttft=0.16 s prefill=121 tok/s error=None;  decoders B_storm: -0.0 -0.0  mean 0.0 tok/s;
+2026-12-10T21:41:49Z   2026-12-10T21:40:24Z draw K=4 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=19 ttft=0.27 s prefill=71 tok/s error=None;  decoders B_storm: -0.0 -0.0 -0.0 -0.0  mean 0.
+2026-12-10T21:41:49Z   2026-12-10T21:41:09Z draw K=6 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=139242 ttft=29.6 s prefill=4704 tok/s error=None;  decoders B_storm: 7.0 7.6 7.7 10.7 9.1 7
+2026-12-10T21:41:49Z   2026-12-10T21:41:49Z draw K=8 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=139242 ttft=24.04 s prefill=5791 tok/s error=None;  decoders B_storm: 10.4 8.7 10.8 11.0 0.
+2026-12-10T21:41:49Z restore: back to the serving stack (9 min in)
+2026-12-10T21:45:12Z serving stack back: HTTP 200
+2026-12-10T21:45:31Z PLE warm rc=0: 2026-12-10T21:45:31Z warm (manual --once); before: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | 
+2026-12-10T21:45:31Z phase 4: the references on production
+2026-12-10T21:45:31Z post: image vllm-jump-test:f8d35134, started 2026-12-10T21:41:50.764993723Z restarts 0; the yml mounted: jump-1m-fp8-ssmbf16-mtp4-ngram.yml sha16 11f6a319fd5d738a
+2026-12-10T21:45:31Z 1/3 the references (prod-refs.sh)
+2026-12-10T21:48:29Z prod-refs rc=0
+2026-12-10T21:48:29Z 2/3 the logprobs of this boot against the baseline arm's (after.sh)
+2026-12-10T21:50:41Z after.sh rc=0
+2026-12-10T21:50:41Z 3/3 the step time against N after the window, then one draw
+2026-12-10T21:54:24Z the lane pass rc=0
+2026-12-10T21:54:56Z the draw rc=0
+2026-12-10T21:54:56Z post done: health 200; == ms a step against before|lane         N                   after|code          1       +0.0 ( +0.0 %)|code          2       -0.9 ( -4.3 %)|code          3       +4.6 (+17.0 %)|code          4       -0.8 ( -2.5 %)|code          6       -1.2 ( -3.6 %)|code          8       -1.8 ( -4.9 %)|prose         1       +0.0 ( +0.0 %)|prose         6       +0.1 ( +0.3 %)|prose         8       +0.1 ( +0.3 %)|structured    1       +0.0 ( +0.0 %)|structured    6       +0.3 ( +1.1 %)|structured    8       +0.9 ( +3.2 %)|
+2026-12-10T21:54:56Z second boot over in 22 min

@@ -1,0 +1,94 @@
+2026-12-10T21:11:39Z stack: vllm-jump-test:f8d35134 started 2026-12-10T19:38:15.166932896Z
+2026-12-10T21:11:39Z PLE: table resident 47.68/47.68 GiB (100.0%)
+2026-12-10T21:11:56Z code N=1 rc=0 :: == code N=1 wave 2: per-req median 241.4 tok/s | aggregate 241.4 tok/s | window 1.65 s | completion tokens 400..400 | steps/request 95.0, acceptance 80.0%, tokens/step 4.21, ms/step 17.4;== code N=1 wave 3: per-req median 240.8 tok/s | aggregate 240.8 tok/s | window 1.66 s | completion tokens 400..400 | steps/request 95.0, acceptance 80.0%, tokens/step 4.21, ms/step 17.4;
+2026-12-10T21:12:13Z code N=2 rc=0 :: == code N=2 wave 2: per-req median 219.0 tok/s | aggregate 414.0 tok/s | window 1.93 s | completion tokens 400..400 | steps/request 89.0, acceptance 87.8%, tokens/step 4.49, ms/step 21.7;== code N=2 wave 3: per-req median 220.5 tok/s | aggregate 412.9 tok/s | window 1.93 s | completion tokens 400..400 | steps/request 88.5, acceptance 88.3%, tokens/step 4.52, ms/step 21.8;
+2026-12-10T21:12:31Z code N=3 rc=0 :: == code N=3 wave 2: per-req median 186.3 tok/s | aggregate 429.9 tok/s | window 2.24 s | completion tokens 168..400 | steps/request 73.3, acceptance 85.1%, tokens/step 4.40, ms/step 30.6;== code N=3 wave 3: per-req median 211.7 tok/s | aggregate 587.9 tok/s | window 2.04 s | completion tokens 400..400 | steps/request 89.0, acceptance 87.5%, tokens/step 4.49, ms/step 22.9;
+2026-12-10T21:12:48Z code N=4 rc=0 :: == code N=4 wave 2: per-req median 211.6 tok/s | aggregate 559.2 tok/s | window 2.03 s | completion tokens 163..400 | steps/request 64.0, acceptance 86.4%, tokens/step 4.45, ms/step 31.7;== code N=4 wave 3: per-req median 177.8 tok/s | aggregate 509.4 tok/s | window 2.23 s | completion tokens 163..400 | steps/request 64.0, acceptance 85.9%, tokens/step 4.45, ms/step 34.8;
+2026-12-10T21:13:07Z code N=6 rc=0 :: == code N=6 wave 2: per-req median 169.8 tok/s | aggregate 790.4 tok/s | window 2.45 s | completion tokens 168..400 | steps/request 72.5, acceptance 86.8%, tokens/step 4.47, ms/step 33.8;== code N=6 wave 3: per-req median 160.3 tok/s | aggregate 803.7 tok/s | window 2.70 s | completion tokens 177..400 | steps/request 80.8, acceptance 87.1%, tokens/step 4.49, ms/step 33.4;
+2026-12-10T21:13:27Z code N=8 rc=0 :: == code N=8 wave 2: per-req median 152.6 tok/s | aggregate 974.0 tok/s | window 2.75 s | completion tokens 167..400 | steps/request 75.0, acceptance 86.9%, tokens/step 4.47, ms/step 36.6;== code N=8 wave 3: per-req median 161.7 tok/s | aggregate 1015.5 tok/s | window 2.65 s | completion tokens 177..400 | steps/request 75.5, acceptance 86.8%, tokens/step 4.47, ms/step 35.1;
+2026-12-10T21:13:45Z prose N=1 rc=0 :: == prose N=1 wave 2: per-req median 181.0 tok/s | aggregate 181.0 tok/s | window 2.21 s | completion tokens 400..400 | steps/request 126.0, acceptance 54.2%, tokens/step 3.17, ms/step 17.5;== prose N=1 wave 3: per-req median 181.3 tok/s | aggregate 181.3 tok/s | window 2.20 s | completion tokens 400..400 | steps/request 126.0, acceptance 54.2%, tokens/step 3.17, ms/step 17.5;
+2026-12-10T21:14:06Z prose N=6 rc=0 :: == prose N=6 wave 2: per-req median 114.0 tok/s | aggregate 652.0 tok/s | window 3.67 s | completion tokens 400..400 | steps/request 123.2, acceptance 56.3%, tokens/step 3.25, ms/step 29.8;== prose N=6 wave 3: per-req median 140.8 tok/s | aggregate 773.7 tok/s | window 3.09 s | completion tokens 400..400 | steps/request 120.2, acceptance 58.3%, tokens/step 3.33, ms/step 25.7;
+2026-12-10T21:14:29Z prose N=8 rc=0 :: == prose N=8 wave 2: per-req median 119.0 tok/s | aggregate 906.8 tok/s | window 3.52 s | completion tokens 400..400 | steps/request 122.6, acceptance 56.7%, tokens/step 3.26, ms/step 28.7;== prose N=8 wave 3: per-req median 122.8 tok/s | aggregate 891.0 tok/s | window 3.58 s | completion tokens 400..400 | steps/request 120.9, acceptance 57.8%, tokens/step 3.31, ms/step 29.6;
+2026-12-10T21:14:44Z structured N=1 rc=0 :: == structured N=1 wave 2: per-req median 280.1 tok/s | aggregate 280.1 tok/s | window 1.42 s | completion tokens 400..400 | steps/request 80.0, acceptance 100.0%, tokens/step 5.00, ms/step 1;== structured N=1 wave 3: per-req median 279.2 tok/s | aggregate 279.2 tok/s | window 1.43 s | completion tokens 400..400 | steps/request 80.0, acceptance 100.0%, tokens/step 5.00, ms/step 1;
+2026-12-10T21:15:02Z structured N=6 rc=0 :: == structured N=6 wave 2: per-req median 184.3 tok/s | aggregate 1050.4 tok/s | window 2.28 s | completion tokens 400..400 | steps/request 80.2, acceptance 99.9%, tokens/step 4.99, ms/step 2;== structured N=6 wave 3: per-req median 234.7 tok/s | aggregate 1315.3 tok/s | window 1.82 s | completion tokens 400..400 | steps/request 80.2, acceptance 99.9%, tokens/step 4.99, ms/step 2;
+2026-12-10T21:15:20Z structured N=8 rc=0 :: == structured N=8 wave 2: per-req median 220.5 tok/s | aggregate 1653.3 tok/s | window 1.93 s | completion tokens 400..400 | steps/request 80.1, acceptance 99.9%, tokens/step 4.99, ms/step 2;== structured N=8 wave 3: per-req median 189.4 tok/s | aggregate 1397.7 tok/s | window 2.28 s | completion tokens 400..400 | steps/request 80.1, acceptance 99.9%, tokens/step 4.99, ms/step 2;
+== before/lane  (/root/qwen38fn/runs/nd/trial-a796-69899/w46/before/lane; 12 points)
+lane         N  waves  aggregate  tokens/step  acceptance  ms/step   (min .. max)
+code          1      3      241.4         4.21       80.0 %     17.4   (17.4 .. 17.4)
+code          2      3      414.0         4.49       87.8 %     21.7   (21.6 .. 21.8)
+code          3      3      571.7         4.44       86.0 %     23.3   (22.9 .. 30.6)
+code          4      3      511.7         4.45       85.9 %     34.7   (31.7 .. 34.8)
+code          6      3      803.7         4.49       87.1 %     33.4   (28.7 .. 33.8)
+code          8      3      998.7         4.47       86.8 %     35.1   (35.1 .. 36.6)
+prose         1      3      181.1         3.17       54.2 %     17.5   (17.5 .. 17.5)
+prose         6      3      769.3         3.33       58.3 %     25.9   (25.7 .. 29.8)
+prose         8      3      891.0         3.26       56.7 %     29.6   (28.7 .. 30.7)
+structured    1      3      280.1         5.00      100.0 %     17.8   (17.6 .. 17.9)
+structured    6      3     1050.9         4.99       99.9 %     28.4   (22.7 .. 28.4)
+structured    8      3     1397.7         4.99       99.9 %     28.5   (24.1 .. 28.7)
+2026-12-10T21:15:20Z done
+2026-12-10T21:15:20Z stack: vllm-jump-test:f8d35134 started 2026-12-10T19:38:15.166932896Z; py-spy py-spy 0.4.4
+2026-12-10T21:15:20Z VLLM processes: 4 (VLLM::EngineCore x1 VLLM::Worker_PP0 x1 VLLM::Worker_PP1 x1 VLLM::Worker_PP2 x1 )
+2026-12-10T21:15:20Z draw K=1, storm chars 0
+2026-12-10T21:15:35Z draw K=1 rc=0 :: decoders started in 0.20 s; not streaming yet: [];storm: prompt_tokens=19 ttft=0.17 s prefill=114 tok/s error=None;  decoders B_storm: -0.0  mean 0.0 tok/s;  ctl window 10.02 s: drafts +576 iter +576 iter_tokens +2442;health after: 200 errors 0;
+2026-12-10T21:15:35Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 280170 280171 280172
+2026-12-10T21:15:35Z draw K=2, storm chars 0
+2026-12-10T21:15:51Z draw K=2 rc=0 :: decoders started in 0.20 s; not streaming yet: [];storm: prompt_tokens=19 ttft=0.19 s prefill=100 tok/s error=None;  decoders B_storm: -0.0 -0.0  mean 0.0 tok/s;  ctl window 10.02 s: drafts +1058 iter +1058 iter_tokens +4503;health after: 200 errors 0;
+2026-12-10T21:15:51Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 280170 280171 280172
+2026-12-10T21:15:51Z draw K=4, storm chars 0
+2026-12-10T21:16:07Z draw K=4 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=19 ttft=0.2 s prefill=97 tok/s error=None;  decoders B_storm: -0.0 -0.0 -0.0 -0.0  mean 0.0 tok/s;  ctl window 10.02 s: drafts +1749 iter +896 iter_tokens +7636;health after: 200 errors 0;
+2026-12-10T21:16:07Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 280170 280171 280172
+2026-12-10T21:16:07Z draw K=6, storm chars 540000
+2026-12-10T21:16:38Z draw K=6 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=139242 ttft=14.92 s prefill=9333 tok/s error=None;  decoders B_storm: 16.5 16.7 0.0 18.0 12.7 0.3  mean 10.7 tok/s;  ctl window 10.02 s: drafts +2055 iter +843 iter_tokens +8957;health after: 200 errors 0;
+2026-12-10T21:16:38Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 280170 280171 280172
+2026-12-10T21:16:38Z draw K=8, storm chars 540000
+2026-12-10T21:17:09Z draw K=8 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=139242 ttft=14.96 s prefill=9306 tok/s error=None;  decoders B_storm: 14.4 0.0 15.8 19.5 11.4 8.8 14.4 18.6  mean 12.9 tok/s;  ctl window 10.02 s: drafts +2745 iter +687 iter_tokens +12013;health after: 200 errors 0;
+2026-12-10T21:17:09Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 280170 280171 280172
+2026-12-10T21:17:09Z health after: 200; done
+2026-12-10T21:26:33Z stack: vllm-jump-test:f8d35134 started 2026-12-10T21:20:47.756685039Z
+2026-12-10T21:26:34Z PLE: table resident 47.68/47.68 GiB (100.0%)
+2026-12-10T21:26:50Z code N=1 rc=0 :: == code N=1 wave 2: per-req median 241.2 tok/s | aggregate 241.2 tok/s | window 1.65 s | completion tokens 400..400 | steps/request 95.0, acceptance 80.0%, tokens/step 4.21, ms/step 17.4;== code N=1 wave 3: per-req median 240.5 tok/s | aggregate 240.5 tok/s | window 1.66 s | completion tokens 400..400 | steps/request 95.0, acceptance 80.0%, tokens/step 4.21, ms/step 17.5;
+2026-12-10T21:27:07Z code N=2 rc=0 :: == code N=2 wave 2: per-req median 217.5 tok/s | aggregate 418.7 tok/s | window 1.91 s | completion tokens 400..400 | steps/request 92.0, acceptance 83.4%, tokens/step 4.35, ms/step 20.7;== code N=2 wave 3: per-req median 216.6 tok/s | aggregate 415.8 tok/s | window 1.92 s | completion tokens 400..400 | steps/request 92.0, acceptance 83.4%, tokens/step 4.35, ms/step 20.9;
+2026-12-10T21:27:24Z code N=3 rc=0 :: == code N=3 wave 2: per-req median 215.7 tok/s | aggregate 482.1 tok/s | window 1.99 s | completion tokens 163..400 | steps/request 73.7, acceptance 83.8%, tokens/step 4.36, ms/step 27.0;== code N=3 wave 3: per-req median 216.3 tok/s | aggregate 483.1 tok/s | window 1.99 s | completion tokens 163..400 | steps/request 73.7, acceptance 83.6%, tokens/step 4.36, ms/step 27.0;
+2026-12-10T21:27:42Z code N=4 rc=0 :: == code N=4 wave 2: per-req median 212.3 tok/s | aggregate 541.2 tok/s | window 2.07 s | completion tokens 146..400 | steps/request 63.5, acceptance 85.4%, tokens/step 4.42, ms/step 32.6;== code N=4 wave 3: per-req median 197.5 tok/s | aggregate 533.8 tok/s | window 2.13 s | completion tokens 163..400 | steps/request 64.8, acceptance 84.9%, tokens/step 4.40, ms/step 32.9;
+2026-12-10T21:28:01Z code N=6 rc=0 :: == code N=6 wave 2: per-req median 171.3 tok/s | aggregate 789.8 tok/s | window 2.45 s | completion tokens 163..400 | steps/request 71.7, acceptance 87.7%, tokens/step 4.51, ms/step 34.2;== code N=6 wave 3: per-req median 169.2 tok/s | aggregate 790.6 tok/s | window 2.45 s | completion tokens 163..400 | steps/request 72.8, acceptance 85.8%, tokens/step 4.44, ms/step 33.6;
+2026-12-10T21:28:20Z code N=8 rc=0 :: == code N=8 wave 2: per-req median 152.1 tok/s | aggregate 1054.2 tok/s | window 2.80 s | completion tokens 163..400 | steps/request 83.2, acceptance 86.2%, tokens/step 4.45, ms/step 33.7;== code N=8 wave 3: per-req median 164.3 tok/s | aggregate 973.9 tok/s | window 2.62 s | completion tokens 177..400 | steps/request 70.9, acceptance 87.7%, tokens/step 4.51, ms/step 36.9;
+2026-12-10T21:28:38Z prose N=1 rc=0 :: == prose N=1 wave 2: per-req median 180.9 tok/s | aggregate 180.9 tok/s | window 2.21 s | completion tokens 400..400 | steps/request 126.0, acceptance 54.2%, tokens/step 3.17, ms/step 17.5;== prose N=1 wave 3: per-req median 181.1 tok/s | aggregate 181.1 tok/s | window 2.20 s | completion tokens 400..400 | steps/request 126.0, acceptance 54.2%, tokens/step 3.17, ms/step 17.5;
+2026-12-10T21:29:01Z prose N=6 rc=0 :: == prose N=6 wave 2: per-req median 114.7 tok/s | aggregate 656.1 tok/s | window 3.65 s | completion tokens 400..400 | steps/request 123.2, acceptance 56.3%, tokens/step 3.25, ms/step 29.6;== prose N=6 wave 3: per-req median 114.7 tok/s | aggregate 654.7 tok/s | window 3.66 s | completion tokens 400..400 | steps/request 123.2, acceptance 56.3%, tokens/step 3.25, ms/step 29.7;
+2026-12-10T21:29:23Z prose N=8 rc=0 :: == prose N=8 wave 2: per-req median 126.6 tok/s | aggregate 946.8 tok/s | window 3.37 s | completion tokens 400..400 | steps/request 122.6, acceptance 56.6%, tokens/step 3.26, ms/step 27.5;== prose N=8 wave 3: per-req median 110.5 tok/s | aggregate 846.7 tok/s | window 3.77 s | completion tokens 400..400 | steps/request 124.4, acceptance 55.4%, tokens/step 3.22, ms/step 30.3;
+2026-12-10T21:29:38Z structured N=1 rc=0 :: == structured N=1 wave 2: per-req median 281.6 tok/s | aggregate 281.6 tok/s | window 1.42 s | completion tokens 400..400 | steps/request 80.0, acceptance 100.0%, tokens/step 5.00, ms/step 1;== structured N=1 wave 3: per-req median 283.1 tok/s | aggregate 283.1 tok/s | window 1.41 s | completion tokens 400..400 | steps/request 80.0, acceptance 100.0%, tokens/step 5.00, ms/step 1;
+2026-12-10T21:29:56Z structured N=6 rc=0 :: == structured N=6 wave 2: per-req median 185.2 tok/s | aggregate 1054.8 tok/s | window 2.27 s | completion tokens 400..400 | steps/request 80.2, acceptance 99.9%, tokens/step 4.99, ms/step 2;== structured N=6 wave 3: per-req median 184.3 tok/s | aggregate 1050.1 tok/s | window 2.28 s | completion tokens 400..400 | steps/request 80.2, acceptance 99.9%, tokens/step 4.99, ms/step 2;
+2026-12-10T21:30:14Z structured N=8 rc=0 :: == structured N=8 wave 2: per-req median 220.9 tok/s | aggregate 1653.0 tok/s | window 1.93 s | completion tokens 400..400 | steps/request 80.1, acceptance 99.9%, tokens/step 4.99, ms/step 2;== structured N=8 wave 3: per-req median 182.7 tok/s | aggregate 1392.5 tok/s | window 2.29 s | completion tokens 400..400 | steps/request 80.0, acceptance 100.0%, tokens/step 5.00, ms/step ;
+== before/lane  (/root/qwen38fn/runs/nd/trial-a796-69899/w46/before/lane; 12 points)
+lane         N  waves  aggregate  tokens/step  acceptance  ms/step   (min .. max)
+code          1      3      241.2         4.21       80.0 %     17.4   (17.3 .. 17.5)
+code          2      3      415.8         4.35       83.4 %     20.9   (20.7 .. 22.3)
+code          3      3      483.1         4.36       83.8 %     27.0   (22.5 .. 27.0)
+code          4      3      541.2         4.42       85.4 %     32.6   (31.8 .. 32.9)
+code          6      3      790.6         4.49       87.2 %     33.6   (33.4 .. 34.2)
+code          8      3      973.9         4.45       86.2 %     36.9   (33.7 .. 41.3)
+prose         1      3      180.9         3.17       54.2 %     17.5   (17.5 .. 17.6)
+prose         6      3      655.5         3.25       56.3 %     29.7   (29.6 .. 29.7)
+prose         8      3      903.8         3.26       56.5 %     28.8   (27.5 .. 30.3)
+structured    1      3      281.6         5.00      100.0 %     17.7   (17.6 .. 17.7)
+structured    6      3     1054.8         4.99       99.9 %     28.3   (22.9 .. 28.4)
+structured    8      3     1428.1         4.99       99.9 %     27.9   (24.1 .. 28.7)
+2026-12-10T21:30:14Z done
+2026-12-10T21:30:14Z stack: vllm-jump-test:f8d35134 started 2026-12-10T21:20:47.756685039Z; py-spy py-spy 0.4.4
+2026-12-10T21:30:14Z VLLM processes: 4 (VLLM::EngineCore x1 VLLM::Worker_PP0 x1 VLLM::Worker_PP1 x1 VLLM::Worker_PP2 x1 )
+2026-12-10T21:30:14Z draw K=1, storm chars 0
+2026-12-10T21:30:30Z draw K=1 rc=0 :: decoders started in 0.20 s; not streaming yet: [];storm: prompt_tokens=19 ttft=0.15 s prefill=125 tok/s error=None;  decoders B_storm: -0.0  mean 0.0 tok/s;  ctl window 10.02 s: drafts +574 iter +574 iter_tokens +2432;health after: 200 errors 0;
+2026-12-10T21:30:30Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 299130 299131 299132
+2026-12-10T21:30:30Z draw K=2, storm chars 0
+2026-12-10T21:30:45Z draw K=2 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=19 ttft=0.16 s prefill=119 tok/s error=None;  decoders B_storm: -0.0 -0.0  mean 0.0 tok/s;  ctl window 10.02 s: drafts +1000 iter +500 iter_tokens +4357;health after: 200 errors 0;
+2026-12-10T21:30:45Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 299130 299131 299132
+2026-12-10T21:30:45Z draw K=4, storm chars 0
+2026-12-10T21:31:01Z draw K=4 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=19 ttft=0.19 s prefill=100 tok/s error=None;  decoders B_storm: -0.0 -0.0 -0.0 -0.0  mean 0.0 tok/s;  ctl window 10.02 s: drafts +1492 iter +1119 iter_tokens +6410;health after: 200 errors 0;
+2026-12-10T21:31:01Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 299130 299131 299132
+2026-12-10T21:31:01Z draw K=6, storm chars 540000
+2026-12-10T21:31:32Z draw K=6 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=139242 ttft=15.43 s prefill=9026 tok/s error=None;  decoders B_storm: 16.2 0.0 11.9 18.6 20.5 1.8  mean 11.5 tok/s;  ctl window 10.02 s: drafts +2146 iter +1072 iter_tokens +9165;health after: 200 errors 0;
+2026-12-10T21:31:32Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 299130 299131 299132
+2026-12-10T21:31:32Z draw K=8, storm chars 540000
+2026-12-10T21:32:03Z draw K=8 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=139242 ttft=15.61 s prefill=8922 tok/s error=None;  decoders B_storm: 14.8 8.5 14.2 13.6 15.4 11.6 10.3 16.4  mean 13.1 tok/s;  ctl window 10.02 s: drafts +2666 iter +1001 iter_tokens +11429;health after: 200 errors 0;
+2026-12-10T21:32:03Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 299130 299131 299132
+2026-12-10T21:32:03Z health after: 200; done

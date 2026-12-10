@@ -1,0 +1,42 @@
+2026-12-10T21:11:14Z ABORT: bin2 has no second-boot.sh / trial-guard.sh
+2026-12-10T21:11:29Z check: the preconditions hold; PLE table resident 47.68/47.68 GiB (100.0%); free 12 GiB available
+2026-12-10T21:11:29Z plan: before = the lane pass and the draws (1 2 4 6:540000 8:540000) on production; go = the guard (grace 3600 s) + second-boot.sh: stop, jump-1m-fp8-ssmbf16-mtp4-ngram-idx.yml on vllm-jump-test:a7969e71, the lane pass and the draws on the candidate, restore, w46-post.sh
+2026-12-10T21:11:29Z the DRY plan of second-boot.sh:
+2026-12-10T21:11:39Z before: the lane pass and the draws on production, vllm-jump-test:f8d35134
+2026-12-10T21:15:20Z the lane pass rc=0
+2026-12-10T21:17:09Z the draws rc=0
+2026-12-10T21:17:09Z before done: health 200
+2026-12-10T21:17:37Z check: the preconditions hold; PLE table resident 47.68/47.68 GiB (100.0%); free 11 GiB available
+2026-12-10T21:17:37Z plan: before = the lane pass and the draws (1 2 4 6:540000 8:540000) on production; go = the guard (grace 3600 s) + second-boot.sh: stop, jump-1m-fp8-ssmbf16-mtp4-ngram-idx.yml on vllm-jump-test:a7969e71, the lane pass and the draws on the candidate, restore, w46-post.sh
+2026-12-10T21:17:37Z the DRY plan of second-boot.sh:
+2026-12-10T21:17:46Z go: the requests running now 0
+2026-12-10T21:17:46Z starting the guard of the window (grace 3600 s)
+2026-12-10T21:17:47Z guard: 2026-12-10T21:17:46Z guard on: grace 3600 s, end wait 120 s, poll 20 s; the image now vllm-jump-test:f8d35134, healthy yes
+2026-12-10T21:17:47Z starting the window: jump-1m-fp8-ssmbf16-mtp4-ngram-idx.yml on vllm-jump-test:a7969e71, the tree at 9ce787768d
+2026-12-10T21:17:47Z started: guard 1, second-boot 1
+2026-12-10T21:24:40Z ABORT: the gates have not passed on jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml as it is now (sha16 c7b6ac968cb98213): run w46.sh gates
+2026-12-10T21:24:48Z gates on jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml (sha16 c7b6ac968cb98213), image vllm-jump-test:a7969e71, tree 9ce787768d, beside vllm-jump-test:f8d35134
+2026-12-10T21:25:36Z gate config rc=0 :: (MainProcess pid=13) WARNING 12-10 21:25:20 [model.py:2992] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None ;layer types      pass: linear_attention x36, indexed_attention x12: every name is one the model's code writes (32 files of models/qwen4_exp/ and nvidia/);
+2026-12-10T21:26:20Z gate model rc=0 :: (MainProcess pid=13) WARNING 12-10 21:26:02 [model.py:2992] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None ;TARGET MODEL BUILT in 1 s: Qwen4ExpForConditionalGeneration, 24,754,653,297 stored weight elements on meta;DRAFT MODEL BUILT in 0 s: Qwen4ExpMTP, 2,692,599,808 stored weight elements on meta;
+2026-12-10T21:26:20Z gates: config rc=0, model rc=0 - passed on sha16 c7b6ac968cb98213
+2026-12-10T21:26:33Z before: the lane pass and the draws on production, vllm-jump-test:f8d35134
+2026-12-10T21:30:14Z the lane pass rc=0
+2026-12-10T21:32:03Z the draws rc=0
+2026-12-10T21:32:04Z before done: health 200
+2026-12-10T21:32:20Z check: the preconditions hold; PLE table resident 47.68/47.68 GiB (100.0%); free 12 GiB available
+2026-12-10T21:32:20Z the candidate's config: jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml, sha16 c7b6ac968cb98213; the gates: passed on this very file
+2026-12-10T21:32:20Z plan: before = the lane pass and the draws (1 2 4 6:540000 8:540000) on production; go = the guard (grace 3600 s) + second-boot.sh: stop, jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml on vllm-jump-test:a7969e71, the lane pass and the draws on the candidate, restore, w46-post.sh
+2026-12-10T21:32:21Z the DRY plan of second-boot.sh:
+2026-12-10T21:32:29Z go: the requests running now 0
+2026-12-10T21:32:29Z starting the guard of the window (grace 3600 s)
+2026-12-10T21:32:30Z guard: 2026-12-10T21:32:29Z guard on: grace 3600 s, end wait 120 s, poll 20 s; the image now vllm-jump-test:f8d35134, healthy yes
+2026-12-10T21:32:30Z starting the window: jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml on vllm-jump-test:a7969e71, the tree at 9ce787768d
+2026-12-10T21:32:30Z started: guard 1, second-boot 1
+2026-12-10T21:55:16Z gates on jump-1m-fp8-ssmbf16-mtp4-ngram-idx.yml (sha16 84f908723f0f2542), image vllm-jump-test:a7969e71, tree 9ce787768d, beside vllm-jump-test:f8d35134
+2026-12-10T21:56:04Z gate config rc=1 :: (MainProcess pid=13) WARNING 12-10 21:55:47 [model.py:2992] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None ;pydantic_core._pydantic_core.ValidationError: 1 validation error for VllmConfig;  Value error, prefix_cache_retention_interval (17280) must be 0 or None for Mamba and hybrid Mamba models. [type=value_error, input_value=ArgsKwargs((), {'model_co... 'shutdown_timeout': 0}), input_t;    For further information visit https://errors.pydantic.dev/2.14/v/value_error;
+2026-12-10T21:56:46Z gate model rc=1 :: (MainProcess pid=13) WARNING 12-10 21:56:29 [model.py:2992] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None ;pydantic_core._pydantic_core.ValidationError: 1 validation error for VllmConfig;  Value error, prefix_cache_retention_interval (17280) must be 0 or None for Mamba and hybrid Mamba models. [type=value_error, input_value=ArgsKwargs((), {'model_co... 'shutdown_timeout': 0}), input_t;    For further information visit https://errors.pydantic.dev/2.14/v/value_error;
+2026-12-10T21:56:46Z ABORT: gates: config rc=1, model rc=1 - not passed, the window will not start on this yml
+2026-12-10T21:57:00Z gates on jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml (sha16 c7b6ac968cb98213), image vllm-jump-test:a7969e71, tree 9ce787768d, beside vllm-jump-test:f8d35134
+2026-12-10T21:57:45Z gate config rc=0 :: (MainProcess pid=13) WARNING 12-10 21:57:28 [model.py:2992] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None ;layer types      pass: linear_attention x36, indexed_attention x12: every name is one the model's code writes (32 files of models/qwen4_exp/ and nvidia/);
+2026-12-10T21:58:29Z gate model rc=0 :: (MainProcess pid=13) WARNING 12-10 21:58:11 [model.py:2992] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None ;TARGET MODEL BUILT in 1 s: Qwen4ExpForConditionalGeneration, 24,754,653,297 stored weight elements on meta;DRAFT MODEL BUILT in 0 s: Qwen4ExpMTP, 2,692,599,808 stored weight elements on meta;
+2026-12-10T21:58:29Z gates: config rc=0, model rc=0 - passed on sha16 c7b6ac968cb98213

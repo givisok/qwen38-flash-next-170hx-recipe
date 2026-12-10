@@ -1,0 +1,3 @@
+== structured N=1 wave 1: per-req median 284.8 tok/s | aggregate 284.8 tok/s | window 1.40 s | completion tokens 400..400 | steps/request 80.0, acceptance 100.0%, tokens/step 5.00, ms/step 17.5
+== structured N=1 wave 2: per-req median 285.4 tok/s | aggregate 285.4 tok/s | window 1.40 s | completion tokens 400..400 | steps/request 80.0, acceptance 100.0%, tokens/step 5.00, ms/step 17.5
+== structured N=1 wave 3: per-req median 286.3 tok/s | aggregate 286.3 tok/s | window 1.39 s | completion tokens 400..400 | steps/request 80.0, acceptance 100.0%, tokens/step 5.00, ms/step 17.4

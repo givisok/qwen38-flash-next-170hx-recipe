@@ -1,0 +1,10 @@
+second boot 20261210T213230Z:  -> /root/qwen38fn/configs/jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml on vllm-jump-test:a7969e71
+2026-12-10T21:32:30Z PHASE stop
+2026-12-10T21:32:36Z PHASE second-boot
+2026-12-10T21:35:48Z KEPT candidate serving (second boot, jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml); rollback = ./run-qwen38fn-jump.sh
+2026-12-10T21:35:48Z PHASE probes
+2026-12-10T21:41:49Z PHASE restore
+2026-12-10T21:45:12Z RESTORED 200
+2026-12-10T21:45:31Z WARM resident=47.68/47.68GiB (100.0%)
+2026-12-10T21:45:31Z PHASE references
+2026-12-10T21:54:56Z trial over in 22 min
