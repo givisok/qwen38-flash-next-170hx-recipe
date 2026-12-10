@@ -1,0 +1,30 @@
+(MainProcess pid=83) WARNING 12-10 08:00:09 [interface.py:1716] Unknown vLLM environment variable detected: VLLM_MARLIN_MOE_CANONICAL_ORDER
+(MainProcess pid=83) INFO 12-10 08:00:22 [model.py:800] Resolved architecture: Qwen4ExpForConditionalGeneration
+(MainProcess pid=83) WARNING 12-10 08:00:22 [model.py:2992] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None in model's config.json). VLLM_ALLOW_LONG
+(MainProcess pid=83) INFO 12-10 08:00:22 [model.py:2480] Using max model len 1048576
+(MainProcess pid=83) WARNING 12-10 08:00:22 [cpu.py:716] Failed to import from vllm._C_AVX2: ModuleNotFoundError("No module named 'vllm._C_AVX2'")
+(MainProcess pid=83) INFO 12-10 08:00:23 [qsa_indexer.py:41] Qwen QSA canonical top-k active: boundary ties go to the lowest block indices, rows sorted ascending (VLLM_QWEN4_QSA_TOPK_CANONICAL=1)
+(MainProcess pid=83) INFO 12-10 08:00:24 [cache.py:518] Using fp8_e4m3 data type to store kv cache. It reduces the GPU memory footprint and boosts the performance. Meanwhile, it may cause accuracy drop without a proper scaling factor
+(MainProcess pid=83) INFO 12-10 08:00:35 [model.py:800] Resolved architecture: Qwen4ExpMTP
+(MainProcess pid=83) INFO 12-10 08:00:35 [model.py:2480] Using max model len 262144
+(MainProcess pid=83) WARNING 12-10 08:00:35 [config.py:107] Enabling num_speculative_tokens > 1 will run multiple times of forward on same MTP layer,which may result in lower acceptance rate
+(MainProcess pid=83) INFO 12-10 08:00:35 [scheduler.py:421] Chunked prefill is enabled with max_num_batched_tokens=8192.
+(MainProcess pid=83) WARNING 12-10 08:00:35 [config.py:1691] Qwen3.5 model specifies mamba_ssm_dtype='float32' in its config, but --mamba-ssm-cache-dtype='bfloat16' was passed. Using the user-specified value.
+Traceback (most recent call last):
+  File "/extra/jump-config-check.py", line 93, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/extra/jump-config-check.py", line 64, in main
+    vllm_config = engine_args.create_engine_config()
+  File "/work/vllm/engine/arg_utils.py", line 2980, in create_engine_config
+    config = VllmConfig(
+        model_config=model_config,
+    ...<31 lines>...
+        shutdown_timeout=self.shutdown_timeout,
+    )
+  File "/usr/local/lib/python3.14/dist-packages/pydantic/_internal/_dataclasses.py", line 121, in __init__
+    s.__pydantic_validator__.validate_python(ArgsKwargs(args, kwargs), self_instance=s)
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+pydantic_core._pydantic_core.ValidationError: 1 validation error for VllmConfig
+  Value error, prefix_cache_retention_interval (17280) must be 0 or None for Mamba and hybrid Mamba models. [type=value_error, input_value=ArgsKwargs((), {'model_co... 'shutdown_timeout': 0}), input_type=ArgsKwargs]
+    For further information visit https://errors.pydantic.dev/2.14/v/value_error

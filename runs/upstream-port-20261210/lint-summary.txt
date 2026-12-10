@@ -1,0 +1,3 @@
+# the lint on the rig (the image's ruff 0.17.6) over the fork's files: the summary lines; 75 findings, 3 files ruff format would rewrite - the fork's own files, as on 12-06 and on the workstation with 0.17.2
+Found 75 errors.
+3 files would be reformatted, 54 files already formatted

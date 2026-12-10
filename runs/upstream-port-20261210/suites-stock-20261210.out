@@ -1,0 +1,16 @@
+2026-12-10T08:04:59Z   suites stock-20261210T080037Z/parser rc=1 :: 1938 passed, 33 warnings, 2 errors, 384 subtests passed in 245.05s (0:04:05)
+2026-12-10T08:11:57Z   suites stock-20261210T080037Z/core-cache rc=1 :: 775 passed, 37 errors in 399.96s (0:06:39)
+2026-12-10T08:15:57Z   suites stock-20261210T080037Z/sched rc=0 :: 417 passed in 222.62s (0:03:42)
+2026-12-10T08:20:10Z   suites stock-20261210T080037Z/spec rc=1 :: 31 failed, 193 passed, 170 skipped in 233.65s (0:03:53)
+2026-12-10T08:23:37Z   suites stock-20261210T080037Z/qwen4exp rc=0 :: 98 passed, 403 skipped, 1 warning in 189.27s (0:03:09)
+2026-12-10T08:24:39Z   suites stock-20261210T080037Z/config rc=1 :: 6 failed, 12 passed, 1 error in 43.73s
+2026-12-10T08:24:55Z   suites stock-20261210T080037Z/fork rc=4 :: no tests ran in 0.00s
+2026-12-10T08:25:12Z   suites stock-20261210T080037Z/fork-interp rc=4 :: no tests ran in 0.00s
+parser rc=1 :: 1938 passed, 33 warnings, 2 errors, 384 subtests passed in 245.05s (0:04:05)
+core-cache rc=1 :: 775 passed, 37 errors in 399.96s (0:06:39)
+sched rc=0 :: 417 passed in 222.62s (0:03:42)
+spec rc=1 :: 31 failed, 193 passed, 170 skipped in 233.65s (0:03:53)
+qwen4exp rc=0 :: 98 passed, 403 skipped, 1 warning in 189.27s (0:03:09)
+config rc=1 :: 6 failed, 12 passed, 1 error in 43.73s
+fork rc=4 :: no tests ran in 0.00s
+fork-interp rc=4 :: no tests ran in 0.00s

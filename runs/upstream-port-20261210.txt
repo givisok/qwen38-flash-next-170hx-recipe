@@ -1,0 +1,316 @@
+# The fork's increment ported onto the nightlies of 2026-12-09 and 2026-12-10
+# - by hand, on the user's «Погнали дальше и затяни новое что есть в ветках
+# новых» (2026-12-09 22:50 MSK) and «Делай как считаешь нужным» (2026-12-10
+# 07:50 MSK). The watch's dry run has conflicted in five files since
+# upstream #72846 landed (four before), so its automatic pre-flight says
+# port-by-hand and the rig is not touched by it. Two patches came out:
+# `rebase-rc0/on-main-2ef14f90-20261209.diff` (the nightly of 12-09, 58
+# files, sha16 b989b23cad28f6ed) and, when today's nightly superseded it,
+# `rebase-rc0/on-main-a7969e711d-20261210.diff` (57 files, +7,037/-164,
+# sha16 b2301502752c40d4). Both were made and checked on the workstation;
+# the second went through the rig's prep beside production, section 7.
+# Production is untouched: a base move is a server-down trial and a switch,
+# and both wait for the user's word.
+#
+# SUMMARY
+# 1. The method: a scratch worktree at the nightly, `git apply --3way` of
+#    the fork's increment, every conflict block read against both sides,
+#    the result staged and written out as one patch. 6 blocks in 5 files on
+#    the 12-09 nightly; 2 files on today's, because the first patch could
+#    be applied three-way on it.
+# 2. The five resolutions keep the base's new code and the fork's reason
+#    for touching the file: #70829's block with the fork's n-gram check in
+#    front; the fork's logger without the list #71846 removed; the fork's
+#    SM80 small-M branch beside upstream's Triton line; the fork's W4A16
+#    draft head around #72846's "no draft head of its own"; #61363's mask
+#    plus the fork's prefix cache.
+# 3. Two of the fork's tests were adapted to the new base: #72081 refuses
+#    a retention interval for Mamba groups (the four failures the watch
+#    saw on 12-07), and #72846 ends the plain draft head.
+# 4. Today's nightly a7969e711d makes one of the fork's hunks its own:
+#    #72822 enables the fused `hc_up_gate_mix_small_m` on SM80, #73057 the
+#    CuTe-DSL skinny GEMM there. The port keeps upstream's file and drops
+#    the hunk. One behavioural difference to measure at a trial: upstream
+#    takes the small-M kernel below 32 tokens, the fork did below 17.
+# 5. What a base move now brings on the rig's path: the SM80 work above
+#    (the first upstream changes aimed at this class of card on this
+#    architecture), #72080 (split-K Triton down+SiLU), #72846 (no
+#    temporary draft embedding), #72219 native, #71152 (a CUDA graph
+#    warm-up per regime), #70829, #61363. What it costs: the yml's
+#    `prefix-cache-retention-interval` (#72081) and the trial.
+# 6. The rig half, beside production (section 7): the image, the two
+#    trees, lint and the config check done in 21 minutes, the production
+#    yml refused for its retention interval as expected; the stock tree's
+#    eight CPU suites and the fork's parser suite (2074 passed) done; at
+#    11:33:59 MSK the watchdog stopped the suites because the rig was in
+#    use again. The rest is resumable and runs by itself after 20 quiet
+#    minutes; its verdict will be added here.
+#
+# Timeline (MSK): 2026-12-09 23:00-23:40 the hand port onto 2ef14f90f0;
+# 2026-12-10 09:50 one tick run by hand (my usage check of upstream-run.sh
+# without an argument; read-only, nothing started); 10:07 today's nightly
+# published; 10:27-10:36 the re-port onto a7969e711d and its checks;
+# 10:39 the rig half started; 11:33:59 stopped by the watchdog on traffic;
+# 11:38 the helper that waits for a quiet rig started.
+
+## 1. The patches
+
+| | the nightly of 12-09 | the nightly of 12-10 |
+|---|---|---|
+| base | `2ef14f90f01ff9db39141c957f6935e6480ea898` | `a7969e711d0c399ab6e652d833873969d54ad5e4` |
+| commits past production's base `f8d35134` | 307 | 424 |
+| patch | `rebase-rc0/on-main-2ef14f90-20261209.diff` | `rebase-rc0/on-main-a7969e711d-20261210.diff` |
+| sha16 | b989b23cad28f6ed | b2301502752c40d4 |
+| files, lines | 58, +7,054/-166 | 57, +7,037/-164 |
+| made from | `patches/jump-increment-20261206.diff`, `--3way`, 6 blocks in 5 files | the 12-09 patch, `--3way`, 2 files |
+| worktree | `rebase-rc0/wt-on-main-2ef14` | `rebase-rc0/wt-on-main-a796` |
+
+Both apply clean with `git apply --check` on a pristine tree at their
+nightly. Between them every file's change is identical except the three
+that differ from the 12-06 pre-flight too: `nvidia/mtp.py` and the two
+adapted tests. Against `on-main-c0e35334-20261206.diff` the 12-09 patch
+carries the identical change in 55 of 58 files.
+
+What the 57 files are: all of them Python, 30 under `vllm/` - the parser
+9, the Qwen4Exp model 8, `vllm/v1` 7 (the n-gram and MTP speculators, the
+scheduler), the renderers 2, `model_executor` 2, `config` 1, the package
+itself 1 - and 27 tests. By origin: 19 files the fork adds (five under
+`vllm/`: the PP int8 hop, the quantized draft head, the precision module,
+the QSA top-k fix, the prefix tokenization cache; the other 14 are tests)
+and 38 of upstream's files that it edits.
+
+## 2. The five files, and what each resolution keeps
+
+- **`vllm/config/speculative.py`.** The base's #70829 block
+  (`prefill_skip_draft_verification` and its validation) stands as it is;
+  the fork's `if self.ngram_lookup: self._validate_ngram_lookup(config_cls)`
+  stands in front of it. The two validations do not read each other's
+  fields.
+- **`vllm/models/qwen4_exp/nvidia/model.py`.** The fork's `logger =
+  init_logger(__name__)` is kept (the int8 PP handoff logs through it);
+  `_QSA_LAYER_TYPES`, which the fork still listed, is gone: #71846 tests
+  `layer_type == "indexed_attention"` instead.
+- **`vllm/models/qwen4_exp/nvidia/hyperconnection.py`** (on 12-09). The
+  fork's SM80 small-M branch (at most 16 tokens) comes first, then
+  upstream's own `sm80 ... >= 32` Triton line - #71906 is upstream's now,
+  and #72080's `_use_hc_down_silu_triton` applied cleanly. Between 17 and
+  31 tokens neither kernel was taken: the stock path. On 12-10 the file is
+  upstream's, section 4.
+- **`vllm/models/qwen4_exp/nvidia/mtp.py`.** #72846 stopped building the
+  draft's own embedding and head before `load_eagle_model` installs the
+  target's (the class says `has_own_embed_tokens = False`; at PP > 1 the
+  target keeps its embedding on the last rank through
+  `spec_decode_needs_target_embed`). The fork's W4A16 draft head is built
+  only when `VLLM_MTP_DRAFT_HEAD_PATH` is set (`self.lm_head = None;
+  self.draft_head_quantized = False` to begin with, then
+  `build_quant_draft_head`, and `has_own_lm_head = True` so the target's
+  head is not shared over it); `load_weights` takes the base's filter -
+  it drops `lm_head.` and `model.embed_tokens.` - and fills the quantized
+  head after it with the fork's `load_quant_draft_head`. The fork's QSA
+  cache-scale remap and `mtp_hidden_norm` are as before. This is the one
+  file where the port's change against the base is not the 12-06 change.
+- **`vllm/renderers/hf.py`.** The base's `want_special_tokens_mask`
+  (#61363) and the fork's `prefix_cache` parameter with its docstring.
+
+## 3. Two tests adapted
+
+- `tests/v1/core/prefix_cache/test_decode_resume_fine_hash_unit.py`: four
+  cases of `CROSSED` carried a retention of 192, which #72081 refuses for
+  Mamba groups (only 0 or None) - the four failures the watch saw on
+  12-07. They are 0 and None now, sparse and dense.
+- `tests/models/qwen4_exp/test_draft_head.py`:
+  `test_the_plain_head_takes_the_checkpoint` expected the checkpoint's head
+  on a plain draft head, which #72846 ends. It is
+  `test_the_plain_head_is_not_the_checkpoint_s`: the head and the
+  embedding tensors are dropped, as in the quantized case.
+
+## 4. Today's nightly and the re-port
+
+`a7969e711d` was published at 10:07 MSK, 117 commits past `2ef14f90f0`
+and 424 past production's base; main is 12 further. The rule says the
+newest nightly is the base, so the 12-09 patch was applied three-way on
+it: 56 files clean, two in conflict.
+
+- **`vllm/envs.py`**: upstream added `VLLM_DSV41_EXPERT_COUNTS` at the
+  line where the fork adds its variables, in the class and in the
+  dictionary. Both stand: the base's line first, then the fork's eight.
+- **`vllm/models/qwen4_exp/nvidia/hyperconnection.py`**: upstream's
+  #72822 ("Enable fused hc_up_gate_mix_small_m on SM80") and #73057
+  ("Enable CuTe-DSL skinny GEMM on SM80 and add Qwen4-35B-A3B plans") do
+  what the fork's hunk did by hand since 2026-12-01. The file is
+  upstream's own now and the fork's hunk is gone from the patch. The one
+  difference in behaviour: upstream takes the small-M kernel below 32
+  tokens (and registers its warm-up at 32), the fork took it at 16 or
+  below and left 17-31 tokens to the stock path. A decode step holds
+  `1 + K` tokens a request, so at N = 4-7 (17, 21, 25, 29 tokens) the new
+  base runs the small-M kernel where production runs the stock path: to
+  be read in a trial's battery, not assumed.
+- `is_device_capability(80)` became `is_device_capability_family(80)`
+  upstream; the CMP 170HX and the A100 are capability 80 either way.
+
+Checks on the 12-10 patch: `py_compile` 57 of 57; ruff 0.17.2 (both bases
+pin it) - the 38 stock files clean in `check` and in `format --check`, the
+19 fork-added files with the same 3 fixable findings and the same 3 to
+reformat as on 12-06 and on 12-09 (the fork's own style, not touched by a
+port); the checker's secrets scan of the patch: nothing; `git apply
+--check` clean on a pristine tree at the nightly.
+
+## 5. What the nightlies bring on the rig's path
+
+Read from the commits, not measured here - that is the trial's part.
+
+- **#72822 and #73057, SM80 work for this architecture.** The first
+  upstream changes made for this class of card on Qwen4Exp: the fused
+  up-gate mix at small M, and the CuTe-DSL skinny GEMM in
+  `nvidia/low_latency_gemm.py` (+97 lines) with plans for
+  Qwen4-35B-A3B. Whether the plans match this model's shapes is to be
+  read from the candidate's log.
+- **#72080** (in the watch list): the split-K Triton down+SiLU for decode
+  batches on SM8x.
+- **#72846**: the drafter's own vocab-sized embedding and head are not
+  built before the target's are shared - a start-up memory fix of the
+  stock design; for the fork only the fifth conflicting file.
+- **#71152**: each MRV2 CUDA graph regime is warmed once at the start.
+- **#72219**: the draft temperature scale, native now (offer 26 needed
+  only the knob the fork already had).
+- **#70829**, **#61363**: the prefill-side skip of draft verification and
+  the special-tokens mask - in the two resolved files.
+- Not on the rig's path, checked on 12-09: #71416 (full-replay draft
+  metadata, "not reachable by configuration today"), #54630, #72887 (the
+  expert-parallel kernel; EP = 1 here). #72950 (GDN prefill on FlashInfer)
+  and #70191 (DSpark) are of other paths: sm80 never takes FlashInfer,
+  and the drafter here is MTP with the n-gram lookup.
+
+## 6. What a base move costs
+
+- **The yml.** #72081 refuses `prefix-cache-retention-interval: 17280` (0
+  or None for Mamba groups). The candidates are
+  `configs/jump-1m-fp8-ssmbf16-mtp4-ngram-r{0,none}.yml`, and
+  `probes/retention-branch.sh` says which one to take. With A1 in
+  production the yml also carries `draft_sample_method: probabilistic`,
+  which the new base takes natively.
+- **The trial**: a server-down trial of about two hours and a switch, by
+  the user's word. After the switch the repository's increment patch is
+  re-made from this diff and the launcher's defaults move to the new
+  image and tree.
+- **The port itself grows while it waits**: four conflicting files on
+  12-08, five on 12-09, and two more touched in one day. Offer 37: encode
+  the resolutions so that the next nightly's port is the three-way apply
+  of the day before plus a check - today that was 15 minutes because the
+  12-09 patch existed.
+
+## 7. The rig half (2026-12-10)
+
+Started 10:39 MSK by `NEW_BASE=a7969e… scripts/upstream-run.sh --diff
+/home/givis/Projects/vllm/rebase-rc0/on-main-a7969e711d-20261210.diff`
+(the runner's `--diff` takes the nightly from `NEW_BASE` when the state
+file holds another). PRECONDITIONS ok at 10:41: health 200, production on
+vllm-jump-test:f8d35134 / a2184930ac with the A1 yml as learned, PLE
+100 %, anon 11.71 GiB of the guard line 18.3 (side containers capped at
+5g), 973 GiB free.
+
+What it did in 54 minutes, all beside the serving container:
+
+| step | when (MSK) | result |
+|---|---|---|
+| IMAGE | 10:41-10:59 | fetched in 599 s (9.38 GiB in 41 blobs, blob by blob), loaded in 433 s, the test image built in 29 s: `vllm-jump-test:a7969e71`, 36.8 GB - python 3.14.11, torch 2.14.0+cu132, transformers 5.27.0, triton 3.8.0, vllm 0.35.0rc1.dev714+ga7969e711 |
+| TREES | 10:59 | stock `/root/src/vllm-jump/watch-20261210-stock` at a7969e711d; fork `/root/src/vllm-jump/watch-20261210-fork` on `jump/watch-20261210` at 9f87306aed - 57 files, +7,037/-164, the patch's own numbers: it applied on the rig as on the workstation. Production's tree untouched (a2184930ac, 0 changes) |
+| LINT | 10:59 | the image's ruff 0.17.6: 75 findings of `ruff check`, 3 files `ruff format` would rewrite, 54 formatted - the fork's own files; the counts of 12-06 and of the rehearsal of 12-07 |
+| CONFIG | 11:00 | rc=1, as expected: the production yml is refused on this base - `prefix_cache_retention_interval (17280) must be 0 or None for Mamba and hybrid Mamba models` (#72081) |
+| SUITES | 11:00-11:33 | 33 minutes, then stopped by the watchdog |
+
+One line of the config check was read before going on:
+`Unknown vLLM environment variable detected: VLLM_MARLIN_MOE_CANONICAL_ORDER`.
+It is production's own class of line, not a loss. The fork reads that
+switch with `os.environ` directly (`marlin_moe.py:84` on production's
+tree, the same line on the ported one), and production's log carries six
+such warnings at every start, that name among them: nothing of the port
+depends on `envs.py` for it.
+
+The suites (CPU, one container at a time, cap 5g, 10 CPUs):
+
+| suite | the stock tree at a7969e711d | the fork tree |
+|---|---|---|
+| parser | 1938 passed, 2 errors, 384 subtests | 2074 passed, 2 errors, 384 subtests |
+| core-cache | 775 passed, 37 errors | stopped after 3 min |
+| sched | 417 passed | not run |
+| spec | 31 failed, 193 passed, 170 skipped | not run |
+| qwen4exp | 98 passed, 403 skipped | not run |
+| config | 6 failed, 12 passed, 1 error | not run |
+| fork, fork-interp | no tests in the stock tree | not run |
+
+The fork's parser suite passes 136 more than the stock's (the fork's own
+tests) with the same two errors.
+
+**The stop.** At 11:33:58 the watchdog read `load 0, 3 request(s) finished
+in the last 30 s, 3 in the last 10 min` - the rig was in use again: chat
+requests in the engine log at 11:35 - and stopped the suites, as it is
+written to; a suite that ran beside foreign traffic is not evidence.
+"WATCH STOPPED: the suites are stopped after 33 min, not judged: the
+server was in use again". Through the 33 minutes: anon 11.71 -> peak
+15.01 -> 11.74 GiB of the line 18.3, the PLE table 100 % all through,
+restarts 0, health 200. The runner marked the base aborted in the watch
+state; the 12:30 tick, whose dry run conflicts in five files, says
+`port-by-hand` and starts nothing.
+
+**What remains of the preparation:** the fork tree's core-cache, sched,
+spec, qwen4exp, config, fork and fork-interp suites (about 20 minutes by
+the stock tree's times), the second look (the ids that fail on the fork
+tree only, against the stock tree's on the same base), the QSA warm check
+on GPU 1 and the verdict. The run is resumable: the next start takes the
+image, the trees and the suites finished today as they are and runs only
+the missing ones. `runs/upstream-port-20261210/rerun-port-when-quiet.sh`
+(started 11:38 MSK, detached on the workstation) waits for a rig with no
+request finished and none running for 20 minutes in a row, outside 02-08
+MSK, up to 14 hours; then it runs the runner with the same patch and
+follows it to the verdict, which is written here when it comes. Nothing
+waits on it: a server-down trial of the candidate and a switch are by the
+user's word.
+
+The evidence of the stopped run is in `runs/upstream-port-20261210/`:
+the suites' lines, the config check's last lines, the lint summary, the
+watchdog's traffic line, the rerun script.
+
+## 8. Lessons
+
+- A hand port is a patch: write it out the day it is made. Today's re-port
+  onto a nightly that came out overnight was one three-way apply and two
+  small files, because the 12-09 port existed as a patch and not only as
+  a worktree.
+- Check for a new nightly before starting a long preparation on the rig:
+  the 12-10 nightly was published at 10:07, half an hour before the rig
+  was free.
+- When upstream takes over a hunk of the fork, drop the hunk and read the
+  difference in thresholds: the port is smaller, and the difference is a
+  thing to measure.
+- `git -C <dir> worktree add <relative path>` puts the worktree relative
+  to `<dir>`; give the absolute path.
+- A preparation beside production is stopped by the watchdog at the
+  first foreign request - the rehearsal of 12-07/08 met it ten times, and
+  a whole run wants about 70 quiet minutes. Today 33 minutes were enough
+  for the image and the stock tree; the suites are resumable, so the stop
+  cost the three minutes of the fork's core-cache that were in flight,
+  not the run. New since today: a helper that waits for the quiet itself,
+  instead of my reading the rig by hand between the user's requests.
+- Before a warning on a ported tree is read as a loss, look for it in
+  production's own log. The config check's "Unknown vLLM environment
+  variable" is one of six that production prints at every start.
+
+## 9. State at the end (2026-12-10, 11:50 MSK)
+
+- **Production:** `run-qwen38fn-jump.sh`, main f8d35134 + jump/develop
+  a2184930ac, the yml 11f6a319fd5d738a (A1 since 09:26:27 MSK), HTTP 200,
+  restarts 0. Not touched by this work.
+- **The port:** two patches in `rebase-rc0/` (outside this repository):
+  `on-main-2ef14f90-20261209.diff` and `on-main-a7969e711d-20261210.diff`.
+  On the rig: the image `vllm-jump-test:a7969e71` and the two trees of
+  12-10, the stock tree's eight suites and the fork's parser suite
+  finished; the rest waits for a quiet rig (the helper above).
+- **The watch state:** the base of 12-10 is marked aborted; a tick
+  reports `port-by-hand` and starts nothing.
+- **The repository:** 95aaf65 and 5b19510 are on origin/master with the
+  prod tag of A1; this record and its evidence directory follow.
+- **Not done, by rule:** a server-down trial of a7969e711d and a switch
+  to it (the user's word). Open offers of today: 35 (a boot guardian),
+  36 (`sd_bench 8`'s structured lane), 37 (encode the port's
+  resolutions).

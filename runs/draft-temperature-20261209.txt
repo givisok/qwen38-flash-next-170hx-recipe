@@ -373,7 +373,9 @@ backup back over the yml) and `scripts/ct.sh launch
 /root/qwen38fn/runs/nd/dts/a1-go.sh` - about 4 minutes down, back on the
 yml of 2026-12-06 (the tree did not change).
 
-The prod tag for this state (annotated, on the commit of this record):
+The prod tag for this state (annotated, on the commit after this record's,
+5b19510): its first name was 248 characters and GitHub refused it - refs
+over 255 bytes are not allowed (GH005) - so it was renamed to 242.
 `prod-mtp4-ngram-jump-f8d35134-sampled-drafts-prefix-tokenize-cache-ple-mlock-marlin-order-hc-sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-qwen4-parser-tool-key-spellings-nonstream-text-hc-triton-marlin-all-lengths-warps1-block64-20261210`.
 
 ## 8. Lessons
