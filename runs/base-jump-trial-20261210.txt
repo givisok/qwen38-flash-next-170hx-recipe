@@ -1,0 +1,461 @@
+# Base move onto the nightly a7969e711d plus upstream #69899: the server-down
+# trial of 2026-12-10, on the user's «В … a796 + поверх него сам коммит
+# #69899 … давай это» (15:00 MSK). The trial measures; it does not switch
+# production. A switch waits for a word of its own.
+#
+# What is tried: the image vllm-jump-test:a7969e71 (the nightly of 2026-12-10,
+# 424 commits past production's base f8d35134) with the fork's increment
+# ported onto it (runs/upstream-port-20261210.txt) and, on top, upstream's
+# #69899 - "[Bugfix][Core] Track unmaterialized blocks in BlockPool to prevent
+# same-step CoW hazards", merged into main at 11:55 MSK, 1 h 48 min after the
+# nightly was published, so inside no nightly image yet. One commit on the
+# rig: jump/trial-a796-69899 at 60cec85a22, 62 files, +7,323/-202.
+#
+# SUMMARY
+#
+# THE CANDIDATE DID NOT BOOT, and the cause is the serving yml, not the port.
+#   - The rule's line 2 fails: `NEW boot FAILED` at 18:33:04 MSK. Lines 3-6
+#     were never reached. By this trial the candidate is not switchable.
+#   - Production is back by the trial's own path: HTTP 200 at 18:36:25, the
+#     PLE warm at 18:36:45. Downtime 18:00:09 -> 18:36:25, 36 minutes.
+#     Verified at 18:43-18:45: image f8d35134, the yml of sha16
+#     11f6a319fd5d738a mounted, 0 Traceback and 0 ERROR in the boot log, the
+#     KV pool 8,518,855 tokens, the PLE 100 %, and the teacher-forced
+#     logprobs of the four corpora bit-identical to the baseline arm's.
+#   - The cause: production's yml carries a layer_types bridge in
+#     hf-overrides - 48 entries, the 12 attention layers written as
+#     `qwen_sparse_attention`, the spelling before Transformers 5.18. The old
+#     base takes both spellings (`_QSA_LAYER_TYPES`); after upstream #71846
+#     the new base takes `indexed_attention` only, so the first decoder layer
+#     of every stage raised `ValueError: Invalid layer_type
+#     qwen_sparse_attention`. The stock nightly with this yml falls the same
+#     way. The checkpoint's config (full_attention / linear_attention) and
+#     the port are not involved.
+#   - What it takes to retry: the same tree and image with the bridge
+#     renamed - `jump-1m-fp8-ssmbf16-mtp4-ngram-a1-r0-idx.yml`, sha16
+#     8641c26deba22d05, on the rig, 12 changed lines - and it is ready: the
+#     engine config builds, and the target model (48 layers, 12 QSA) and the
+#     MTP draft model build without weights on the candidate's tree. What
+#     only a boot can show is still open: the KV pool size, the port's
+#     switches in the log, the kernels at the first forward, speed, quality.
+#   - Two defects of mine were found on the way and fixed: the trial's two
+#     watchers could not read one mark of the real status file (a kept
+#     candidate would not have brought production back by itself), and the
+#     preparation could not see a refusal at the model's construction.
+#
+# Timeline (MSK; UTC = MSK - 3)
+# 14:55 the word asked for; 15:00 given for variant B of the three offered
+#       (A: a796 as prepared, without #69899; B: tomorrow's nightly;
+#        B chosen: a796 + the commit itself, today)
+# 15:03-15:05 the candidate's patch on the workstation
+# 15:09-15:14 the candidate tree and the two configs on the rig, the config checks
+# 15:16:24-15:51:13 the CPU suites of the candidate tree, beside production
+# 15:28 my command (the guard's mock on the rig) was cancelled and a question
+#       came; I answered and stopped. 15:28-17:24 nothing ran while the rig
+#       was free; asked at 17:24, I went on. A pause of two hours, mine.
+# 17:27:15-17:59:17 the baseline arm nextbase-20261210T142715Z on production
+# the guard running from before the baseline arm; 18:00:02 the trial, the
+#       window watcher right after it
+# 18:00:04 the serving stack stopped; 18:00:09 the GPU tests on the freed cards
+# 18:17:50 the candidate launched; 18:18:57 its engine died the first time
+# 18:30 the 18:30 tick of the watch: health 000, started nothing
+# 18:32:05 I stopped the crash-looping candidate container (16 deaths by then)
+# 18:33:04 NEW boot FAILED -> PHASE restore; production's container started
+# 18:36:25 RESTORED 200; 18:36:45 WARM 100.0 %; "trial over in 36 min"
+# 18:43-18:45 production verified after the restore (below)
+# 18:44:18 the window watcher killed; 18:44:39 "guard off by hand"
+# 18:43 the cause found in the yml (18:35-18:41: the trees, the crash log and
+#       both images' transformers read first - an attribution to the
+#       checkpoint's config was wrong and is withdrawn in the report)
+# 18:53-18:57 the two watchers fixed, their mocks taught the real line format
+# 19:00-19:02 the layer-type gate in the config check, live on three stacks
+# 19:09-19:22 the model-construction smoke on the same three stacks
+# 19:34 the watchers' mocks on the rig; 19:37 the smoke's final bytes tested
+#       on production's stack
+
+## The candidate
+
+- The patch: `rebase-rc0/on-main-a7969e711d-69899-20261210.diff` (on the
+  workstation, outside this repository), sha16 8ab9e467d03c8b1b: the port's
+  patch of the morning with #69899's commit (fa947c1c8b, against its parent)
+  applied on top with `git apply --3way` - six files, each clean. 62 files,
+  +7,323/-202 against the nightly; the port alone was 57, +7,037/-164, and
+  the difference is #69899's own numstat file for file (174/0, 1/3, 31/1,
+  33/1, 4/0, 43/33): `block_pool.py` was a fork file already, the other
+  five join the increment.
+- Checked on the workstation: py_compile of the six files; ruff 0.17.2 on
+  them clean (through pipx: uvx is not on this machine); #69899 merges
+  clean onto the port's commit by merge-tree.
+- On the rig: worktree `/root/src/vllm-jump/trial-a796-69899` on
+  `jump/trial-a796-69899`, the patch as one commit on a7969e711d; its tree
+  hash equals the workstation's (the tree written out there and read here).
+  Production's tree untouched (a2184930ac, clean). The stock tree is the
+  watch's `watch-20261210-stock` at a7969e711d.
+- The suites of the candidate tree, CPU, beside production (15:16:24 to
+  15:51:13, one container at a time, the stock logs resumed): parser 2074
+  passed / 2 errors, core-cache 791 passed / 37 errors, sched 417, spec 206
+  passed / 31 failed / 170 skipped, qwen4exp 166 passed / 441 skipped,
+  config 12 passed / 6 failed / 1 error, the fork's own 277 passed / 129
+  skipped (fork) and 85 passed / 6 skipped (fork-interp). The comparison
+  with the stock tree: **"TOTAL failing ids only on the fork": 0** over the
+  eight suites. #69899 was never exercised today: the candidate did not get
+  as far as a request.
+
+## The configs
+
+Two were made from production's yml (A1 in it) for the trial, on the rig
+only, mode 600: `jump-1m-fp8-ssmbf16-mtp4-ngram-a1-r0.yml` (sha16
+17528cd4d089807c: the retention interval 17280 -> 0, two changed lines) and
+`…-a1-rnone.yml` (sha16 c1dd68f29234a882: the line left out). Two things
+were learned before anything ran:
+
+- **The config check on a CPU cannot pass this config on the new base.**
+  With the retention fixed, the next refusal is "disk_offload requires a
+  Qwen4Exp model on CUDA or XPU" (vllm/config/engram.py; the old base has
+  the same check for CUDA alone): the check's platform is CPU. The check
+  was rerun with one CUDA device visible (GPU 1, 4g, beside production):
+  both configs build, rc=0 - block 1728, KV fp8_e4m3, prefix caching on,
+  match unit 16, MTP with the n-gram lookup 12..16.
+- **Left out is 0 on this base.** Both configs print
+  `prefix_cache_retention_interval=0`: the default of the key is 0, so the
+  "-rnone" candidate of 2026-12-05 is the same thing as "-r0" unless the
+  key is set to null. Dense retention (a state at every 1728 boundary) was
+  not tried today; 0 is upstream's default and the one that keeps the
+  latest decode state for the next turn (MambaManager:
+  `keep_decode_resume_state = enable_caching and retention_interval == 0`).
+  **The trial's candidate config was `-a1-r0`.**
+
+A third was made after the trial, for the retry: `…-a1-r0-idx.yml` (sha16
+8641c26deba22d05, mode 600), the trial's config with the 12 lines of the
+bridge changed from `qwen_sparse_attention` to `indexed_attention` and
+nothing else (129 lines both; 12 changed lines in the diff; 48 layer
+entries, 12 of them `indexed_attention`). The bridge itself is the
+checkpoint's own pattern, `lllQ` twelve times, with YaRN x4 (factor 4.0,
+original 262,144, rope_theta 1e7) in the same hf-overrides block; under
+Transformers 5.25 and 5.27 the checkpoint's `full_attention` becomes
+`indexed_attention` by itself, so the layer_types part of the bridge is
+redundant on both bases as long as it carries the new spelling.
+
+The trial runs with the repository's current scripts, carried in
+`runs/nd/trial-a796-69899/bin/` (base-trial.sh, base-arm.sh, jump-test.sh,
+jump-deepcheck.sh, deep-logprob.sh, switch-to.sh: digests equal to the
+repository's). The copies in the stock places of the rig are older:
+`runs/jump-next/scripts/base-trial.sh` (before the resumable suites and
+AGAIN_ONLY of 12-07) and `runs/jump/scripts/jump-test.sh` (before MEM).
+
+## The rule
+
+Written at 15:30 MSK, before the baseline arm and the trial. The candidate
+**passes** - may be switched by a word of the user's - when every line holds:
+
+1. **Suites.** CPU: no test id fails on the candidate tree that passes on
+   the stock tree (the comparison's "TOTAL failing ids only on the fork" =
+   0). GPU: no failing GPU test on the candidate tree that the stock tree
+   does not have. `test_hc_small_m_sm80.py` is read by hand: #72822 moved
+   the small-M dispatch on SM80, so a test of the old expectation is a test
+   to adapt, not a kernel that fails.
+2. **Boot.** HTTP 200; 0 Traceback and 0 ERROR in the boot log; every
+   switch of the port in the log (PP int8 handoff, router logits FP32,
+   canonical top-k, the FN12 cap, the W4A16 draft head, ngram_lookup, the
+   disk offload). The KV pool within 5 % of production's 8,518,855 tokens -
+   read again on a second boot if the first is short (2026-12-05: the first
+   boot of an image gave 2.75 % less).
+3. **Deterministic gates.** Needle 1M 18/18 with the baseline's six codes;
+   recall-your-own-reply without a hallucinated code and with FIRST/LAST as
+   on the baseline; tool calls at temperature 0 pass on every form (auto,
+   stream, required) and are byte-identical to the baseline's; the deep
+   check's gates (tool calls, the tools-less guard, the n-gram copy,
+   speculation) pass.
+4. **Quality by likelihood** (teacher-forced logprobs, candidate against
+   the baseline; the noise pair of the baseline is read first): the signed
+   mean difference per corpus not below -0.010 nat/token on code, on prose,
+   on Russian; top-1 accuracy per band reported, a fall of more than 0.5
+   points on a corpus fails.
+5. **Speed**, the same measurement set on both: solo decode (sd_bench N=1)
+   on each of code, prose and structured within -3 %; the N=8 aggregate
+   (the mean of the three lanes) within -3 %; cold prefill within -3 % at
+   every length; the median turn TTFT within +10 %; the T=0 battery's
+   acceptance within -1.5 points.
+6. No sampled gate of the deep check turns from pass to fail.
+
+One line that fails: the candidate is not switchable by this trial; what
+it would take goes into this record.
+
+## The trial, as it ran
+
+`$D/bin/base-trial.sh` from `runs/nd/trial-a796-69899/trial.sh`, detached at
+18:00:02 with BASE_TAG=nextbase-20261210T142715Z, SKIP_CPU=1 (the suites had
+run beside production), KEEP_NEW=1 (the candidate would have stayed up for
+the probes; the guard brings production back 900 s after KEPT). Logs:
+`runs/jump-next/trial-20261210T150002Z.{log,status}`, `trial.{log,status}`,
+`gpu-*.log`.
+
+**The pause.** Between the suites (15:51) and the baseline arm (17:27) the
+rig stood idle for almost all of two hours. At 15:28 the user cancelled a
+command of mine (the guard's mock test on the rig) and asked whether I was
+testing; I answered and then waited for a word instead of going on. The
+word for the trial had been given at 15:00; the remaining preparation (the
+rule, the watchers' mocks, the baseline arm) needed no second word. Had I
+gone on, the baseline arm would have ended by 16:10 and the candidate would
+have fallen at its boot by 16:40 instead of 18:18.
+
+**The baseline arm** nextbase-20261210T142715Z on production, 17:27:15 to
+17:59:17: ARM done, health 200 (`runs/mnbt-ab/nextbase-20261210T142715Z.json`,
+the arm's files `nextbase-20261210T142715Z.*`). The candidate never ran a
+request, so the arm was never compared with anything.
+
+**The GPU tests** (18:00:09-18:17:50, three streams on the freed cards; the
+candidate tree unless marked stock):
+
+| log | result | read |
+|---|---|---|
+| fork-draft-head | 9 passed | |
+| fork-pp-hop | 11 passed | |
+| fork-ple | 156 passed, 3 skipped | |
+| fork-worker-utils | 78 passed | |
+| fork-conv1d | 328 passed | stock-conv1d: 326 passed |
+| fork-hc-ops | 93 passed, 40 skipped | stock-hc-ops: the same |
+| fork-marlin-order | 54 passed | |
+| fork-qsa-tiefix | 7 passed | |
+| fork-qsa-ref-tiefix-on | 26 failed, 77 passed | stock-qsa-ref: 26 failed, 77 passed |
+| fork-qsa-ref-tiefix-off | 26 failed, 77 passed | the same as stock and as tie-fix on |
+| stock-qsa-prepare | 13 failed, 3 passed | the stock tree's own (12-05: 12 failed) |
+| stock-topk-topp | 7 failed, 199 passed | the stock tree's own (FlashInfer's distribution) |
+| **fork-hc-small-m-sm80** | **5 failed, 22 passed** | the one file that fails on the candidate only: below |
+
+`test_hc_small_m_sm80.py` is the fork's own test of 2026-12-01 (branch
+jump/feat/hc-small-m-sm80). Its five failures are
+`test_dispatch_by_capability_and_m[80-{1,5,16}-True]`, `[80-17-False]`,
+`[80-48-False]`, all at one assertion: the warmup of the small-M HC kernel
+is not registered for capability 80 under the test's fake platform. The
+cause is that the SM80 arm is upstream's own now (#72822) and differs from
+the fork's in three ways the test does not know: it is written through
+`is_device_capability_family(80)`, which the fake answers "no" to (the
+fork's arm used `is_device_capability(80)`, which the fake answers); its
+threshold is `num_tokens < 32`, not `<= 16` (so 17 to 31 tokens take the
+kernel now); its warmup covers 32 rows, not 16. The kernel itself is right
+on the candidate: `test_small_m_kernel_matches_unfused` (7 token counts
+from 1 to 64, two shapes) passes. **A test to adapt, as the rule said - and
+a change to know:** decode steps of 17-31 tokens take the fused kernel on
+the candidate where production does not (N=4..6 with MTP-4); the fork's
+measurement of 12-01 was "at M = 32 it gains nothing"; the rule's speed
+lines read N=1 and N=8, not N=4..6.
+
+**The boot.** 18:17:50 `PHASE new-boot`. The candidate's engine died 16
+times (the first at 18:18:57), all the same, in Worker_PP0, PP1 and PP2:
+
+    File ".../vllm/models/qwen4_exp/nvidia/model.py", line 1209, in __init__
+    File ".../vllm/models/qwen4_exp/nvidia/model.py", line 904, in __init__
+    File ".../vllm/models/qwen4_exp/nvidia/model.py", line 559, in __init__
+    File ".../vllm/model_executor/models/utils.py", line 1002, in make_layers
+    File ".../vllm/model_executor/offloader/base.py", line 120, in wrap_modules
+    File ".../vllm/models/qwen4_exp/nvidia/model.py", line 552, in get_layer
+    File ".../vllm/models/qwen4_exp/nvidia/model.py", line 342, in __init__
+    ValueError: Invalid layer_type qwen_sparse_attention
+
+base-trial.sh's wait for health gives up only when the container is not
+"running" on six polls in a row; a container that crash-loops is "running"
+again between its deaths, so the wait would have lasted to its 1500 s.
+I read the log at 18:31, saved it (`candidate-crash.dockerlog`, 8,180
+lines) and stopped the candidate container at 18:32:05; the driver wrote
+`NEW boot FAILED` at 18:33:04 and restored production by its own path (the
+raw launcher, the PLE warm). About 13 of the 36 minutes were that wait.
+
+## Why the candidate did not boot
+
+The three trees pass the same line to every decoder layer:
+`layer_type=config.layer_types[layer_idx]`. The name comes from the text
+config as it stands after the yml's hf-overrides:
+
+- The checkpoint's `config.json` (transformers_version 5.8.0.dev0) says
+  `linear_attention` x36 and `full_attention` x12. Loaded through
+  transformers in either image (5.25.1 in f8d35134's, 5.27.0 in a7969e71's),
+  it is `linear_attention` x36 and `indexed_attention` x12.
+- Production's yml overrides it: `hf-overrides.text_config.layer_types`, 48
+  entries, the attention layers written `qwen_sparse_attention`. The
+  comment above it: "RoPE/context extension + layer_type bridge (same as
+  the dense config)". A bridge of the day when vLLM's model knew that
+  spelling only.
+- The old base (f8d35134): `_QSA_LAYER_TYPES = ("qwen_sparse_attention",
+  "indexed_attention")` at the three dispatch points, with "TODO: Delete
+  below once Transformers 5.18.0 is the minimum required version" over
+  `_ATTENTION_LAYER_TYPES`. Production boots.
+- The new base (a7969e711d, after #71846): `layer_type == "indexed_attention"`
+  at the three points, the tuple gone (the AMD and the NVIDIA variants;
+  the XPU variant keeps it). Anything else raises. With this yml the stock
+  nightly falls exactly as the candidate did; the port's resolution of
+  `nvidia/model.py` (it took upstream's side) changed nothing.
+
+What could not see it: the suites (no test builds this model from this
+yml), the config check (it builds the engine config, not the model), the
+QSA warm check (kernels, not the model). The record of the port says "the
+port's commit merges clean" and "0 fork-only failing ids": both true, and
+neither is a booting model.
+
+## The verdict by the rule
+
+1. Suites - CPU holds (0 fork-only failing ids). GPU holds with the hand
+   read: one file fails on the candidate only, `test_hc_small_m_sm80.py`,
+   and it is the test that is of the old expectation, not the kernel.
+2. Boot - **fails.** `NEW boot FAILED` 18:33:04.
+3-6. Not reached.
+
+The candidate is not switchable by this trial. Nothing was measured on it:
+no speed, no quality, no gate; #69899 was not exercised.
+
+## After the trial: production verified, two gates built
+
+**Production** (18:43-18:45, `after.sh` on the rig): image
+vllm-jump-test:f8d35134 started 18:33:04, restarts 0, policy
+unless-stopped; the mounted yml `jump-1m-fp8-ssmbf16-mtp4-ngram.yml`, sha16
+11f6a319fd5d738a; health 200; the boot log 0 Traceback and 0 ERROR; "GPU KV
+cache size: 8,518,855 tokens"; the PLE table 47.68 of 47.68 GiB (100 %);
+one container. The teacher-forced logprobs of this boot against the
+baseline arm's (deep-logprob rc=0 in 130 s; `post-compare-{code1,code2,prose,ru}.txt`):
+mean d 0.0000 in every band of the four corpora, |d| p99 0.000, top-1 flips
+0.0 % - bit-identical.
+
+**The layer-type gate** (`scripts/jump-config-check.py`, sha16
+e11d5b44c955a2a3; `tests/test_jump_config_check.py`, 15 tests). After the
+engine config builds, the final layer types of the text config - after
+hf-overrides - are read against the model's own code: the module the
+registry maps the architecture to, its package's files and the platform's
+subpackage (the other platforms are not the code that runs). Every name
+must be one the code writes as a string; when the code writes some of the
+names and not another, the check ends with status 3 and "LAYER-TYPE GATE
+FAILED". One kind of layer, or a code that writes none of the names:
+"undecided", not a failure. Live beside production (one container at a
+time, GPU 1 visible, 4g; about 45 s each):
+
+| stack | config | result |
+|---|---|---|
+| f8d35134 + a2184930ac (production) | production's yml | pass: both spellings are the old base's |
+| a7969e71 + 60cec85a22 | the trial's `-a1-r0` | **fail, rc=3**: 12 layers `qwen_sparse_attention`, never written by the code |
+| a7969e71 + 60cec85a22 | `-a1-r0-idx` | pass |
+
+**The model-construction smoke** (`scripts/jump-modelcheck.py`, sha16
+3e96cf59690c3137). What a boot does up to the weights: the engine config,
+then the target model and the draft model built in one process on the meta
+device - every layer, the QSA attention, the PLE disk offload, the fork's
+W4A16 draft head - without weights, without a pipeline split. About 45 s
+beside production. On the candidate with the trial's config it fails with
+the trial's traceback, frame for frame; with `-a1-r0-idx`:
+
+    TARGET MODEL BUILT in 1 s: Qwen4ExpForConditionalGeneration, 24,754,653,297 stored weight elements
+      Qwen4ExpDecoderLayer 48; QwenGatedDeltaNetAttention 36; Qwen4ExpQSAAttention 12;
+      QSAIndexer 12; Qwen4ExpSparseMoeBlock 48; Qwen4ExpPLELayer 1
+    DRAFT MODEL BUILT in 0 s: Qwen4ExpMTP, 2,692,599,808 stored weight elements
+
+Production's stack builds the same target model, to the element. The draft
+differs in one entry: `model.embed_tokens.weight`, 635,699,200 elements
+(248,320 x 2560), is the draft's own on the old base and is not built at
+all on the new one (`has_own_embed_tokens = False`: the draft takes the
+target's embedding, which the old base also ends with, after building a
+copy). Every other module of the draft is the same to the element. For the
+retry: expect the candidate's KV pool at least production's; the rule's 5 %
+band is to be read with that in mind.
+
+Not covered by the smoke: the weights, the KV cache sizing, the kernels at
+the first forward, the pipeline split, the sharing of the target's embed
+and head with the draft.
+
+**How the gates must be run** (learned the hard way at 19:00): as the
+serving launcher mounts the tree - the image's package with the tree's
+files over it. The nightly images carry about 250 Python files that are
+not in the git tree (`vllm/third_party/flashmla/flash_mla_interface.py`
+among them: 4,069 files against the tree's 3,827 on f8d35134, 4,180
+against 3,928 on a7969e711d); a copy of the tree alone with the image's
+`.so` over it - the way `jump-test.sh` runs the suites - makes the registry
+fail on the old base. `smoke1.sh` and `gate1.sh` on the rig do it right.
+
+**The two watchers**, `scripts/trial-guard.sh` (sha16 4c1682a87b01f5ae) and
+`scripts/trial-window.sh` (73a67ff1f6c8633c). The versions that ran today
+could not read one mark of `trial.status`: its lines carry a UTC stamp
+first ("<stamp> KEPT ..."), and both matched the bare word at the start of
+the line. Their mocks had passed 23/23 and 16/16 on lines typed without the
+stamp. On the live rig the guard never saw "trial over" (it left by hand at
+18:44:39) and the window never saw it either (killed at 18:44:18); had the
+candidate booted and been kept, neither would have restored production:
+the window would have waited three hours for a KEPT it could not see and
+the guard would have polled on, production healthy being all it checked.
+Today it cost nothing - production came back by the trial's own path - and
+the nets that were built for the case of my session dying were not there.
+Fixed: the mark is read after the stamp; the mocks write lines as
+base-trial.sh's `say` writes them, and on the old scripts they fail 11 of
+23 and 1 of 16. A trial's directory, production's image and the restore
+command are given, not defaulted; a restore due without a command is
+"cannot restore: RESTORE_CMD is not set", exit 2, no marker.
+`tests/trial-guard-mock-test.sh` 23 of 23 and `tests/trial-window-mock-test.sh`
+16 of 16, on the workstation and on the rig.
+
+## Lessons
+
+1. A clean merge, clean suites and a built engine config are not a booting
+   model. Before any server-down trial: the config check with its gate and
+   the construction smoke, on the candidate's image, tree and the very yml,
+   beside production. Two minutes; today they would have said "no" at
+   15:14.
+2. Read what a serving yml injects (hf-overrides first) against the new
+   base, not only what the new base changed in the fork's files. The port's
+   record followed the fork's increment; the bridge is the rig's own line
+   in a config outside the tree.
+3. An attribution is written "found" when the thing itself has been seen -
+   the yml line - not when the mechanism has been guessed from a diff.
+   Today's first one (the checkpoint's config names the layers so) was
+   wrong, and it was in the user's ears for ten minutes.
+4. base-trial.sh waits on a crash-looping container until its timeout. The
+   dead-engine rule of switch-to.sh has no counterpart there: about 13
+   minutes today.
+5. A mock is fed the real file's format. The watchers' mocks were written
+   from the scripts, not from `trial.status`.
+6. When a command is cancelled mid-trial and a question comes, answer it,
+   say what is not started yet, and go on with what the word already
+   covers. Two hours were lost by waiting for a second word.
+7. A tree is mounted for a check the way the launcher mounts it. The
+   image's package has files the tree has not.
+8. The SM80 small-M arm is upstream's since #72822: the fork's test of it
+   is of the old rule and belongs in the increment adapted.
+
+## State (19:40 MSK)
+
+- Production: as before the trial - main f8d35134 + fork a2184930ac, A1,
+  yml sha16 11f6a319fd5d738a, health 200, verified at 18:45. Rollback
+  unchanged (`a1-rollout.sh rollback` + `a1-go.sh`). The serving container
+  was started 18:33:04 by the trial's restore.
+- On the rig, for a retry: the image vllm-jump-test:a7969e71 (36.8 GB), the
+  tree /root/src/vllm-jump/trial-a796-69899 at 60cec85a22, the stock tree
+  watch-20261210-stock, the config `…-a1-r0-idx.yml` (sha16
+  8641c26deba22d05), and `runs/nd/trial-a796-69899/` with the trial's
+  scripts, `bin2/` (the new scripts), `gate1.sh` (the gate on three
+  stacks), `smoke1.sh` (the smoke on three stacks), `after.sh` (the
+  verification of a restored production), the logs. 930 GB free.
+- The baseline arm nextbase-20261210T142715Z stands on production's stack;
+  its logprobs were reproduced bit-identical on the boot after the trial.
+- A retry is a server-down trial again: only by a word. Nothing is running
+  on the rig beside production.
+- Open, from this record (the offers, numbered on):
+  - **39. The retry**: the same tree and image, the config
+    `…-a1-r0-idx.yml`. About 1 h 40 min of downtime by today's phases (18
+    minutes of GPU tests, 4 of booting, 35 of the arm, 4 of the restore);
+    the two gates run first, beside production, in the preflight. The
+    baseline arm of today stands; if the retry is another day, a new one is
+    taken on the serving production first (32 minutes, no downtime). A
+    server-down trial again: by a word.
+  - **40. base-trial.sh**: the dead-engine rule of switch-to.sh for a
+    candidate that crash-loops (about 13 minutes today), and the two gates
+    in its preflight, before the stop; both with their mocks.
+  - **41. The fork's `test_hc_small_m_sm80.py`** adapted to upstream's
+    SM80 arm (the fake answers the capability family; the threshold 32;
+    the warmup of 32 rows) and carried in the increment; the case of
+    17-31 tokens read once on the rig (N=4..6), since the rule reads N=1
+    and N=8 only.
+  - **42. The bridge renamed in production's own yml**, so that the
+    serving config no longer depends on the base: at the next switch, not
+    for a restart of its own - on the old base both spellings serve.
+  - **43. The stock copies on the rig** (`runs/jump-next/scripts/base-trial.sh`,
+    `runs/jump/scripts/jump-test.sh`) synced to the repository's and
+    verified.
+  - **44. Dense retention** (the key set to `null`) beside `-r0`, in the
+    trial: not tried.
+  - Offer 38 (#69899 as a fix on the fork) is moot while the retry puts
+    the commit on the candidate itself.

@@ -96,7 +96,13 @@ and 38 of upstream's files that it edits.
 - **`vllm/models/qwen4_exp/nvidia/model.py`.** The fork's `logger =
   init_logger(__name__)` is kept (the int8 PP handoff logs through it);
   `_QSA_LAYER_TYPES`, which the fork still listed, is gone: #71846 tests
-  `layer_type == "indexed_attention"` instead.
+  `layer_type == "indexed_attention"` instead. (Added at 18:50 MSK, after
+  the trial - runs/base-jump-trial-20261210.txt: the resolution is right,
+  and with it this base refuses the model that production's yml builds:
+  the yml's hf-overrides write the 12 attention layers as
+  `qwen_sparse_attention`, the spelling this base no longer takes, and the
+  candidate did not boot. The resolutions here were read against the tree
+  and the checkpoint's config, not against what the serving yml injects.)
 - **`vllm/models/qwen4_exp/nvidia/hyperconnection.py`** (on 12-09). The
   fork's SM80 small-M branch (at most 16 tokens) comes first, then
   upstream's own `sm80 ... >= 32` Triton line - #71906 is upstream's now,
