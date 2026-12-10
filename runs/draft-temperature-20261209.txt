@@ -374,7 +374,7 @@ backup back over the yml) and `scripts/ct.sh launch
 yml of 2026-12-06 (the tree did not change).
 
 The prod tag for this state (annotated, on the commit of this record):
-`prod-mtp4-ngram-jump-f8d35134-probabilistic-drafts-prefix-tokenize-cache-ple-mlock-marlin-order-hc-sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-qwen4-parser-tool-key-spellings-nonstream-text-hc-triton-marlin-all-lengths-warps1-block64-20261210`.
+`prod-mtp4-ngram-jump-f8d35134-sampled-drafts-prefix-tokenize-cache-ple-mlock-marlin-order-hc-sm80-gdn-conv-fp32-parser-markers-ple-mmap-reader-qwen4-parser-tool-key-spellings-nonstream-text-hc-triton-marlin-all-lengths-warps1-block64-20261210`.
 
 ## 8. Lessons
 
