@@ -275,6 +275,9 @@ A regression outside the rule's lines; worth a line of its own (offer
 - **53. A battery that runs twice in one arm is a second reading:** read
   both before a line is called a failure. The trial record read the first
   run only.
+- **54. A window's driver that rewrites its log per run loses the earlier
+  run's lines** (`second-boot.log` and `.status`): the readings are pulled
+  between two windows of one session, or the files are copied per stamp.
 
 ## State (09:45 MSK)
 
