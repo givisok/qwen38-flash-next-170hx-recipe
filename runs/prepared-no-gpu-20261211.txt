@@ -192,7 +192,11 @@ canonical token order as the environment says. `holds`, `DIFFERS`, or
 checks, 0 failed. **It has not run on a GPU**: the GPU half is untested.
 
 **Not written, and why.** Upstream's own `VLLM_BATCH_INVARIANT` is no help
-here: it needs compute capability 9.0, the rig's cards are 8.0. The arms
+here as it stands: it fails closed for a model with GDN layers. (Corrected
+at 19:45 MSK: the first text of this paragraph said the switch needs
+compute capability 9.0. Wrong - the docs on the production base and on
+`b940971320` say 8.0 or higher, and on SM80 the mode installs Triton
+persistent matmul overrides. See "A look at 19:34 MSK" at the end.) The arms
 that would tell the base decode path from the speculative one need boots
 with other configs - a window with the server down, three or four boots -
 and are better planned once the probe has said which op differs, if any.
@@ -291,3 +295,97 @@ those two minutes is not known from here.
   `runs/offer52-upstream-text-20261211.md`.
 - Not changed: `runs/offer49-20261211/`, `runs/offer54-20261211/` (the
   sources of the draft's numbers).
+
+## A look at 19:34 MSK
+
+On «а сейчас глянь че прилетело еще», after the 18:30 tick. Nothing was
+started on the rig; nothing rolled out; production was not touched.
+
+**Upstream.** The nightly is still `b940971320`; main is 30 commits past it
+(`d37875e236`), three more than at the tick:
+
+- #73407 - image tiling for Eagle2.5-VL and Llama-Nemotron-Nano-VL. Not ours.
+- #73121 - lm_head LoRA on Qwen4Exp: adds `embedding_modules` to
+  `Qwen4ExpForCausalLM` in `vllm/models/qwen4_exp/nvidia/model.py` (5
+  lines). The attribute is read by LoRA's code only, and LoRA is not served
+  on the rig: 0 of the 135 lines of the production yml and 0 of the
+  arguments of its 9 processes name it (counts; the files were not printed).
+- #72602 - a refactor of two calls of adaptive verification
+  (`gpu/model_runner.py`), a path that runs only when the config turns it
+  on; its default is off and the production yml does not turn it on.
+
+So main past the nightly touches three of the hand port's 59 files:
+`vllm/renderers/hf.py` (#73329), `vllm/v1/core/sched/scheduler.py` (#71936),
+`vllm/models/qwen4_exp/nvidia/model.py` (#73121). None of the three is in
+`b940971320`: the patch stands for that base; the port is made anew when the
+nightly moves.
+
+**The PRs we watch** - the 27 of `scripts/upstream-watchlist.txt` and
+#71295, #52532, #48032, #66787, #70349 - read through GitHub's API (45 of
+the 60 calls of an hour). Five carry today's date:
+
+- #69488, batch invariance for the Qwen GDN layers: its three commits carry
+  02:19 (head `786bbf044e`, "Pin chunk_delta_h num_warps under batch
+  invariance" among them), force pushes at 11:46 and 13:35, CI started at
+  13:35 on that head; mergeable, not a draft.
+- #67590, RecoverSSM for Qwen GDN alongside KDA: a comment at 16:12 -
+  somebody else's reruns of its tests on an H100 80GB.
+- #72073, prompt_embeds overlay for MTP and EAGLE drafters: main merged into
+  it at 13:14 to settle a conflict with #72685 (the UVA pinned-host reader);
+  `needs-rebase` removed at 13:34.
+- #71944, CRLF in Qwen4 tool-call arguments: mergify at 10:06 - conflicts,
+  `needs-rebase`.
+- #70469: `updated_at` 10:34, but no event in its timeline since 12-09
+  20:02.
+
+#71295 has had nothing since its merge day (12-09, 15:47); #52532 and
+#48032 nothing since 12-07.
+
+**What #69488 says** (its description and diff). With
+`VLLM_BATCH_INVARIANT=1` a Qwen3.8 request "gets the same bits alone or
+batched with any mix of prefills and decodes" - claimed on one H100 NVL,
+without speculative decoding, which the PR rejects under the switch. It
+names four places where the GDN layer gives a token other bits on main:
+
+1. The FLA chunk kernels' autotune: "on sm100, num_warps=4 and num_warps=2
+   use different MMA instructions that round differently. Cold prefills and
+   prefix-cache hits get separate autotune keys, so each could pick a
+   different one."
+2. "Decodes must take the same kernels with or without prefills alongside":
+   the packed recurrent decode is on by default
+   (`VLLM_ENABLE_FLA_PACKED_RECURRENT_DECODE` = 1) and has a decode-only
+   path; the PR switches it off under its flag.
+3. The chunked-prefill split: every non-final chunk is ended on the FLA
+   chunk size (64) and the last keeps two tokens, "so the output does not
+   depend on how the token budget split the prompt or on a local
+   prefix-cache hit".
+4. A norm's warp count (`fused_norm_quant`): its four Triton cases fail
+   with the count unpinned.
+
+Item 2 was read in the nightly's tree (`qwen_gdn_linear_attn.py`,
+`_forward_core`). A step of decodes only, without speculative decoding,
+takes `_forward_core_decode_non_spec`, where the convolution is
+`causal_conv1d_update`; in a mixed step the non-speculative rows, decodes
+among them, are convolved by `causal_conv1d_fn` or the FlyDSL conv over the
+whole batch. That branch needs no speculative decoding: **what a decode row
+of the rig takes in the two kinds of step under MTP-4 was not read.** The
+production base's file carries the same names (counted, not re-read).
+
+**For the rig.** The switch is not a lever: on main it refuses the model
+(GDN layers), and #69488 refuses speculative decoding under it. It is a
+pointer: upstream's account of where a token's bits depend on its
+neighbours in this model family sits in the GDN layer - convolution,
+recurrence, the chunk split, a norm - and **the probe of offer 55 covers
+none of it** (router, hc, lm_head, Marlin MoE).
+
+**Offer 56.** Before the probe goes to a GPU: read, without one, which
+kernels a decode row takes under MTP-4 in a decode-only step and in a mixed
+step; then add to the probe the GDN layer (the same rows alone and beside a
+prefill) and the norms. The GPU run stays by the word.
+
+**A wrong sentence corrected.** Section 5 said `VLLM_BATCH_INVARIANT` needs
+compute capability 9.0. The docs on the production base and on
+`b940971320` say "compute capability 8.0 or higher"; on SM80 the mode
+installs Triton persistent matmul overrides in place of cuBLASLt (there is
+no tuned matmul table for 8.0). The sentence was in two memory files as
+well; corrected there too.
