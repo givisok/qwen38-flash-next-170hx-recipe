@@ -1,4 +1,4 @@
-# Prepared without the GPU (2026-12-11, 12:40-15:30 MSK): the fork ported onto
+# Prepared without the GPU (2026-12-11, 12:40-15:10 MSK): the fork ported onto
 # the nightly b940971320 and checked statically, three checks that need no
 # GPU, the engine fix in the kit's repository, the upstream text drafted, the
 # probe of offer 55 written - the rig, the GPU and the host not touched
@@ -244,7 +244,7 @@ and are better planned once the probe has said which op differs, if any.
 - **67. `df` before an install, and a claim about "the N files upstream
   touched" is a command, not a memory**: two of six, not one.
 
-## State (15:30 MSK)
+## State (15:10 MSK)
 
 - Production: main f8d35134 + fork a2184930ac, A1, the container of
   09:18:37. Not touched in this work; not re-read either (the last check
