@@ -389,3 +389,59 @@ compute capability 9.0. The docs on the production base and on
 installs Triton persistent matmul overrides in place of cuBLASLt (there is
 no tuned matmul table for 8.0). The sentence was in two memory files as
 well; corrected there too.
+
+## The test of offer 56 (written 19:50-20:25 MSK)
+
+On «Главное: #69488 вот это интересно может сюда же в наши тесты добавить?»:
+what #69488 claims is now asked of the rig's own stack by a standing probe.
+Nothing was run on the rig; production was not touched.
+
+**`scripts/bi_probe.py`** - HTTP only, no restart, stdlib; the battery's head
+gives it the request functions, and the key stays in their Authorization
+header.
+
+- `decode`: one greedy request of the battery's task, 300 tokens, with the
+  logprobs of its tokens - alone (the control, before and after), then
+  beside six sampled streams, beside a cold prompt of 200,000 tokens still
+  prefilling, beside both; three requests for each company. Compared by
+  text, tokens and logprobs; at the first differing token the control's
+  margin to the runner-up. Every line says what was open at the server when
+  the request started and when it ended; a request whose company was not
+  open at both of its ends is not a reading beside it.
+- `split`: a prompt of about 65,536 tokens with its prompt_logprobs - cold
+  and whole (the control), cold again while a prompt of twice the length
+  prefills beside it, and from a prefix-cache hit (the first part asked
+  first); position by position.
+- The criteria, in the file before any number was read: `INVARIANT`,
+  `NOT INVARIANT`, `NO READING` (a control that differs, a company without
+  a request beside it, nothing asked; the exit code 2 for no reading).
+
+**`tests/bi-probe-mock-test.sh`**: 15 cases on a stand-in server that speaks
+the response's format, through a stand-in for the battery's module and once
+through the battery's real file - 87 checks, 0 failed, in six runs (38 of
+77, 68 of 77, 77 of 79, 79 of 79, 81 of 83, 87 of 87). What the runs found:
+
+- in the stand-in: its `prompt_logprobs` left the prompt's own token out
+  (the real format has it beside the top-1), so every position read as
+  nothing to compare; it could not answer a request with generation and no
+  logprobs;
+- in the probe: a line of a server that gives no logprobs dropped the
+  text's difference; **a control that could not be read, or was not
+  identical, was counted as a difference (NOT INVARIANT) instead of no
+  reading** - the earlier cases had not met it, because when nothing
+  answers, the split set fails too and the error path says NO READING for
+  another reason. Both are fixed, and two cases of the test now hold them:
+  a server that refuses logprobs with generation - the probe goes on by
+  text and tokens and says so - and one that fails every request with
+  generation while its prompt logprobs still answer;
+- expectations of mine, wrong about which companies differ when streams are
+  among them.
+
+**`fullchain.sh`** (this copy): part D6 runs the probe after the exact
+prefill. On the rig neither the chain nor the script is there yet.
+
+**What it is not.** Not a gate: production of 12-11 is known to answer NOT
+INVARIANT beside decoders, so in the usual set it is a reading to track.
+Not a fix, and not the PR's code. The reading on the server - estimated at
+three to four minutes of load, not measured - and carrying the two files to
+the rig wait for the word, as does the GPU probe of offers 55 and 56.

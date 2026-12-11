@@ -18,7 +18,11 @@
 #                    std_battery, the greedy texts, needle_1m, sd_bench 8
 #   D. nd_probe over all its sets (shape, length, batch, hist, converge), the
 #                    reference prompt's logprobs (cross-boot bit compare), the
-#                    parser check, N=16 load, exact cold prefill
+#                    parser check, N=16 load, exact cold prefill, then
+#                    bi_probe.py: a request's answer alone and beside
+#                    decoders, a prefill, both; a prompt's logprobs cold,
+#                    beside another prefill and from a cache hit (a reading
+#                    to track, INVARIANT / NOT INVARIANT / NO READING)
 set -u
 cd /root/qwen38fn
 . /root/.qwen38fn_env
@@ -76,5 +80,8 @@ grep -E '^=== AGGREGATE' runs/nd/logs/fullchain-D4-verify16.out | while read -r 
 
 part D5-prefill python3 runs/nd/pub/prefill_exact.py
 grep -E 'prompt_tokens' runs/nd/logs/fullchain-D5-prefill.out | while read -r l; do say "  D | $l"; done
+
+part D6-batch-invariance python3 runs/nd/pub/bi_probe.py $TAG-bi
+grep -E '^BI-PROBE|^   (control|decoders|prefill|both|shared|hit)[,: ]' runs/nd/logs/fullchain-D6-batch-invariance.out | cut -c1-330 | while read -r l; do say "  D | $l"; done
 
 say "end: $(docker inspect -f '{{.State.StartedAt}} restarts {{.RestartCount}}' qwen-intel); PLE $(python3 tools/ple_resident.py 2>&1 | tail -1 | grep -o 'resident=[^(]*([0-9.]*%)'); HTTP $(health); $(python3 -I runs/nd/idle_check.py | tail -1); errors in the log $(docker logs qwen-intel 2>&1 | grep -ciE 'traceback|error:') FULLCHAIN DONE"
