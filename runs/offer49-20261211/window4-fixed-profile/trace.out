@@ -1,0 +1,6 @@
+=== w49-trace 2026-12-10T23:41:01Z out=/root/qwen38fn/runs/nd/trial-a796-69899/w46/fix49/trace K=6 modes=['storm'] trace 8.0 s
+decoders started in 0.60 s; not streaming yet: []
+storm: under the profiler the prompt took 99.01 s (139242 tokens) error=None
+storm: start (200, 0.20175790786743164), traced 8.02 s = 31 steps, 93 scheduler iterations, 832 tokens; 258.6 ms/step; stop (200, 80.17215061187744)
+decoder errors: {}
+health after: 200

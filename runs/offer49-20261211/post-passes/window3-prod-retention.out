@@ -1,0 +1,11 @@
+## 23:23:34 stack: vllm-jump-test:f8d35134 started 2026-12-10T23:19:53
+## config: prefix-cache-retention-interval: 17280 | prefix-match-unit: 16
+## fill 40000 tokens, cuts [19008, 17280, 34560, 25920, 20000], nonce e246eddc0f
+fill: 40000                                  HTTP 200 prompt_tokens=40000 cached=0
+branch: [:19008] + 'hotel ...'               HTTP 200 prompt_tokens=19020 cached=17280
+branch: [:17280] + 'golf ...'                HTTP 200 prompt_tokens=17292 cached=0
+branch: [:34560] + 'foxtrot ...'             HTTP 200 prompt_tokens=34574 cached=17280
+branch: [:25920] + 'echo ...'                HTTP 200 prompt_tokens=25932 cached=17280
+branch: [:20000] + 'delta ...'               HTTP 200 prompt_tokens=20012 cached=17280
+fill again (control)                         HTTP 200 prompt_tokens=40000 cached=39984
+## done 23:23:42

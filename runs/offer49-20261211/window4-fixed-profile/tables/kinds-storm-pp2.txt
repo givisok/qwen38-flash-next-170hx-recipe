@@ -1,0 +1,10 @@
+== storm-pp2.json.gz: rank 2 of 3; 141 steps in 9.01 s
+   by kind: 0+5 x56, 864+5 x38, 0+20 x28, 864+20 x19
+   order (C = a step with the prompt's chunk, d = the decoders alone, then the generated tokens):
+     d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 
+     d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 
+     d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 C20 C5 C5 C20 C5 C5 C20 C5 C5 C20 C5 C5 C20 C5 C5 
+     C20 C5 C5 C20 C5 C5 C20 C5 C5 C20 C5 C5 C20 C5 C5 C20 C5 C5 C20 C5 C5 C20 C5 C5 C20 C5 C5 C20 C5 C5 C20 C5 C5 
+     C20 C5 C5 C20 C5 C5 C20 C5 C5
+   with the chunk:  57 steps, host  103.3 ms, sync   0.0 ms, period  128.7 ms
+   decoders alone:  84 steps, host    6.9 ms, sync   0.0 ms, period   16.9 ms

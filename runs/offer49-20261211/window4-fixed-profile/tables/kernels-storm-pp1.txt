@@ -1,0 +1,23 @@
+== storm-pp1.json.gz: GPU span 9.04 s, busy (union) 8.26 s = 91.4 %; NCCL kernels 8.32 s of 12.34 s kernel time
+   streams (events): s15 x108437, s641 x10976, s635 x5124, s27 x423, s35 x282, s39 x282
+   kernels by total time (ms, count, mean us):
+       7881.08  x423     18631.4  ncclDevKernel_Broadcast_RING(ncclDevKernelArgsStorage<4096ul>)
+       2090.32  x4794      436.0  void marlin_moe_wna16::Marlin<1125899906909960l, 1125899906843648l, 1125899906909960l, 1125899906909
+        442.01  x564       783.7  ncclDevKernel_SendRecv(ncclDevKernelArgsStorage<4096ul>)
+        440.86  x1938      227.5  ampere_bf16_s16816gemm_bf16_256x128_ldg8_f2f_stages_64x3_tn
+        202.65  x792       255.9  _qsa_sparse_paged_gqa_splitk_kernel
+        104.60  x1938       54.0  _hc_up_gate_mix_triton_kernel
+        104.05  x2907       35.8  ampere_bf16_s16816gemm_bf16_128x128_ldg8_f2f_stages_64x3_tn
+         94.35  x2421       39.0  ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_64x4_tn
+         65.83  x4653       14.1  _hc_combine_norm_kernel
+         43.49  x741        58.7  merge_16x16_to_64x64_inverse_kernel
+         41.77  x741        56.4  chunk_fwd_kernel_o
+         36.45  x741        49.2  chunk_gated_delta_rule_fwd_kernel_h_blockdim64
+         36.05  x2397       15.0  void vllm::moe::moe_sum_vec_dynamic_kernel<c10::BFloat16, int, false>(c10::BFloat16*, c10::BFloat16 
+         32.40  x4794        6.8  void vllm::act_and_mul_kernel<c10::BFloat16, __nv_bfloat162, &(c10::BFloat16 vllm::silu_kernel<c10::
+         27.35  x1482       18.5  void at::native::index_elementwise_kernel<128, 4, at::native::index_copy_kernel_impl<at::native::Opa
+         25.32  x5043        5.0  void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::direct_co
+         25.22  x3528        7.1  void at::native::vectorized_gather_kernel<16, long>(char*, char*, long*, int, long, long, long, long
+         24.86  x4835        5.1  void cublasLt::splitKreduce_kernel<32, 16, int, __nv_bfloat16, __nv_bfloat16, float, __nv_bfloat16, 
+         23.98  x952        25.2  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_64x6_tn_align8>(cutlass_8
+         23.90  x741        32.2  recompute_w_u_fwd_kernel

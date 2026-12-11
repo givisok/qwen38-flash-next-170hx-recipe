@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """handoff.py <prod draws dir> <cand draws dir> : per K and window, the inter-stage hand-off of offer 46 in ms a step:
-the first stage's wait at the PLE stream sync and its other host work; the later stages' wait for the previous stage and their host work."""
+the first stage's wait at the PLE stream sync and its other host work; the later stages' wait for the previous stage and their host work.
+Since 2026-12-11 (offer 49) w46-profile.py classes the sync (stage_host_rows) as blocked, so host_ms is the other host work as it is."""
 import glob, json, os, subprocess, sys, tempfile
 TOOL = os.path.dirname(os.path.abspath(__file__)) + "/w46-profile.py"
 def prof(d, tag):
@@ -22,7 +23,7 @@ for tag, ks in (("ctl", (1, 2, 4, 6, 8)), ("storm", (6, 8))):
             if j is None:
                 continue
             w = j["workers"]
-            res[name] = (1000 * j["window_s"] / j["steps"], leaf(w[0], SYNC), w[0]["host_ms"] - leaf(w[0], SYNC),
+            res[name] = (1000 * j["window_s"] / j["steps"], leaf(w[0], SYNC), w[0]["host_ms"],
                          leaf(w[1], RECV), w[1]["host_ms"], leaf(w[2], RECV), w[2]["host_ms"], leaf(w[2], GSYNC), j["window_s"])
         if len(res) < 2:
             continue

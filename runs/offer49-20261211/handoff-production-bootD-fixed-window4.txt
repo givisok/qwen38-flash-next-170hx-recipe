@@ -1,0 +1,16 @@
+== ctl K=6
+         ms/step | stage 1: PLE-sync  other host | stage 2: waits for 1   host | stage 3: waits for 2   host  gpu-sync
+   prod     28.6 |          9.72      14.98    |         11.58   11.81   |          0.29   15.44     6.35   [10.0 s, ]
+   cand     28.7 |          8.85      15.60    |         10.71   12.17   |          0.31   16.89     5.10   [10.0 s, ]
+== ctl K=8
+         ms/step | stage 1: PLE-sync  other host | stage 2: waits for 1   host | stage 3: waits for 2   host  gpu-sync
+   prod     30.2 |         11.21      15.28    |         13.44   11.48   |          0.18   16.03     8.02   [10.0 s, ]
+   cand     28.8 |         15.29      11.00    |         17.19    7.83   |         14.63    9.99     0.00   [10.0 s, ]
+== storm K=6
+         ms/step | stage 1: PLE-sync  other host | stage 2: waits for 1   host | stage 3: waits for 2   host  gpu-sync
+   prod    227.6 |          8.72     157.59    |         22.86  147.22   |         25.26  141.35     3.76   [15.1 s, ]
+   cand    221.3 |          6.82     163.50    |         20.73  138.68   |         23.86  139.23     2.32   [16.2 s, ]
+== storm K=8
+         ms/step | stage 1: PLE-sync  other host | stage 2: waits for 1   host | stage 3: waits for 2   host  gpu-sync
+   prod    213.4 |          8.08     149.73    |         22.05  129.45   |         22.60  124.38     3.15   [15.6 s, ]
+   cand    220.6 |         12.43     148.15    |         27.50  135.72   |         29.98  139.09     0.00   [15.1 s, ]

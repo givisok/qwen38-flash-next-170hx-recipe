@@ -1,0 +1,11 @@
+== decode-pp0.json.gz: rank 0 of 3; 201 steps in 3.17 s
+   by kind: 0+5 x134, 0+20 x67
+   order (C = a step with the prompt's chunk, d = the decoders alone, then the generated tokens):
+     d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 
+     d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 
+     d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 
+     d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 
+     d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 
+     d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 d20 d5 d5 
+     d20 d5 d5
+   decoders alone: 201 steps, host   13.8 ms, sync   4.2 ms, period   15.8 ms

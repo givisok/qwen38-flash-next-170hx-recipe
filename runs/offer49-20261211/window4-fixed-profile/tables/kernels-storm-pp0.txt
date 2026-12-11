@@ -1,0 +1,23 @@
+== storm-pp0.json.gz: GPU span 9.05 s, busy (union) 8.68 s = 95.9 %; NCCL kernels 8.68 s of 12.78 s kernel time
+   streams (events): s15 x112346, s665 x10976, s659 x5124, s27 x423, s35 x282
+   kernels by total time (ms, count, mean us):
+       8595.23  x423     20319.7  ncclDevKernel_Broadcast_RING(ncclDevKernelArgsStorage<4096ul>)
+       2132.48  x4794      444.8  void marlin_moe_wna16::Marlin<1125899906909960l, 1125899906843648l, 1125899906909960l, 1125899906909
+        452.24  x1995      226.7  ampere_bf16_s16816gemm_bf16_256x128_ldg8_f2f_stages_64x3_tn
+        201.17  x792       254.0  _qsa_sparse_paged_gqa_splitk_kernel
+        103.76  x2907       35.7  ampere_bf16_s16816gemm_bf16_128x128_ldg8_f2f_stages_64x3_tn
+        103.25  x1938       53.3  _hc_up_gate_mix_triton_kernel
+         95.82  x2449       39.1  ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_64x4_tn
+         86.81  x282       307.8  ncclDevKernel_SendRecv(ncclDevKernelArgsStorage<4096ul>)
+         64.08  x4512       14.2  _hc_combine_norm_kernel
+         44.08  x2856       15.4  void cutlass::Kernel2<cutlass_80_tensorop_s16816gemm_bf16_64x64_64x6_tn_align8>(cutlass_80_tensorop_
+         42.49  x741        57.3  merge_16x16_to_64x64_inverse_kernel
+         41.11  x741        55.5  chunk_fwd_kernel_o
+         36.55  x741        49.3  chunk_gated_delta_rule_fwd_kernel_h_blockdim64
+         36.25  x2397       15.1  void vllm::moe::moe_sum_vec_dynamic_kernel<c10::BFloat16, int, false>(c10::BFloat16*, c10::BFloat16 
+         32.53  x4794        6.8  void vllm::act_and_mul_kernel<c10::BFloat16, __nv_bfloat162, &(c10::BFloat16 vllm::silu_kernel<c10::
+         27.46  x1482       18.5  void at::native::index_elementwise_kernel<128, 4, at::native::index_copy_kernel_impl<at::native::Opa
+         26.42  x3613        7.3  void at::native::vectorized_gather_kernel<16, long>(char*, char*, long*, int, long, long, long, long
+         25.80  x5043        5.1  void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::direct_co
+         23.66  x741        31.9  recompute_w_u_fwd_kernel
+         23.04  x3883        5.9  void cublasLt::splitKreduce_kernel<32, 16, int, __nv_bfloat16, __nv_bfloat16, float, __nv_bfloat16, 

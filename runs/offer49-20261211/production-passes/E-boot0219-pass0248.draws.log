@@ -1,0 +1,6 @@
+2026-12-10T23:32:25Z stack: vllm-jump-test:f8d35134 started 2026-12-10T23:19:53.186163859Z; py-spy py-spy 0.4.4
+2026-12-10T23:32:26Z VLLM processes: 4 (VLLM::EngineCore x1 VLLM::Worker_PP0 x1 VLLM::Worker_PP1 x1 VLLM::Worker_PP2 x1 )
+2026-12-10T23:32:26Z draw K=6, storm chars 540000
+2026-12-10T23:32:57Z draw K=6 rc=0 :: decoders started in 0.60 s; not streaming yet: [];storm: prompt_tokens=139242 ttft=15.76 s prefill=8837 tok/s error=None;  decoders B_storm: 15.2 15.1 14.0 18.9 15.1 0.0  mean 13.1 tok/s;  ctl window 10.03 s: drafts +2254 iter +1127 iter_tokens +9781;health after: 200 errors 0;
+2026-12-10T23:32:57Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 336329 336330 336331
+2026-12-10T23:32:57Z health after: 200; done

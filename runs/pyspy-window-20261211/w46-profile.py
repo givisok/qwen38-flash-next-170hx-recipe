@@ -14,7 +14,10 @@ step). Blocked and host work are split as in scripts/mix_analyze.py: a leaf
 that waits (a wait, a lock, a receive, a sleep) or syncs with the GPU
 (item, tolist, cpu, synchronize) is blocked; the rest is host work. py-spy sees
 Python frames: the time inside a C call belongs to the Python frame that made
-it. Run it with python3 -I on a copy: a capture is data from another machine.
+it - so a thread sleeping in a C call named only by its Python frame (the
+usage-stats thread's time.sleep) is idle just because IDLE names that frame;
+the first captures of 2026-12-11 counted it as work. Run it with python3 -I
+on a copy: a capture is data from another machine.
 """
 import collections
 import glob
@@ -24,12 +27,17 @@ import re
 import sys
 
 WAIT = re.compile(r"(wait|synchronize|Synchronize|poll|select|recv|sleep|acquire|lock|Lock|Event|get_result|result\b)", re.I)
-SYNC = re.compile(r"(synchronize|item\b|tolist|cpu\b|numpy|to\(|nonzero|copy_|_synchronize|current_stream|record_stream|Event\.)", re.I)
+# stage_host_rows: the fork's PLE row reader ends in a full stream sync (the
+# frame is named, not the C call) - its samples are a wait for the GPU
+SYNC = re.compile(r"(synchronize|item\b|tolist|cpu\b|numpy|to\(|nonzero|copy_|_synchronize|current_stream|record_stream|Event\.|^stage_host_rows$)", re.I)
 IDLE = re.compile(
     r"^(?:_worker \(concurrent/futures/thread\.py|Thread\._bootstrap|Thread\.run \(threading|"
     r"Condition\.wait \(threading|GarbageCollectorThread\.run|_PollLikeSelector\.select|"
     r"Runner\.run \(asyncio/runners\.py|wait \(threading|lock\.acquire|sleep \(|"
-    r"Event\.wait|Queue\.get|_run_once \(asyncio)"
+    r"Event\.wait|Queue\.get|_run_once \(asyncio)|"
+    # vLLM's usage-stats thread sleeps 600 s in a loop: py-spy names the Python
+    # frame, not the C call, so the frame reads as work unless it is named here
+    r"_report_continuous_usage"
 )
 FRAME = re.compile(r"^(?:([\w.]+)\.)?(\w+) \(([^)]*)\)$")
 

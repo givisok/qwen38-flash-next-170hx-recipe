@@ -1,0 +1,23 @@
+== storm-pp2.json.gz: GPU span 9.03 s, busy (union) 3.41 s = 37.8 %; NCCL kernels 0.08 s of 3.48 s kernel time
+   streams (events): s15 x143271, s561 x8960, s555 x4200, s644 x1512, s642 x1140, s638 x840, s636 x570, s27 x564
+   kernels by total time (ms, count, mean us):
+       1159.52  x3948      293.7  void marlin_moe_wna16::Marlin<1125899906909960l, 1125899906843648l, 1125899906909960l, 1125899906909
+        390.91  x1824      214.3  ampere_bf16_s16816gemm_bf16_256x128_ldg8_f2f_stages_64x3_tn
+        268.21  x1413      189.8  _qsa_sparse_paged_gqa_splitk_kernel
+        124.68  x1128      110.5  void marlin_moe_wna16::Marlin<1125899906909960l, 2814749767172868l, 1125899906909960l, 1125899906909
+        115.31  x564       204.4  void marlin::Marlin<1125899906909960l, 1125899907892224l, 1125899906909960l, 1125899906909960l, 256,
+         95.97  x1824       52.6  _hc_up_gate_mix_triton_kernel
+         91.33  x2679       34.1  ampere_bf16_s16816gemm_bf16_128x128_ldg8_f2f_stages_64x3_tn
+         89.11  x657       135.6  ampere_bf16_s16816gemm_bf16_64x64_sliced1x2_ldg8_f2f_stages_64x5_tn
+         77.07  x1970       39.1  ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_64x4_tn
+         75.84  x282       268.9  ncclDevKernel_SendRecv(ncclDevKernelArgsStorage<4096ul>)
+         61.03  x5640       10.8  _hc_combine_norm_kernel
+         34.31  x2922       11.7  void cutlass::Kernel2<cutlass_80_tensorop_s16816gemm_bf16_64x64_64x6_tn_align8>(cutlass_80_tensorop_
+         33.28  x570        58.4  merge_16x16_to_64x64_inverse_kernel
+         32.66  x47        694.9  ampere_bf16_s16816gemm_bf16_256x64_ldg8_f2f_stages_64x3_tn
+         32.16  x570        56.4  chunk_fwd_kernel_o
+         31.30  x2538       12.3  void vllm::moe::moe_sum_vec_dynamic_kernel<c10::BFloat16, int, false>(c10::BFloat16*, c10::BFloat16 
+         28.69  x1346       21.3  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_64x6_tn_align8>(cutlass_8
+         28.20  x5076        5.6  void vllm::act_and_mul_kernel<c10::BFloat16, __nv_bfloat162, &(c10::BFloat16 vllm::silu_kernel<c10::
+         28.07  x3957        7.1  kernel_cutlass_kernel_vllmmodelsqwen4_expnvidiaopscute_dslhc_up_gate_mix_small_mHcUpGateMixSmallM_ob
+         27.38  x570        48.0  chunk_gated_delta_rule_fwd_kernel_h_blockdim64

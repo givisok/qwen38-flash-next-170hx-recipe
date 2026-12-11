@@ -1,0 +1,3 @@
+2026-12-10T23:33:30Z serving stack: image vllm-jump-test:f8d35134, started 2026-12-10T23:19:53.186163859Z restarts 0
+2026-12-10T23:33:30Z candidate tree: 72d3dddcf9, clean; base a7969e711d0c399ab6e652d833873969d54ad5e4
+2026-12-10T23:33:30Z dry run: stop;  the second boot with jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx-prof.yml; 3 probes; restore. Nothing touched.

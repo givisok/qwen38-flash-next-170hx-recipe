@@ -1,0 +1,23 @@
+== storm-pp1.json.gz: GPU span 4.33 s, busy (union) 1.37 s = 31.6 %; NCCL kernels 0.34 s of 1.42 s kernel time
+   streams (events): s15 x50315, s641 x8624, s635 x3843, s27 x234, s35 x156, s39 x156
+   kernels by total time (ms, count, mean us):
+        423.28  x2652      159.6  void marlin_moe_wna16::Marlin<1125899906909960l, 1125899906843648l, 1125899906909960l, 1125899906909
+        338.80  x312      1085.9  ncclDevKernel_SendRecv(ncclDevKernelArgsStorage<4096ul>)
+        109.84  x442       248.5  ampere_bf16_s16816gemm_bf16_256x128_ldg8_f2f_stages_64x3_tn
+         68.60  x1455       47.1  ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_64x4_tn
+         52.28  x364       143.6  _qsa_sparse_paged_gqa_splitk_kernel
+         25.69  x442        58.1  _hc_up_gate_mix_triton_kernel
+         25.47  x663        38.4  ampere_bf16_s16816gemm_bf16_128x128_ldg8_f2f_stages_64x3_tn
+         19.75  x2574        7.7  _hc_combine_norm_kernel
+         18.84  x748        25.2  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_64x6_tn_align8>(cutlass_8
+         16.57  x2210        7.5  kernel_cutlass_kernel_vllmmodelsqwen4_expnvidiaopscute_dslhc_up_gate_mix_small_mHcUpGateMixSmallM_ob
+         16.45  x845        19.5  void (anonymous namespace)::gdn_decode_16bit_kernel<__nv_bfloat16, 3, true>(__nv_bfloat16 const*, __
+         16.32  x1462       11.2  void cutlass::Kernel2<cutlass_80_tensorop_s16816gemm_bf16_64x64_64x6_tn_align8>(cutlass_80_tensorop_
+         16.03  x2210        7.3  _hc_down_partial_kernel
+         11.29  x2652        4.3  void vllm::act_and_mul_kernel<c10::BFloat16, __nv_bfloat162, &(c10::BFloat16 vllm::silu_kernel<c10::
+         11.27  x1326        8.5  void vllm::moe::moe_sum_vec_dynamic_kernel<c10::BFloat16, int, false>(c10::BFloat16*, c10::BFloat16 
+         11.12  x169        65.8  merge_16x16_to_64x64_inverse_kernel
+         10.35  x169        61.3  chunk_fwd_kernel_o
+          9.30  x2307        4.0  void cublasLt::splitKreduce_kernel<32, 16, int, float, __nv_bfloat16, float, __nv_bfloat16, false, _
+          9.09  x169        53.8  chunk_gated_delta_rule_fwd_kernel_h_blockdim64
+          8.93  x1326        6.7  void vllm::moe::topkGating<16, 512, 4, 16, 32, int, float, (vllm::moe::ScoringFunc)0, true, false>(f

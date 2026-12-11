@@ -1,0 +1,32 @@
+2026-12-10T23:35:15Z serving stack: image vllm-jump-test:f8d35134, started 2026-12-10T23:19:53.186163859Z restarts 0
+2026-12-10T23:35:15Z candidate tree: 72d3dddcf9, clean; base a7969e711d0c399ab6e652d833873969d54ad5e4
+2026-12-10T23:35:15Z phase 1: stop the serving stack
+2026-12-10T23:35:16Z serving stack stopped
+2026-12-10T23:35:21Z phase 2: the second boot, jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx-prof.yml
+2026-12-10T23:38:43Z   boot log: Traceback 0, ERROR 0; GPU KV cache size: 8,515,558 tokens
+2026-12-10T23:38:43Z the candidate serves after 202 s
+2026-12-10T23:38:43Z phase 3: 3 probes (a budget of 1200 s)
+2026-12-10T23:38:43Z probe 1: sleep 75
+2026-12-10T23:39:58Z probe 1 rc=0 in 75 s -> /root/qwen38fn/runs/nd/trial-a796-69899/second-probe-1-20261210T233514Z.out
+2026-12-10T23:39:58Z probe 2: timeout 900 bash /root/qwen38fn/runs/nd/trial-a796-69899/w46/w46-draws.sh /root/qwen38fn/runs/nd/trial-a796-69899/w46/fix49/draws2 6:540000 8:540000
+2026-12-10T23:41:01Z probe 2 rc=0 in 63 s -> /root/qwen38fn/runs/nd/trial-a796-69899/second-probe-2-20261210T233514Z.out
+2026-12-10T23:41:01Z   2026-12-10T23:40:30Z draw K=6 rc=0 :: decoders started in 0.60 s; not streaming yet: [];storm: prompt_tokens=139242 ttft=16.18 s prefill=8604 tok/s error=None;  decoders B_storm: 14.3 15.1 15.3 23.5 1
+2026-12-10T23:41:01Z   2026-12-10T23:41:01Z draw K=8 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=139242 ttft=15.05 s prefill=9255 tok/s error=None;  decoders B_storm: 19.4 16.7 10.2 18.3 1
+2026-12-10T23:41:01Z probe 3: TRACE_S=8 timeout 700 bash /root/qwen38fn/runs/nd/trial-a796-69899/w46/w49-trace.sh /root/qwen38fn/runs/nd/trial-a796-69899/w46/fix49/trace 6 storm
+2026-12-10T23:42:48Z probe 3 rc=0 in 107 s -> /root/qwen38fn/runs/nd/trial-a796-69899/second-probe-3-20261210T233514Z.out
+2026-12-10T23:42:48Z   2026-12-10T23:42:47Z w49-trace.py rc=0 :: === w49-trace 2026-12-10T23:41:01Z out=/root/qwen38fn/runs/nd/trial-a796-69899/w46/fix49/trace K=6 modes=['storm'] trace 8.0 s;decoders started in 0.60 s; not
+2026-12-10T23:42:48Z   2026-12-10T23:42:48Z docker cp /root/prof-w49 rc=0 :: 8 files, 65M: stormk6-0-1796946065088_8aba42f1fce6_1.async_llm.1796946073820682704.pt.trace.json.gz 859;stormk6-0-1796946065088_8aba42f1fce6_1.asy
+2026-12-10T23:42:48Z restore: back to the serving stack (7 min in)
+2026-12-10T23:46:11Z serving stack back: HTTP 200
+2026-12-10T23:46:30Z PLE warm rc=0: 2026-12-10T23:46:30Z warm (manual --once); before: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | 
+2026-12-10T23:46:30Z phase 4: the references on production
+2026-12-10T23:46:31Z post: image vllm-jump-test:f8d35134, started 2026-12-10T23:42:49.945175592Z restarts 0; the yml mounted: jump-1m-fp8-ssmbf16-mtp4-ngram.yml sha16 11f6a319fd5d738a
+2026-12-10T23:46:31Z 1/3 the references (prod-refs.sh)
+2026-12-10T23:49:27Z prod-refs rc=0
+2026-12-10T23:49:27Z 2/3 the logprobs of this boot against the baseline arm's (after.sh)
+2026-12-10T23:51:42Z after.sh rc=0
+2026-12-10T23:51:42Z 3/3 the step time against N after the window, then one draw
+2026-12-10T23:55:24Z the lane pass rc=0
+2026-12-10T23:55:55Z the draw rc=0
+2026-12-10T23:55:55Z post done: health 200; == ms a step against before|lane         N                   after|code          1       -0.1 ( -0.6 %)|code          2       -0.1 ( -0.5 %)|code          3       +5.0 (+22.4 %)|code          4       +4.5 (+16.5 %)|code          6       -3.3 ( -9.0 %)|code          8       -0.1 ( -0.3 %)|prose         1       +0.0 ( +0.0 %)|prose         6       +1.5 ( +5.2 %)|prose         8       +2.8 ( +9.8 %)|structured    1       +0.1 ( +0.6 %)|structured    6       +0.1 ( +0.3 %)|structured    8       +0.1 ( +0.4 %)|
+2026-12-10T23:55:55Z second boot over in 20 min

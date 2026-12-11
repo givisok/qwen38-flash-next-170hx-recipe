@@ -1,0 +1,23 @@
+== storm-pp2.json.gz: GPU span 4.46 s, busy (union) 1.49 s = 33.5 %; NCCL kernels 0.31 s of 1.54 s kernel time
+   streams (events): s15 x71202, s561 x7040, s555 x3150, s644 x1188, s638 x630, s622 x440, s27 x312, s19 x312
+   kernels by total time (ms, count, mean us):
+        353.20  x2184      161.7  void marlin_moe_wna16::Marlin<1125899906909960l, 1125899906843648l, 1125899906909960l, 1125899906909
+        312.45  x156      2002.9  ncclDevKernel_SendRecv(ncclDevKernelArgsStorage<4096ul>)
+         98.49  x416       236.8  ampere_bf16_s16816gemm_bf16_256x128_ldg8_f2f_stages_64x3_tn
+         70.40  x689       102.2  _qsa_sparse_paged_gqa_splitk_kernel
+         64.76  x312       207.6  void marlin::Marlin<1125899906909960l, 1125899907892224l, 1125899906909960l, 1125899906909960l, 256,
+         56.47  x1200       47.1  ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_64x4_tn
+         50.84  x395       128.7  ampere_bf16_s16816gemm_bf16_64x64_sliced1x2_ldg8_f2f_stages_64x5_tn
+         46.20  x624        74.0  void marlin_moe_wna16::Marlin<1125899906909960l, 2814749767172868l, 1125899906909960l, 1125899906909
+         24.33  x416        58.5  _hc_up_gate_mix_triton_kernel
+         23.29  x611        38.1  ampere_bf16_s16816gemm_bf16_128x128_ldg8_f2f_stages_64x3_tn
+         22.60  x1936       11.7  void cutlass::Kernel2<cutlass_80_tensorop_s16816gemm_bf16_64x64_64x6_tn_align8>(cutlass_80_tensorop_
+         21.43  x992        21.6  void cutlass::Kernel2<cutlass_80_tensorop_bf16_s16816gemm_relu_bf16_128x64_64x6_tn_align8>(cutlass_8
+         20.24  x3120        6.5  _hc_combine_norm_kernel
+         19.90  x2782        7.2  kernel_cutlass_kernel_vllmmodelsqwen4_expnvidiaopscute_dslhc_up_gate_mix_small_mHcUpGateMixSmallM_ob
+         18.11  x26        696.5  ampere_bf16_s16816gemm_bf16_256x64_ldg8_f2f_stages_64x3_tn
+         17.03  x2418        7.0  _hc_down_partial_kernel
+         12.61  x650        19.4  void (anonymous namespace)::gdn_decode_16bit_kernel<__nv_bfloat16, 3, true>(__nv_bfloat16 const*, __
+         11.12  x2808        4.0  void vllm::act_and_mul_kernel<c10::BFloat16, __nv_bfloat162, &(c10::BFloat16 vllm::silu_kernel<c10::
+         10.82  x1404        7.7  void vllm::moe::moe_sum_vec_dynamic_kernel<c10::BFloat16, int, false>(c10::BFloat16*, c10::BFloat16 
+         10.03  x2760        3.6  void cublasLt::splitKreduce_kernel<32, 16, int, float, __nv_bfloat16, float, __nv_bfloat16, false, _

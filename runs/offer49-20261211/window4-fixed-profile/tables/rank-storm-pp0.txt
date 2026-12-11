@@ -1,0 +1,11 @@
+== storm-pp0.json.gz: rank 0 of 3, a non-last rank (receives the ring); 141 steps
+   #   start_ms  step_ms  sync_ms  ctx+gen   after the step: ring calls -> GPU kernel start (ms after the step), dur
+   88     1976.1    122.9      0.0  864+5    L10 I4 L8        
+   89     2101.2    126.0      0.0  864+5    L10 I4 L8        
+   90     2229.2    126.0      0.0  864+20   L25 I10 L20      
+   91     2357.5    124.3      0.0  864+5    L10 I4 L8        
+   92     2483.9    124.5      0.0  864+5    L10 I4 L8        
+   93     2610.7    123.3      0.0  864+20   L25 I10 L20      
+   94     2736.0    126.2      0.0  864+5    L10 I4 L8        
+   95     2864.3    125.8      0.0  864+5    L10 I4 L8        
+   96     2992.3    126.5      0.0  864+20   L25 I10 L20      

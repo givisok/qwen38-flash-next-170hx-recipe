@@ -1,0 +1,5 @@
+2026-12-10T23:35:13Z go: the requests running now 0
+2026-12-10T23:35:13Z starting the guard of the window (grace 3600 s)
+2026-12-10T23:35:14Z guard: 2026-12-10T23:35:13Z guard on: grace 3600 s, end wait 120 s, poll 20 s; the image now vllm-jump-test:f8d35134, healthy yes
+2026-12-10T23:35:14Z starting the window: jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx-prof.yml on vllm-jump-test:a7969e71, the tree at 72d3dddcf9
+2026-12-10T23:35:14Z started: guard 1, second-boot 1

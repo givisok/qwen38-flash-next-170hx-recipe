@@ -1,0 +1,140 @@
+From 72d3dddcf9626a958281d870637ca89726007148 Mon Sep 17 00:00:00 2001
+From: deploy <deploy@local>
+Date: Thu, 10 Dec 2026 23:05:55 +0000
+Subject: [PATCH] PP: post the sampled-token receive at once on the qwen38 rig
+
+Between f8d35134 and a7969e711d upstream began to defer an NCCL receive of
+the PP sampled-token ring to the end of step T+pp_size-1, so it holds no CU
+until the last rank samples step T (vllm/v1/worker/gpu/pp_utils.py,
+PPHandler.receive). On the qwen38 rig - three stages over PCIe without P2P,
+NCCL 2.30.7, and the fork's PLE row reader syncing the first stage's stream
+at the start of a step - the deferral put step T's receive event into that
+stream one hop before the stage consumed it: a receive of the first stage
+cannot end before the second stage posts the same slot, so the first stage
+waited for the second at every step and the pipeline ran two stages wide
+(stage 1 beside stages 2 -> 3).
+
+Measured 2026-12-11 on the candidate against production, before this change:
+a mixed step 66 ms of waiting (138.5 against 101.7 ms a scheduler step), a
+cold prompt of 139k tokens beside six decoders 29.6 s against 15.5, and
+5-9 ms a decode step at 4-6 streams. The previous base posts the receive in
+step T; this does the same on every transport.
+
+The two tests of tests/v1/worker/test_pp_utils.py that asserted the deferral
+assert the posting at once; the rest of the file holds as it was.
+---
+ tests/v1/worker/test_pp_utils.py | 29 +++++++++++++++--------------
+ vllm/v1/worker/gpu/pp_utils.py   | 28 +++++++++++++++-------------
+ 2 files changed, 30 insertions(+), 27 deletions(-)
+
+diff --git a/tests/v1/worker/test_pp_utils.py b/tests/v1/worker/test_pp_utils.py
+index 3605c05ec2..c9e301acb6 100644
+--- a/tests/v1/worker/test_pp_utils.py
++++ b/tests/v1/worker/test_pp_utils.py
+@@ -219,8 +219,10 @@ def _step(handler, batch):
+     return outputs
+ 
+ 
+-def test_first_receive_initializes_broadcast_immediately():
+-    """Only the first receive is posted before its outputs are consumed."""
++def test_every_receive_is_posted_at_once():
++    """Every receive is posted in its own step, before its outputs are consumed
++    (the qwen38 rig, 2026-12-11: a deferred NCCL receive made the first stage
++    wait for the second stage's post at every step)."""
+     posted: list[int] = []
+     handler = _handler(posted)
+     handler._broadcast_ready = False
+@@ -230,8 +232,8 @@ def test_first_receive_initializes_broadcast_immediately():
+     assert isinstance(handler.queue[-1], pp_utils.PendingRecv)
+ 
+     _step(handler, _decode_batch(4))
+-    assert posted == [3]
+-    assert isinstance(handler.queue[-1], pp_utils.DeferredRecv)
++    assert posted == [3, 4]
++    assert isinstance(handler.queue[-1], pp_utils.PendingRecv)
+ 
+ 
+ def test_copy_engine_receive_is_posted_immediately():
+@@ -247,23 +249,22 @@ def test_copy_engine_receive_is_posted_immediately():
+ 
+ 
+ @pytest.mark.parametrize("pp_size", [2, 4])
+-def test_receive_is_posted_at_end_of_step_before_consume(pp_size):
+-    """Step T's receive is posted at the end of step T+pp_size-1, before step
+-    T+pp_size receives its activations."""
++def test_receive_is_posted_at_once_and_consumed_pp_size_steps_later(pp_size):
++    """Step T's receive is posted in step T and consumed pp_size steps later:
++    by then the last rank has sampled step T."""
+     posted: list[int] = []
+     handler = _handler(posted, pp_size=pp_size)
+ 
+     _step(handler, _decode_batch(3))
+-    assert isinstance(handler.queue[-1], pp_utils.DeferredRecv)
+-    for num_reqs in range(4, 4 + pp_size - 2):
+-        _step(handler, _decode_batch(num_reqs))
+-        assert posted == []
+-
+-    _step(handler, _decode_batch(9))
+     assert posted == [3]
++    assert isinstance(handler.queue[-1], pp_utils.PendingRecv)
++
++    for num_reqs in range(4, 4 + pp_size - 1):
++        _step(handler, _decode_batch(num_reqs))
++    assert posted == [3, *range(4, 4 + pp_size - 1)]
+ 
+     outputs = pp_utils.PPHandler.get_prev_sampled_outputs(handler)
+-    assert posted == [3]
++    assert posted == [3, *range(4, 4 + pp_size - 1)]
+     assert outputs is not None
+     handler.main_stream.wait_event.assert_called_once()
+ 
+diff --git a/vllm/v1/worker/gpu/pp_utils.py b/vllm/v1/worker/gpu/pp_utils.py
+index 0a7d1c6678..e32178508b 100644
+--- a/vllm/v1/worker/gpu/pp_utils.py
++++ b/vllm/v1/worker/gpu/pp_utils.py
+@@ -80,13 +80,17 @@ class PPHandler:
+     `device_group`), so they do not serialize on the wire with the
+     inter-stage hidden-state p2p ops.
+ 
+-    With NCCL broadcasts, non-last ranks post step T's receive at the end of
+-    step T+pp_size-1, not after step T's forward, where it would hold a CU
+-    until the last rank samples step T. It must precede the next step's
+-    activation receive: the broadcast is relayed between non-last ranks, so
+-    where streams share a hardware queue (ROCm) the two can deadlock.
+-    Copy-engine receives are posted at once: their wait holds no SMs, and the
+-    last rank's next send waits for them.
++    Step T's receive is posted in step T on every transport. (Upstream defers
++    an NCCL receive to the end of step T+pp_size-1, so it holds no CU until
++    the last rank samples step T. On the qwen38 rig - three stages over PCIe
++    without P2P, NCCL 2.30.7, and a first stage that syncs its stream at the
++    start of a step - the deferral put step T's receive event into that
++    stream one hop before the stage consumed it: the stage then waited for
++    the second stage to post the same slot at every step, and the pipeline
++    ran two stages wide. Measured 2026-12-11 before this change: 66 ms a
++    mixed step, a cold prompt beside six decoders 29.6 s against 15.5 on
++    the previous base, 5-9 ms a decode step at 4-6 streams. Copy-engine
++    receives were posted at once already.)
+     """
+ 
+     def __init__(
+@@ -416,13 +420,11 @@ class PPHandler:
+             gen_at_receive_np,
+         )
+         self.queue[-1] = recv
+-        # The first receive initializes pp_broadcast; deferring it can block an
+-        # activation send on a peer that has not joined yet.
+-        immediate = not self._broadcast_ready or not isinstance(
+-            self.broadcasts["sampled"], NcclBroadcast
+-        )
++        # Posted at once: deferring an NCCL receive to the end of step
++        # T+pp_size-1 made a first stage that syncs its stream at the start of
++        # a step wait for the second stage's post (the class docstring).
++        self._post_recvs(len(self.queue))
+         self._broadcast_ready = True
+-        self._post_recvs(len(self.queue) if immediate else 1)
+         return bool(need_sampled_mask.all())
+ 
+     def _post_recvs(self, num_slots: int) -> None:
+-- 
+2.43.0
+

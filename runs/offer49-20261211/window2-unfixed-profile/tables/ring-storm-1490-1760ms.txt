@@ -1,0 +1,43 @@
+three ranks on one clock, ms from the first step; rows from 1490.0 to 1760.0 ms (STEP/wait/sync rows end at ->)
+    1493.7             rank2/stage3  ring-call L25
+    1493.8 ->  1493.8  rank2/stage3  ring-GPU  dur 0.0 ms
+    1493.9             rank2/stage3  ring-call I10
+    1494.0 ->  1494.0  rank2/stage3  ring-GPU  dur 0.0 ms
+    1507.9             rank2/stage3  ring-call L20
+    1508.5 ->  1640.8  rank2/stage3  wait      gloo:recv 132 ms
+    1509.2 ->  1509.3  rank2/stage3  ring-GPU  dur 0.0 ms
+    1517.2 ->  1764.7  rank0/stage1  wait      gloo:send 248 ms
+    1517.3 ->  1764.7  rank0/stage1  wait      gloo:send 247 ms
+    1517.4             rank0/stage1  hop       nccl:send 0->1
+    1517.4 ->  1517.5  rank1/stage2  wait      gloo:recv 0 ms
+    1517.6             rank0/stage1  hop       nccl:send 0->1
+    1517.8             rank1/stage2  hop       nccl:recv 1<-0
+    1518.0             rank1/stage2  hop       nccl:recv 1<-0
+    1518.1             rank0/stage1  ring-call L5
+    1518.2 ->  1640.5  rank1/stage2  STEP      864+5  (host 122 ms)
+    1518.2 ->  1641.8  rank0/stage1  ring-GPU  dur 123.6 ms
+    1518.3             rank0/stage1  ring-call I2
+    1518.5             rank0/stage1  ring-call L4
+    1519.2 ->  1764.6  rank0/stage1  STEP      864+5  (host 245 ms)
+    1531.8 ->  1642.9  rank0/stage1  sync      cudaStreamSynchronize 111 ms
+    1640.7 ->  1885.5  rank1/stage2  wait      gloo:send 245 ms
+    1640.8 ->  1885.5  rank1/stage2  wait      gloo:send 245 ms
+    1640.9             rank1/stage2  hop       nccl:send 1->2
+    1640.9 ->  1641.0  rank2/stage3  wait      gloo:recv 0 ms
+    1641.1             rank1/stage2  hop       nccl:send 1->2
+    1641.2             rank2/stage3  hop       nccl:recv 2<-1
+    1641.5             rank2/stage3  hop       nccl:recv 2<-1
+    1641.7 ->  1751.7  rank2/stage3  STEP      864+5  (host 110 ms)
+    1641.7             rank1/stage2  ring-call L5
+    1641.8 ->  1641.8  rank1/stage2  ring-GPU  dur 0.0 ms
+    1641.8 ->  1642.0  rank0/stage1  ring-GPU  dur 0.2 ms
+    1641.9             rank1/stage2  ring-call I2
+    1642.0 ->  1642.0  rank1/stage2  ring-GPU  dur 0.0 ms
+    1642.0 ->  1642.2  rank0/stage1  ring-GPU  dur 0.2 ms
+    1642.1             rank1/stage2  ring-call L4
+    1642.1 ->  1642.2  rank1/stage2  ring-GPU  dur 0.0 ms
+    1642.7 ->  1765.0  rank1/stage2  wait      gloo:recv 122 ms
+    1753.7             rank2/stage3  ring-call L10
+    1753.7 ->  1753.7  rank2/stage3  ring-GPU  dur 0.0 ms
+    1753.9             rank2/stage3  ring-call I4
+    1753.9 ->  1753.9  rank2/stage3  ring-GPU  dur 0.0 ms

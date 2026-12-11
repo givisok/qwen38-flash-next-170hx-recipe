@@ -1,0 +1,23 @@
+== storm-pp0.json.gz: GPU span 4.34 s, busy (union) 3.11 s = 71.6 %; NCCL kernels 2.15 s of 3.16 s kernel time
+   streams (events): s15 x51940, s665 x8624, s659 x3843, s27 x234, s35 x156
+   kernels by total time (ms, count, mean us):
+       2138.29  x234      9138.0  ncclDevKernel_Broadcast_RING(ncclDevKernelArgsStorage<4096ul>)
+        392.25  x2652      147.9  void marlin_moe_wna16::Marlin<1125899906909960l, 1125899906843648l, 1125899906909960l, 1125899906909
+         92.45  x455       203.2  ampere_bf16_s16816gemm_bf16_256x128_ldg8_f2f_stages_64x3_tn
+         69.25  x1476       46.9  ampere_bf16_s16816gemm_bf16_128x64_ldg8_f2f_stages_64x4_tn
+         45.21  x364       124.2  _qsa_sparse_paged_gqa_splitk_kernel
+         31.87  x2210       14.4  void cutlass::Kernel2<cutlass_80_tensorop_s16816gemm_bf16_64x64_64x6_tn_align8>(cutlass_80_tensorop_
+         22.54  x442        51.0  _hc_up_gate_mix_triton_kernel
+         22.51  x663        33.9  ampere_bf16_s16816gemm_bf16_128x128_ldg8_f2f_stages_64x3_tn
+         18.10  x2496        7.3  _hc_combine_norm_kernel
+         16.41  x2210        7.4  kernel_cutlass_kernel_vllmmodelsqwen4_expnvidiaopscute_dslhc_up_gate_mix_small_mHcUpGateMixSmallM_ob
+         16.33  x845        19.3  void (anonymous namespace)::gdn_decode_16bit_kernel<__nv_bfloat16, 3, true>(__nv_bfloat16 const*, __
+         16.09  x156       103.1  ncclDevKernel_SendRecv(ncclDevKernelArgsStorage<4096ul>)
+         15.91  x2210        7.2  _hc_down_partial_kernel
+         11.35  x2652        4.3  void vllm::act_and_mul_kernel<c10::BFloat16, __nv_bfloat162, &(c10::BFloat16 vllm::silu_kernel<c10::
+         11.08  x1326        8.4  void vllm::moe::moe_sum_vec_dynamic_kernel<c10::BFloat16, int, false>(c10::BFloat16*, c10::BFloat16 
+         10.75  x3055        3.5  void cublasLt::splitKreduce_kernel<32, 16, int, float, __nv_bfloat16, float, __nv_bfloat16, false, _
+          9.59  x220        43.6  ampere_bf16_s16816gemm_bf16_64x64_sliced1x2_ldg8_f2f_stages_64x5_tn
+          9.06  x169        53.6  chunk_fwd_kernel_o
+          8.31  x169        49.2  merge_16x16_to_64x64_inverse_kernel
+          8.24  x1326        6.2  void vllm::moe::topkGating<16, 512, 4, 16, 32, int, float, (vllm::moe::ScoringFunc)0, true, false>(f

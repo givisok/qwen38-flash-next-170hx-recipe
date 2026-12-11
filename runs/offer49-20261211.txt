@@ -1,0 +1,518 @@
+# The hand-off of the pipeline on the candidate a7969e711d: found, fixed and
+# measured (offer 49, 2026-12-11 01:05 - 03:00 MSK, on the user's «Делай до 9
+# утра можешь не спрашивать делай все.»).
+#
+# ANSWER:
+#   - THE CAUSE is one line of upstream's met by one of the fork's. Between
+#     f8d35134 (production) and a7969e711d upstream began to DEFER the
+#     sampled-token ring's receive on a non-last rank (PPHandler.receive,
+#     vllm/v1/worker/gpu/pp_utils.py): step T's receive is stored as a
+#     DeferredRecv and posted at the end of step T+pp_size-1, so that it
+#     "holds no CU until the last rank samples step T". Production's base
+#     posts it in step T. The fork's first stage syncs its stream at the
+#     start of every step (the PLE row reader, ngram_embedding.py:923), and
+#     the main stream carries wait_event(receive's event) at the step that
+#     consumes it. With the deferral that event is one step old when it is
+#     waited for: the sync waits for the ring's broadcast kernel, and that
+#     kernel (NCCL, three ranks over PCIe without P2P: the ring relays
+#     rank 2 -> 0 -> 1) cannot end before the SECOND stage posts the same
+#     slot. So the first stage waits for the second stage's step at every
+#     step, and the pipeline runs two stages wide: {stage 1}, then
+#     {stage 2 -> stage 3}.
+#   - THE EVIDENCE is the GPU trace of the candidate (window 2: the torch
+#     profiler through /start_profile). One mixed step under the profiler:
+#     stage 1 ends a step and posts its receive 0.7 ms later; the broadcast
+#     kernel starts at once and lasts 121-124 ms; 12 ms into its next step
+#     stage 1 sits down in cudaStreamSynchronize for 108-111 ms and gets up
+#     exactly when that kernel ends - the moment stage 2, 122 ms into ITS
+#     step, posts the same slot (rank 0's kernel 1518.2 -> 1641.8 ms, rank
+#     1's ring call 1641.7, the sync 1531.8 -> 1642.9). The period is
+#     247 ms = stage 1's 245: the steps of stages 2 (122) and 3 (110) hide
+#     inside it. The hop itself (ncclDevKernel_SendRecv, 9,052,160 bytes
+#     int8 + 3,536 f32) takes 0.8-1.1 ms. The ring's data is right: paired
+#     by launch order, 0 of 228 calls differ in size across the ranks.
+#   - THE FIX: post the receive at once on every transport, as production's
+#     base does - branch jump/fix49-pp-recv-post-at-once, commit 72d3dddcf9
+#     on top of the trial tree 9ce787768d: one file of vLLM (five lines and
+#     the class docstring) and the two tests that asserted the deferral.
+#     tests/v1/worker/test_pp_utils.py: 14 pass on the fix tree; the patched
+#     tests give "3 failed, 11 passed" on the candidate without the fix.
+#   - THE MEASUREMENT, window 3 (the fixed candidate against production's
+#     pass on the boot that served before it): a cold 139k-token prompt
+#     beside six decoders 16.55 s against 29.6 (production 15.09 on the
+#     same boot; its seven readings of the night 14.9-15.8); beside eight
+#     decoders 15.48 s against 24.0 (production 15.54; its three readings
+#     15.0-15.6). Window 4, another boot of the fixed candidate: 16.18 and
+#     15.05. Of the twelve lane points seven lie inside the spread of
+#     production's seven passes of the night and five below it - the
+#     faster side: one stream (the draft path, as on the candidate without
+#     the fix) and prose and structured at eight. Without the fix four
+#     points were outside it on the slow side: code at six 42.3 ms a step
+#     (production 32.4-36.5), prose at eight 36.8 (28.6-31.4), structured
+#     at six 33.9 (27.0-29.3) and at eight 34.7 (24.2-28.8); with it: 33.4,
+#     27.6, 28.2, 23.9. Pure decode by the counters at 4/6/8 streams:
+#     22.8 / 26.5 / 29.4 ms a step (the candidate without the fix 32.2 /
+#     34.9 / 28.4; production on the same boot 20.9 / 28.6 / 30.2).
+#   - THE PROOF OF THE MECHANISM, window 4: the same profiler on the fixed
+#     tree. Every storm step still carries its 864-token chunk (57 of 57 in
+#     the trace); stage 1's sync is 0.0 ms (was 108-111); the three stages
+#     run at once - in one period stage 1's step (2121-2247 ms) overlaps
+#     stage 2's (2123-2244) and stage 3's (2122-2222); the period is 129 ms
+#     against 247. The receivers' broadcast kernels still spin (stage 1:
+#     111 ms a step), but in their own stream, on a slot the stage consumes
+#     two steps later: nobody waits for them.
+#   - WHAT IS LEFT: beside six decoders the fixed candidate is 0.4-1.7 s
+#     behind production's readings (16.2-16.6 against 14.9-15.8: 0.5-0.9
+#     over their median), beside eight it is not (15.05-15.48 against
+#     15.0-15.6). The first stage's wait at its sync in the mixed step is
+#     production's now (7.8 ms a decoder step; production 8.7 and 17.6 in
+#     two passes; 196.8 without the fix), so it is not the hand-off any
+#     more. By the server's counter the same prompt takes more scheduler
+#     iterations on the new base (227 against 178; and fewer at eight
+#     decoders: 144 against 218) - an observation without a cause yet
+#     (below).
+#   - NOT PROVEN: everything the full trial measures - the battery's
+#     likelihood, the agent turns, the N=8 aggregate - on the fix tree; the
+#     fixed candidate had two boots and four storms, production seven
+#     passes.
+#   - Production came back by the drivers' own path after every window and
+#     is itself: the logprobs of each boot identical to the baseline arm's
+#     (every band of the four files: mean d 0.0000, top-1 flips 0.0 %), the
+#     lanes within the night's spread, the storms 14.9-15.8 s.
+#   - Downtime of offer 49: 31 min 12 s in three windows (8:28, 11:49,
+#     10:55); the engine died once, inside window 2, after its traces were
+#     written (a second /stop_profile on one boot: lesson 26).
+#
+# WHAT IT DOES NOT SAY: whether the full trial passes on the fix tree, and
+# what makes the remaining half second at six decoders. Both need the
+# server: offers 50 and 51.
+
+## The kit
+
+- `runs/pyspy-window-20261211/` (the directory of offer 46, grown): `w49.sh
+  check|gates|before|go` - the window's wrapper of offer 49 (sha16
+  df3d994e2ead4f8d): a knobs file `w46/w49.env` (FORK49, HEAD49, YML2,
+  PROBES49; made by hand before the word, read BEFORE the defaults are
+  resolved from it, printed by check); the gates of base-trial.sh's phase 0
+  on the image, the tree and the very yml, their mark `w46/gates.done` =
+  the yml's sha16 AND the tree's commit; `w49-go.sh` - the ready mark and
+  `go`; `w49-yml.sh` - the profiler variant of a config (the
+  `profiler-config:` block appended, umask 077, never overwritten, prints
+  key names only); `w49-trace.sh` + `w49-trace.py` - the GPU profile of the
+  stack that serves (`POST /start_profile` with a prefix, K decoders, 3 s in
+  pure decode and/or 3 s of a storm, `POST /stop_profile` - it returns when
+  every worker has written its trace - and `docker cp` of the traces out of
+  the container); `w49-readtrace.py` - reads the traces on one clock
+  (rank / ring / kernels / kinds / pairing); `w49-post.sh` - what
+  second-boot.sh runs after its restore (the references, the logprobs of
+  the boot against the baseline arm's, the lane pass, one draw; outputs in
+  `w46/after49/`); `fix49-patch.py` - applies the fix to a clean tree (four
+  replacements, each must match once); `w49-pytest.sh` - the ring's tests
+  in three side containers beside production (upstream's on the candidate,
+  the patched ones on the candidate: three must fail, the patched ones on
+  the fix tree). `tests/w49-mock-test.sh`: 47 checks of the wrapper, the
+  config maker and the trace probe against a stand-in server (47 ok).
+- Corrected after the first reading, in the same directory: `w46-profile.py`
+  (sha16 a25a4f01172b5729) classes the usage-stats thread's `time.sleep`
+  as idle and the fork's `stage_host_rows` as the stream sync it is (py-spy
+  names the Python frame); `w46-handoff.py` (ad445da854613230) follows it
+  ("other host" is the host work as it is). The numbers of offer 46's record
+  that name production's host work per decoder step were taken with the old
+  classes and are 3-4 % high there; its verdict does not rest on them.
+- For the morning, on the rig in runs/nd/trial-a796-69899/ and copied into
+  `runs/offer49-20261211/`: `trial49.sh` - the server-down trial of the fix
+  tree (below);
+  `trial49-kept.sh` - the watcher that takes the storm draws on the
+  candidate the trial keeps; `tests/trial49-kept-mock-test.sh`: 25 checks.
+- `runs/offer49-20261211/`: the patch (140 lines, sha16 06f4e309de139a6e);
+  the tables read from both traces (`tables-unfixed/`, `tables-fixed/`:
+  the steps of every stage, the ring on one clock, the kinds, the kernels,
+  the pairing); the drivers' logs, the probes' outputs and the post passes
+  of the three windows; production's seven passes of the night; the wrapper's
+  log and knobs files; `handoff.txt`, `steps.txt`, `lanes.txt` - the three
+  readings below as the kit printed them. The traces themselves (71 and 65
+  MB) and the raw py-spy captures stay on the rig: runs/nd/trial-a796-69899/
+  w46/{cand49/prof, fix49/trace/prof, fix49/draws*, before*/}.
+
+## The two trees, read
+
+- The hand-off code was read first, file by file on both trees (the
+  candidate's against production's): the fork's increment is the same on
+  both bases, and pp_transport, gpu_worker, model_runner, parallel_state,
+  multiproc_executor, the scheduler, the engine core and
+  `max_concurrent_batches = pp_size` differ in nothing that orders a step.
+  The deferral of the receive was seen in that diff - and passed over as a
+  timing detail that frees a CU. It is harmless until a stage syncs its
+  stream inside a step, which the fork's first stage does. The trace of
+  window 2 pointed back at it.
+- Why it bites here and nowhere upstream: on the rig the sampled tokens go
+  by NCCL (`PP transport: NCCL (PP copy engines are not usable: PP GPUs are
+  not all directly connected)`), so the receive is a kernel in a stream;
+  upstream defers exactly those. On a copy-engine transport the receive is
+  posted at once on every base. The three stages hang on PCIe without P2P,
+  so the ring is relayed rank 2 -> rank 0 -> rank 1: the first stage's
+  kernel needs the second stage's post.
+
+## Window 2: the GPU profile of the candidate (01:35:06 - 01:53:17, 8 min 28 s down)
+
+  01:21 - 01:27          production's before pass on the boot of 00:41:50
+                         (the lanes, the draws K = 1, 2, 4, 6, 8: storms
+                         15.4 and 15.6 s)
+  01:33:13 - 01:34:38    the gates on the profiler config (sha16
+                         9e1a4f3f2e1fb2e3) and the candidate's tree
+                         9ce787768d, beside production: rc=0 and rc=0
+  01:35:07              production stopped
+  01:38:34              the candidate serves, after 202 s (KV pool 8,515,558
+                         tokens, 0 Traceback, 0 ERROR)
+  01:38:34 - 01:40:13   the profile: 3 s in pure decode at six decoders
+                         (/stop_profile back in 47 s), then 3 s of the storm
+  01:40:13              the second /stop_profile: HTTP 500 after 33.9 s; the
+                         engine dead (health 000); the traces of BOTH
+                         profiles written (15 files, 71 MB) and copied out
+  01:40:13 - 01:43:35   restore by the driver's own path: HTTP 200; PLE warm
+                         01:43:54
+  01:43:55 - 01:53:17   post on production: the references (rc=0), the
+                         logprobs against the baseline arm (rc=0,
+                         posttrial-20261210T224652Z), the lane pass, one
+                         draw (the storm 15.69 s against 15.58 before)
+  "second boot over in 18 min". The draws probe after the profile never ran
+  (nothing served): the clean numbers of the candidate are offer 46's.
+
+What the traces said (all under the profiler, which makes an eager mixed
+step 1.76-1.9 times longer: 247 ms here against 138.5 clean; never compare
+a trace with a clean counter):
+
+- The steps. 78 on every rank in 4.2-4.4 s: 65 with the decoders alone
+  (`0+5`, `0+20`: one and four decoders, five tokens each - upstream's
+  scheduler lets a request decode once in pp_size steps, so six decoders
+  take 1 / 1 / 4 per step), then 13 with the prompt's chunk: `864+5`,
+  `864+20` (the fork's FN12 caps a mixed step's prefill at 864 tokens).
+  In pure decode the same split, 201 steps in 3.2 s.
+- Stage 1's step with a chunk: 241-247 ms of host time, of which
+  cudaStreamSynchronize 108-111 ms; stage 2's: 120-122; stage 3's: 106-116.
+- The chain of one period (1490-1765 ms, `tables-unfixed/
+  ring-storm-1490-1760ms.txt`): stage 3 posts the ring's send of its step
+  at 1493.7; stage 1 ends its step at 1517.2, hands the hop to stage 2 at
+  1517.4-1517.8 (nccl:send, 0->1) and posts its ring receive at 1518.1 -
+  the receive of a slot two steps old (the deferral); its broadcast kernel
+  runs 1518.2 -> 1641.8 (123.6 ms); stage 2's step runs 1518.2 -> 1640.5
+  and posts the same slot at 1641.7; stage 1's next step began at 1519.2
+  and its sync ran 1531.8 -> 1642.9: it waited for stage 2's step. Stage
+  3's step (1641.7-1751.7) runs beside stage 1's: two stages wide.
+- Stage 1's own GPU work for an 864-token chunk: 44.8 ms; the hop's kernel
+  0.8-1.1 ms. The first stage is host-bound (it launches 864-token chunks
+  and the decoders' rows in eager mode: the PLE row reader), as the record
+  of 12-03 says.
+- The ring's calls agree across the ranks when paired by launch order with
+  the offset between the traces found (`pairing … 1`): 0 of 228 differ. By
+  bare trace index 159 of 234 "differ" - the ranks' traces begin at
+  different moments (lesson 28).
+
+## The fix branch and its tests (the commit at 02:05:55, the tests and the gates to 02:11)
+
+- `fix49-patch.py` on a clean worktree of the candidate: four replacements,
+  each found exactly once. The change in PPHandler.receive:
+
+      immediate = not self._broadcast_ready or not isinstance(
+          self.broadcasts["sampled"], NcclBroadcast)
+      self._broadcast_ready = True
+      self._post_recvs(len(self.queue) if immediate else 1)
+  becomes
+      # Posted at once: deferring an NCCL receive to the end of step
+      # T+pp_size-1 made a first stage that syncs its stream at the start of
+      # a step wait for the second stage's post (the class docstring).
+      self._post_recvs(len(self.queue))
+      self._broadcast_ready = True
+
+  and the class docstring says why, with the numbers of the night.
+- tests/v1/worker/test_pp_utils.py: the two tests that asserted the
+  deferral now assert the posting at once
+  (`test_every_receive_is_posted_at_once`;
+  `test_receive_is_posted_at_once_and_consumed_pp_size_steps_later`); the
+  other twelve hold as they are. `tests/v1/worker/cpu/test_cpu_pp_utils.py`
+  is the CPU runner's own handler, not touched.
+- `w49-pytest.sh`, three side containers beside production (the image's
+  package with the tree's `vllm/` over it, `--network none --memory 8g
+  --cpus 6`, one at a time; the gate of each run is pytest's own last line):
+  upstream's tests on the candidate's tree - "14 passed"; the patched tests
+  on the candidate's tree - "3 failed, 11 passed"; the patched tests on the
+  fix tree - "14 passed".
+- Commit 72d3dddcf9 "PP: post the sampled-token receive at once on the
+  qwen38 rig": two files, +30/-27, the identity of deploys; the tree stays
+  in CT 101 (the patch is what is published). The fix is the fork's
+  increment from now on: it has to be carried onto every next base - a
+  preflight lesson of the base move from here on.
+- What upstream's deferral is for, and what the fix gives up: a receive
+  posted at once is a kernel that spins on the receiver until the root has
+  sampled - one CU of the first two GPUs for most of every step (the trace
+  of window 4 shows it: stage 1's broadcast kernels 111 ms a step, in
+  their own stream). That is what production's base has run since 10-28.
+  Upstream also names a deadlock on ROCm when the relayed broadcast and
+  the next step's activation receive share a hardware queue; this rig is
+  CUDA and production's base has not hit it. The fork's own side could do
+  without either: sync only what the PLE rows need instead of the whole
+  stream at the step's start (offer 52).
+
+## Window 3: the fixed candidate, measured (02:11:23 - 02:32:57, 11 min 49 s down)
+
+  01:40:14              production's boot after window 2
+  01:58 - 02:03         production's before pass on it: the lanes, the draws
+                        K = 1, 2, 4, 6, 8 (storms 15.09 and 15.54 s)
+  02:06 - 02:11         the gates, three times: on the gated config and the
+                        candidate's tree (rc=0, rc=0); on it and the FIX tree
+                        (rc=0, rc=0) - and `check` refused the old mark,
+                        which named the config only ("NOT passed on this
+                        file and tree (mark: c7b6ac968cb98213)"): the mark
+                        binds the tree from then on; a third run wrote
+                        "c7b6ac968cb98213 72d3dddcf9"
+  02:11:25              production stopped
+  02:14:52              the fixed candidate serves, after 202 s
+  02:14:52 - 02:18:32   the lane pass, twelve points (rc=0)
+  02:18:32 - 02:19:51   the draws K = 4, 6, 8 (rc=0)
+  02:23:14              production back: HTTP 200; PLE warm 02:23:34
+  02:23:34 - 02:32:57   post: the references (rc=0), the logprobs against
+                        the baseline arm (rc=0), the lane pass (rc=0), one
+                        draw (rc=0: the storm 15.76 s)
+  "second boot over in 21 min".
+
+The storms, a cold 139,242-token prompt (ttft, s):
+
+                              six decoders      eight decoders
+  production, seven readings  14.9 15.4 15.7    15.0 15.6 15.5
+                              15.7 15.1 15.8
+                              15.8
+  the candidate, no fix       29.6              24.0
+  the fixed candidate         16.55 16.18       15.48 15.05
+  (two boots each. The decoders' mean rate during the storm, tok/s a
+  stream: the fixed candidate 12.4 and 16.7 at six, 14.5 and 14.1 at
+  eight; production 12.4-14.3 at six, 13.1 and 16.5 at eight. In most
+  windows one decoder ends with a fifth of the others' rate or nothing -
+  on both stacks.)
+
+The lanes, the medians of three waves, ms a step (`lanes.txt`; production's
+seven passes of the night as a range):
+
+  lane         N    production             no fix    fixed
+  code         1    17.3 .. 17.5           17.3      17.2    (below: faster)
+  code         2    20.0 .. 21.7           21.3      20.0
+  code         3    22.3 .. 31.6           29.7      27.8
+  code         4    27.2 .. 35.3           33.0      34.3
+  code         6    32.4 .. 36.5           42.3      33.4
+  code         8    35.1 .. 36.9           38.0      36.9
+  prose        1    17.4 .. 17.5           17.3      17.1    (below: faster)
+  prose        6    25.9 .. 30.3           26.4      29.2
+  prose        8    28.6 .. 31.4           36.8      27.6    (below: faster)
+  structured   1    17.6 .. 17.8           17.5      17.4    (below: faster)
+  structured   6    27.0 .. 29.3           33.9      28.2
+  structured   8    24.2 .. 28.8           34.7      23.9    (below: faster)
+  The N=8 aggregate, tok/s: code 965-1022 against 969; prose 818-910
+  against 968; structured 1386-1649 against 1670.
+
+The hand-off (`handoff.txt`; py-spy, ms a decoder step; stage 1's wait at
+its stream sync and its other host work; the later stages' wait for the
+previous stage and their host work):
+
+                              stage 1: sync  host | stage 2: waits  host | stage 3: waits  host
+  mixed, six, production      17.6   199.8            29.8   178.2            51.4   167.6
+  mixed, six, no fix         196.8   151.0           200.2   152.4           224.4   138.5
+  mixed, six, fixed            7.8   180.3            11.7   167.4            39.8   130.8
+  mixed, six, production
+    (the other boot)           8.7   157.6            22.9   147.2            25.3   141.4
+  pure decode, six, production 8.8   15.1            11.2   11.9             0.2   15.6
+  pure decode, six, no fix    15.7   14.9            17.6   12.3             7.6   15.6
+  pure decode, six, production 9.7   15.0            11.6   11.8             0.3   15.4
+    (the other boot)
+  pure decode, six, fixed      6.8   15.3             9.1   12.0             0.3   14.8
+  Read down the fixed column: the first stage no longer waits at its sync,
+  and the later stages wait for their predecessor as they do on production.
+  A decoder step is not one unit across the two bases (below), and py-spy
+  saw 75-81 % of a storm window's time on the main threads: the table is
+  for the kind of each wait, not for sums.
+
+## Window 4: the fixed candidate under the same profiler (02:35:15 - 02:55:55, 10 min 55 s down)
+
+  02:33:37 - 02:35:06    the gates on the profiler config and the fix tree
+                         (rc=0, rc=0; mark 9e1a4f3f2e1fb2e3 72d3dddcf9);
+                         `check` had refused window 3's mark for this config
+  02:35:16              production stopped (its pass after window 3 - the
+                         lanes and a storm of 15.76 s on the boot of 02:19:53
+                         - stands as this window's before; no fresh before
+                         pass was taken)
+  02:38:43              the fixed candidate serves, after 202 s
+  02:38:43 - 02:39:58   75 s of idleness, then
+  02:39:58 - 02:41:01   the draws K = 6, 8: 16.18 and 15.05 s
+  02:41:01 - 02:42:48   the profile: 8 s of the storm at six decoders; one
+                         /stop_profile on the boot (back in 80 s, HTTP 200);
+                         the engine alive after it; 8 files, 65 MB
+  02:46:11              production back: HTTP 200; PLE warm 02:46:30
+  02:46:30 - 02:55:55   post (below)
+  "second boot over in 20 min".
+
+The trace of the fixed tree (`tables-fixed/`): 141 steps on every rank in
+8.8-9.0 s - 84 with the decoders alone, then 57 with the chunk, every one
+`864+5` or `864+20`. The step with a chunk: stage 1's host 122-126 ms and
+sync 0.0; stage 2's 120-125; stage 3's 100-103; the period 128-129 on all
+three (the unfixed tree: 231-247 of host with a sync of 92-111, period
+244-249; stages 2 and 3 the same 120 and 107 as here - nothing changed for
+them but the wait). One period, 2121-2248 ms: stage 1's step 2121.2 ->
+2247.2 beside stage 3's 2121.9 -> 2222.1 and stage 2's 2123.7 -> 2243.8.
+Stage 1 posts its receive at 2120.0, two steps before the root's send of
+that slot (2224.0): the broadcast kernel spins 2112.6 -> 2224.1 in its own
+stream and ends 14 ms before the step that consumes it.
+
+## What is left at six decoders
+
+- The fixed candidate's prompt: 16.18-16.55 s against production's
+  14.9-15.8 (seven readings, median 15.7): +0.5-0.9 s over the median on
+  two boots. At eight decoders it is inside production's three.
+- Not the hand-off: the trace shows three stages wide, the sync empty.
+- The server's counters in the storm window (drafts / K = decoder steps;
+  `iteration_count` = scheduler iterations):
+
+                          s      iterations   ms an iteration   tokens an iteration
+  production, six        15.13      178            85.0              792
+  the fix, six           16.59      227            73.1              622
+  no fix, six            29.65      214           138.6              659
+  production, eight      15.58      218            71.5              650
+  the fix, eight         15.51      144           107.7              985
+  no fix, eight          24.09      149           161.7              949
+  The same prompt, the same config keys (max-num-batched-tokens 8192, the
+  fork's cap 864), and in the trace every storm step carries 864: that
+  needs 162 steps. The counter says 227 on the new base at six decoders and
+  144 at eight - more and fewer than 162. So the counter's iteration is not
+  the worker's step on the new base, and at eight decoders the dependence
+  on K is the other way round than on production's. Written as the
+  prompt's tokens' own time plus so much an iteration, the two K points of
+  a stack give ≈11 ms an iteration for production, ≈13 for the fixed
+  candidate and ≈85 for the candidate without the fix - the per-iteration
+  cost is production's again, and the half second at six is of the same
+  size as the 49 iterations more. That is arithmetic on a counter whose
+  unit is not understood: a reading to make, not a finding (offer 51).
+- Also seen, on both stacks: in most storm windows one decoder ends with a
+  fifth of the others' rate or with nothing (the fix: 4.1 against 11-16
+  tok/s; production: 2.8 against 12-17, and once 0.0) - it has spent its
+  400 tokens, or stalled. Not touched.
+
+## Production after each window
+
+- The stack each time: image vllm-jump-test:f8d35134, the yml mounted
+  jump-1m-fp8-ssmbf16-mtp4-ngram.yml sha16 11f6a319fd5d738a, KV pool
+  8,518,855 tokens, PLE 47.68/47.68 GiB, 0 Traceback, 0 ERROR, restarts 0.
+- After window 2 (the boot of 01:40:14): the references rc=0, the
+  logprobs of the boot against the baseline arm nextbase-20261210T173029Z
+  IDENTICAL file for file; the lanes within the night's spread; the storm
+  15.69 s.
+- After window 3 (the boot of 02:19:53): the references rc=0, the logprobs
+  IDENTICAL; the lanes: code 17.4 / 20.6 / 26.8 / 32.1 / 35.1 / 36.5,
+  prose 17.4 / 28.7 / 30.5, structured 17.7 / 27.0 / 28.8; the storm
+  15.76 s.
+- After window 4 (the boot of 02:42:49): the references rc=0 (176 s), the
+  logprobs IDENTICAL in every band (posttrial-20261210T234927Z); the lanes:
+  code 17.4 / 20.1 / 27.3 / 31.7 / 33.2 / 35.2, prose 17.4 / 30.3 / 31.4,
+  structured 17.7 / 29.3 / 24.3; the storm 15.79 s. Checked at 02:56: image
+  vllm-jump-test:f8d35134, the yml sha16 11f6a319fd5d738a, PLE 47.68 /
+  47.68 GiB, the A100's power limit 250 W, one container, nothing of the
+  trial alive, the guard gone at 02:46:14; the newest switch status is
+  still the evening's (the windows restore by the raw launcher).
+- The references of the night, production's samples after the three
+  windows: retention 17,280 / 0 on the checkpoint / 17,280 x 3, the control
+  39,984, each time; Hermes through the parser 84 : 36 each time (Paris in
+  celsius : Rome in fahrenheit, 120 answers); Hermes raw 124-125 Paris
+  against 41-42 Rome of 200 samples (23 with no tool, 8 other text); the
+  interleave probe: the second turn 45,280 of 46,658 tokens from the
+  cache, and still 46,656 of about 48,000 after eight foreign 50k requests.
+
+## Verdict for the base move
+
+The candidate without the fix is not switchable (offer 46). The candidate
+WITH it is at production's level in everything a window measures - the
+lanes, pure decode, the storm beside eight decoders - and 3-5 % behind
+production's median on the storm beside six. Whether it is switchable is
+the full trial's to say,
+on the fix tree and with the gated config: the trial of 12-10 ran the
+config `-a1-r0`, which fails the config gate on the new base (its table:
+12 layers `qwen_sparse_attention`, never written by the code), so its
+likelihood movement says nothing about the candidate; the config for the
+trial is `…-a1-rnull-idx.yml` (sha16 c7b6ac968cb98213).
+
+## Lessons
+
+24. A knobs file is read BEFORE the defaults that are resolved from it,
+    and the log line of a gate names everything the gate ran on. The first
+    gates of window 3 ran on the candidate's tree while the window was to
+    boot the fix tree: w49.env was read after the tree was chosen.
+25. A mark binds everything its gate ran on. The tree became a knob, and
+    the mark named the config only; from then on it is the yml's sha16 and
+    the tree's commit, and both refusals were seen live (window 3's
+    single-name mark; window 3's mark for the profiler config).
+26. One profiler profile a boot. The engine died at the second
+    /stop_profile (HTTP 500 after 33.9 s), after both profiles' traces
+    were written. In window 4 the profile was the last probe: the draws
+    were safe, and the one profile cost nothing.
+27. py-spy names the Python frame, not the C call. A thread sleeping in
+    time.sleep(600) reads as `_report_continuous_usage`, the fork's stream
+    sync as `stage_host_rows`: a classifier needs the names of this rig's
+    frames, or the first reading counts a sleeping thread as work.
+28. The ranks' traces begin at different moments. NCCL calls are paired by
+    launch order with the offset between the traces looked for
+    (`w49-readtrace.py pairing … 1`): 0 of 228 differ. By trace index 159
+    of 234 "differed" - a false finding of the first reading.
+29. The torch profiler makes an eager mixed step 1.76-1.9 times longer
+    (247 against 138.5 ms; 129 against 73.1 on the fix). A trace is
+    compared with a trace, and the ratio of two traces is the clean ratio.
+30. A step is not one unit across two bases. The same prompt is 178
+    scheduler iterations on one and 227 on the other, 162 worker steps on
+    both by the trace; storms are compared by the wall clock, and an
+    iteration only within one base.
+31. An `exit` inside an `eval` of a knob's command ends the script that
+    evaluates: a command given by a knob runs in a subshell
+    (trial49-kept.sh), and a mock's stand-in returns its code with a test.
+32. The token mask `[0-9A-Za-z._-]{40,}` eats a base's sha and a long
+    config name on the workstation; the key is 48 characters long - mask
+    at 48 where such names are to be read.
+
+## State (03:05 MSK)
+
+- Production: main f8d35134 + fork a2184930ac, A1, yml sha16
+  11f6a319fd5d738a, health 200, the container of the boot of 02:42:49,
+  verified after window 4 as above; the rollback unchanged (`a1-rollout.sh rollback` + `a1-go.sh`). Nothing of
+  the trial runs beside it.
+- On the rig, for the trial: the image vllm-jump-test:a7969e71; the fix
+  tree /root/src/vllm-jump/fix49-post-at-once at 72d3dddcf9 (branch
+  jump/fix49-pp-recv-post-at-once), clean; the trial tree without the fix
+  at 9ce787768d; the gated config `…-a1-rnull-idx.yml`; the baseline arm
+  nextbase-20261210T173029Z (done, in baseline.tag); `trial49.sh`
+  (sha16 f3535edd33ac9e10) and `trial49-kept.sh` (1654dd682f6c9fe9),
+  installed and not started. The order by the word: (1) a fresh baseline
+  arm if wanted - `scripts/ct.sh launch …/trial-a796-69899/baseline.sh`,
+  35 min beside the service, or keep the arm of 12-10 (the same stack; its
+  logprobs are byte-identical on every boot of the night); (2) `launch
+  …/guard.sh`; (3) `launch …/trial49-kept.sh`; (4) `launch …/trial49.sh`.
+- Offers: 46 and 49 closed. 47: the rule's new lines (a Hermes right-call
+  line, N=6 of the battery, no single N=4/N=6 readings, a mixed step as a
+  line of its own). 48: the 12:30 tick. Open from here: 50-52 below.
+
+## Offers open from here
+
+- **50. The full trial on the fix tree (about 100 min down, by a word):**
+  trial49.sh - base-trial.sh with the fix tree and `…-a1-rnull-idx.yml`,
+  the gates first, SKIP_CPU=1 (the suites ran on 12-10 on this tree without
+  the fix; the fix's own test file passes on the fix tree), KEEP_NEW=1:
+  after its arm the candidate serves for the guard's 900 s and
+  trial49-kept.sh takes the storm draws on that boot (K = 4, 6, 8); then
+  the guard restores production. Without KEEP_NEW the trial goes straight
+  back and the draws are not taken: say which. Baseline: the arm of 12-10
+  or a fresh one (35 min beside the service): say which.
+- **51. The remaining half second at six decoders - read first, then
+  decide:** the request's own timings from the server (queue, prefill, time
+  to first token: one storm with /metrics read around it) on both stacks;
+  what `iteration_count` counts on the new base (162 worker steps by the
+  trace, 227 by the counter); the stall of one decoder in a storm window.
+  A reader beside production and one window of five minutes on the
+  candidate; or the trial of offer 50 carries the first two.
+- **52. Upstream, a text to write:** the deferral of the sampled-token
+  receive assumes that no stage syncs its stream inside a step; a first
+  stage that does (here: the PLE row reader) waits for the second stage at
+  every step and the pipeline loses a stage. The fork's side: sync only
+  what the PLE rows need instead of the whole stream - then both designs
+  are safe, and the fix stays in the fork until that is done.
