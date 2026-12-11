@@ -1,0 +1,292 @@
+# Prepared without the GPU (2026-12-11, 12:40-15:30 MSK): the fork ported onto
+# the nightly b940971320 and checked statically, three checks that need no
+# GPU, the engine fix in the kit's repository, the upstream text drafted, the
+# probe of offer 55 written - the rig, the GPU and the host not touched
+#
+# On the word: «подготваливай все пока что без раскатки на GPU т.к. сервер
+# запущен».
+
+**Answer.** Everything that can be made ready without a GPU is made ready;
+nothing was rolled out. Production was not touched: main f8d35134 + fork
+a2184930ac, A1, the container of 09:18:37. The host's kernel is still
+7.0.14-32-z2p, its engine as installed.
+
+1. **The port.** The fork's increment, with the hand-off fix in it, stands
+   on the nightly `b940971320` (released 10:09 MSK, 517 commits past
+   production's base): `rebase-rc0/on-main-b940971320-20261211.diff`, sha16
+   `830154748e57a249`, 59 files, +7067/-191. It applies to a clean tree of
+   the nightly; all 59 Python files compile; no conflict, text or - as far
+   as static reading goes - meaning. Not run: everything that needs the
+   rig's image or a GPU (below).
+2. **Three static checks** for any hand port, with a self-test:
+   `scripts/port-checks/`. They look at what `py_compile` cannot see - a
+   name upstream renamed, a signature it changed, a knob it removed.
+3. **The engine fix** for the host's kernel (offer 53) is in the kit's
+   repository, `cmp-170hx-driver-fuse` main `e907011`: the twin of a
+   release keeps the release's kernel source. Not installed on the host.
+4. **The upstream text** (offer 52) is drafted and checked number by number
+   against the record of offer 49: `runs/offer52-upstream-text-20261211.md`.
+   Not sent.
+5. **The probe of offer 55** (what makes a greedy answer depend on its
+   neighbours): `scripts/gpu_batch_shape_invariance.py`, written and
+   self-tested on a CPU; it has not run on a GPU.
+
+What waits for the word is one list at the end.
+
+## 1. The port onto b940971320
+
+**How.** As on 12-10 (`runs/upstream-port-20261210.txt`): a work tree at
+the nightly (`rebase-rc0/wt-on-main-b940`), the port of 12-10 applied
+three-way (`on-main-a7969e711d-20261210.diff`, sha16 b2301502752c40d4), then
+the hand-off fix on top (`runs/offer49-20261211/fix49.patch`, sha16
+06f4e309de139a6e; part of the fork's increment since offer 54).
+
+The port of 12-10 went on **without one conflict**: 19 files added, 38
+modified, no unmerged path. The six files the tick's dry run names
+(`config/speculative.py`, `envs.py`, `qwen4_exp/nvidia/{hyperconnection,
+model,mtp}.py`, `renderers/hf.py`) were settled by hand on 12-10. In the 93
+commits from a7969e711d to b940971320 upstream touched two of the six:
+`envs.py` (a knob removed and a comment, in other hunks) and
+`hyperconnection.py` (#73348; the port carries no change to that file any
+more - the fork's part of it landed upstream in #71906). The other four it
+did not touch. The fix went on cleanly too: 59 files.
+
+| Check | Result |
+|---|---|
+| `git apply --check` on a clean tree at the nightly | clean |
+| `py_compile`, the 59 changed `.py` files | 59 of 59 |
+| names (below) | 147 checked, 0 missing |
+| signatures (below) | 184 calls, 61 overrides, 6 `super()` resolved; 0 suspects |
+| signatures the port changes in upstream's code | 6, all with defaults; 3 definitions removed; upstream added 1 new call of them (read: valid) |
+| ruff 0.17.2, the repo's config | 75 findings - the fork's own three files, the same count as on 12-06, 12-07 and 12-10; the nightly's same paths are clean; `format`: 3 to reformat, 56 formatted |
+| secrets | `upstream-check.py`'s `scan_secrets`: nothing; key-like words 0; private-range addresses 0; the rig's address 0; the 204 strings of 40+ characters are identifiers and ASCII rules |
+
+**The six files both sides changed since a7969e711d, read by meaning:**
+
+- `vllm/v1/core/block_pool.py` - upstream #69899 marks the blocks a step
+  has just published, so a partial hit of the same step does not copy a
+  block whose bytes are not written yet. The fork's guard in
+  `cache_full_blocks` takes one road only: a block that already carries
+  exactly the hash and the token count this pass would insert - `continue`,
+  nothing new is published, so there is nothing to mark. The normal
+  promotion and the stale-metadata road both pass through upstream's
+  marking.
+- `vllm/v1/core/sched/scheduler.py` - upstream #72685 (prompt embeddings
+  from pinned host memory), #70473 (`defers_hit`), #72296 (KV checksums).
+  None shares a variable with the fork's FN12 prefill budget
+  (`step_prefill_left`, `step_prefill_cap`, `fn12_prefill`); a request that
+  `defers_hit` sends back leaves the budget as it was.
+- `vllm/model_executor/layers/fused_moe/experts/marlin_moe.py` - upstream
+  #71619 adds a static method at the head of `MarlinExpertsBase`; the
+  fork's helpers and its wrapper stand above it.
+- `vllm/envs.py` - upstream removed `VLLM_LOOPBACK_IP` and edited a comment;
+  the fork adds its own knobs in other hunks. No line of the port reads a
+  knob the new base no longer has.
+- `tests/models/qwen4_exp/test_ple.py` - upstream #59848 measures the
+  pinned table's allocation in one test; the fork's added tests are about
+  the n-gram embedding's disk offload.
+- `tests/v1/worker/test_utils.py` - upstream sets one attribute in a Mamba
+  test class; the fork adds its block-copy tests.
+
+**What upstream added that touches what the port changes.** The port
+changes six signatures of upstream's code - `check_mtp_correctness` and
+`test_mtp_correctness` (optional parameters), a test helper `_propose`,
+`_qwen3_arg_converter` (two optional parameters), `tokenize_prompt`
+(`prefix_cache=None`), a Triton kernel's parameter list - and removes three
+definitions: two tests of upstream that assert the deferred receive (the
+hand-off fix replaces them) and `InklingParser._single_pass_parse` (gone
+since 12-06; nothing calls it). Between f8d35134 and this nightly upstream
+added one line calling any of them: `tests/renderers/test_completions.py`
+calls `tokenize_prompt(tokenizer, prompt, params)` - valid, the new
+parameter has a default, and the fork's function takes upstream's own road
+when the cache is `None`.
+
+**What is not proven by any of this.** That the port runs. The rig's half
+is not done: the lint on the rig, the production yml against the new base's
+argument parser, the CPU suites stock against the fork, the QSA warm check,
+and the trial with the server down.
+
+## 2. The three checks (`scripts/port-checks/`)
+
+All read the staged diff with `ast`; nothing of vLLM is imported, so they
+run on the workstation, which has no GPU.
+
+| Tool | Reads | On this port |
+|---|---|---|
+| `port-names-check.py <tree> <fork base>` | every name the added lines import from `vllm.*`; every `envs.NAME` read; every `VLLM_*` on an added line: in both envs.py, the port's own, or GONE | 147 names, 0 missing; 18 `VLLM_*`: 1 in both (`VLLM_BATCH_INVARIANT`), 17 own, 0 gone |
+| `port-signatures-check.py <tree>` | A: calls on added lines that resolve to a function or class of the merged tree; B: methods of the port's classes that override a resolved base; C: `super()` calls | A 2432 calls, 184 resolved, 0 suspects; B 16 classes, 61 overrides, 0; C 10, 6 resolved, 0 |
+| `port-changed-signatures.py <tree> <fork base>` | the signatures the port changes in files it modifies, the definitions it removes, and the lines upstream added that call them | 40 files modified; 6 changed; 3 removed; 1 call line added upstream |
+| `port-checks-selftest.sh <clean tree at the nightly> <fork base>` | the three on a change that is wrong in a known way, and on the clean tree | 31 checks, 0 failed; a tree with work in it is refused |
+
+The summary lines say how much each part saw: a part that resolved nothing
+has checked nothing. Every line the tools print is a suspect to read by
+eye, not a verdict - the first run of the signature check listed fourteen
+suspects and all fourteen were its own fault (below).
+
+**What the self-test caught in the checks themselves**, in order:
+
+- the defaults of a parameter list were counted one too few after `self`
+  was dropped, so the last optional parameter of every constructor looked
+  required (fourteen false suspects on the port);
+- "GONE" was empty by construction: the comparison took HEAD - the nightly
+  itself - for the fork's base. The base is an argument now;
+- the search for upstream's new callers was `git log -G`: in this
+  blob:none clone the pickaxe with a pathspec returns nothing and says
+  nothing. It reads a net diff of the two trees now;
+- a rewrite of the signature check passed a pair where a target belonged:
+  217 lookups of a base method, 0 found. Seen because the summary line says
+  how many it saw;
+- the regular expression of a direct read of a knob never matched (no
+  opening bracket after `get`);
+- `vllm.platforms.current_platform` is a lazy module attribute (`__all__`
+  and `__getattr__`), not an assignment: known to the names check now.
+
+`uvx` is disabled on this workstation; ruff 0.17.2 was run from the binary
+the uv cache holds (`~/.cache/uv/archive-v0/Lse_tiVUm6ypAF1G/…/ruff`).
+
+## 3. The engine fix (the host's kernel, offer 53)
+
+In the kit's repository, `cmp-170hx-driver-fuse`, main `e907011`:
+`release_commit()` builds the twin of release N from the newest commit of
+`origin/master` that builds N **and keeps the kernel source of the
+release's first commit**. For 7.0.14-33 that is `74fe330` of 12-08 on
+`d28b7c099` - the source of the stock kernel - where the old rule took
+master's head of 12-09, on a source where the Initio driver does not exist.
+Verified read-only on the real history; the offline suite 32 scenarios,
+241 checks, 0 failed; the new scenario is red on the old engine. The
+record: `docs/host-kernel-20261211.md` there, `runs/host-kernel-gate-20261211.txt`
+here.
+
+**Not installed on the host.** `install.sh` is a word: once it is, the
+nightly pass at 04:32 builds the twin again (31 minutes beside production)
+and reboots by itself in 04:00-08:00 with its rollback guard. Until then
+every pass builds the same wrong twin and stops at the same gate line.
+
+## 4. The upstream text (offer 52)
+
+`runs/offer52-upstream-text-20261211.md`: an issue text for vLLM about
+#71295 (`7eef24fee4`, the deferred receive of the sampled-token ring) and a
+first stage that synchronises its host stream inside a step. A draft; the
+box to tick before sending is the user's word. Each of its numbers was
+looked up in `runs/offer49-20261211.txt` - and two of them were wrong in
+the first draft: a mixed-step time that is in no record (replaced by the
+py-spy wait of the first stage: 197 ms against 17.6 and 8.7 on the old
+base, 7.8 with the fix), and a sentence about the tests that said the
+opposite of the record.
+
+## 5. Offer 55: what makes a greedy answer depend on its neighbours
+
+The fact (offer 54): the same greedy request is byte-identical alone and
+changes beside other requests - on production as well. Somewhere a kernel
+gives a row other bits when the rows around it change.
+
+**Written: `scripts/gpu_batch_shape_invariance.py`.** In a side container
+on GPU 1, beside production, with no downtime: the same first M0 rows are
+computed alone and with rows appended to M1, and the first M0 rows of the
+two results are compared bitwise - the router's, the hyper-connection's and
+the lm_head's products (the shapes of `gpu_gemm_determinism.py`), and
+Marlin MoE through the model's own entry `fused_marlin_moe`, with the
+canonical token order as the environment says. `holds`, `DIFFERS`, or
+`unknown` (a result that is not even reproducible run to run says nothing).
+`BATCHSELFTEST=1` runs the comparison on three stand-ins on a CPU: 4
+checks, 0 failed. **It has not run on a GPU**: the GPU half is untested.
+
+**Not written, and why.** Upstream's own `VLLM_BATCH_INVARIANT` is no help
+here: it needs compute capability 9.0, the rig's cards are 8.0. The arms
+that would tell the base decode path from the speculative one need boots
+with other configs - a window with the server down, three or four boots -
+and are better planned once the probe has said which op differs, if any.
+
+## What waits for the word
+
+1. **The host's engine:** `install.sh` on the host. Then the night does the
+   rest by itself (section 3).
+2. **The rig's half of the port** - about 1.5 hours beside production, CPU
+   suites in capped containers under the watchdog, and the QSA warm check
+   on GPU 1 at the end; production is never stopped:
+   `NEW_BASE=b94097132064dde40977bb3fd8d4dc211c30f623 scripts/upstream-run.sh --diff /home/givis/Projects/vllm/rebase-rc0/on-main-b940971320-20261211.diff`
+   (the path since 2026-12-10; the state file's nightly is b940971320
+   already). Its verdict is "prep available" or what broke.
+3. **A trial with the server down on b940971320** - about 65 minutes
+   without the LLM plus the kept window - only after 2 is green, and with
+   the two gates on the very yml and the bridge rename of the pre-flight
+   lessons (`base-trial-preflight-lessons`).
+4. **Offer 55's probe:** the side container on GPU 1, a minute or two, no
+   downtime: `python3 scripts/gpu_batch_shape_invariance.py 1 5` with
+   `VLLM_MARLIN_MOE_CANONICAL_ORDER=1` (as the launcher sets it) and once
+   more with `0`. By the word: a GPU step beside the serving container.
+5. **Offer 52:** send the text, or keep it.
+6. The 18:30 tick runs by itself.
+
+## Lessons
+
+- **60. A zero is read with the count of what was seen.** "0 suspects of
+  184 calls resolved" is a reading; "overrides seen 0" was a broken check.
+  The summary line of every check says how much it resolved.
+- **61. In a blob:none clone the pickaxe with a pathspec returns nothing
+  and says nothing.** `git log -G<text> <range> -- <paths>` found 0 commits
+  where 69899 plainly adds the text. Read a net diff of the two trees.
+- **62. A comparison names its base.** "Knobs the new base no longer has"
+  against HEAD is empty by construction; the base is the fork's.
+- **63. A tool that was rewritten is run on the probe again before its
+  numbers are quoted.** The rewrite of the signature check broke its
+  second part silently; the self-test and the summary line caught it.
+- **64. No chains of blind replacements in a script.** Five edits done by
+  one `replace` after another doubled a word and shifted the arguments;
+  the file is read and written whole.
+- **65. A number that cannot be pointed to in a record is not written in
+  a text for others.** Two of the upstream draft's numbers were not where
+  the draft said.
+- **66. An installer is not left to run unattended without an allow-list
+  and a disk bound.** "Install whatever module is missing" resolved a
+  compiled one to the vLLM wheel and began the CUDA stack; the system disk
+  was full for two minutes.
+- **67. `df` before an install, and a claim about "the N files upstream
+  touched" is a command, not a memory**: two of six, not one.
+
+## State (15:30 MSK)
+
+- Production: main f8d35134 + fork a2184930ac, A1, the container of
+  09:18:37. Not touched in this work; not re-read either (the last check
+  of health was the control of offer 54, 09:35).
+- The host: 7.0.14-32-z2p-pve; the engine on it is the old one; the twin of
+  7.0.14-33 is parked; the pass of 04:32 will build it again from the same
+  wrong commit until the engine is installed.
+- The rig: nothing of this work is on it.
+- The kit's repository: main `e907011`. The recipe's: this record, the
+  tools, the probe, the draft.
+- `rebase-rc0/`: `on-main-b940971320-20261211.diff` (the port),
+  `b940-static-checks-20261211.txt` (every check's output as it ran, with
+  the tools' digests), the work tree `wt-on-main-b940` (the nightly with
+  the port staged). The self-test's clean tree of the nightly,
+  `wt-check-b940`, was removed after the self-test (the disk):
+  `git -C upstream.git worktree add --detach <absolute path> b94097132064dde40977bb3fd8d4dc211c30f623`
+  makes it again.
+- The workstation's system disk: 5.9 GB free, 99 % used - about what it was
+  before this work.
+
+## What did not work
+
+**The port's CPU test files on the workstation - tried and dropped.** A
+private venv with a CPU torch (2.15.0+cpu) was enough for the probe's
+self-test. It is not enough for vLLM: its `import` stops, after about a
+hundred pure-Python packages, at its compiled extension, which needs a
+build. The loop that installed "whatever module is missing" was left to run
+in the background; it resolved a compiled module to the `vllm` wheel on
+PyPI and began to pull the CUDA stack - and **filled the system disk: 0
+bytes free for about two minutes (15:01-15:03 MSK)**. Stopped by hand and
+removed: the venv (3.9 GB), the pip cache entries of the day (1,071 files,
+1.8 GB), pip's temporary directories (1.6 GB of the RAM-backed `/tmp`) and
+the clean work tree of the nightly (193 MB). After that 5.9 GB free, about
+what it was before. What the user's desktop applications could not write in
+those two minutes is not known from here.
+
+## The data
+
+- On the workstation, `~/Projects/vllm/rebase-rc0/`: the patch, the checks'
+  output, the two work trees.
+- In the repository: `scripts/port-checks/` (the three tools and their
+  self-test), `scripts/gpu_batch_shape_invariance.py`,
+  `runs/offer52-upstream-text-20261211.md`.
+- Not changed: `runs/offer49-20261211/`, `runs/offer54-20261211/` (the
+  sources of the draft's numbers).
