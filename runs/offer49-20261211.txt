@@ -67,10 +67,10 @@
 #     15.0-15.6). The first stage's wait at its sync in the mixed step is
 #     production's now (7.8 ms a decoder step; production 8.7 and 17.6 in
 #     two passes; 196.8 without the fix), so it is not the hand-off any
-#     more. By the server's counter the same prompt takes more scheduler
-#     iterations on the new base (227 against 178; and fewer at eight
-#     decoders: 144 against 218) - an observation without a cause yet
-#     (below).
+#     more. The server's iteration counter (227 against 178) turned out to
+#     count the API process's output batches, not steps - the same code on
+#     both bases, a count that moves with the timing of the API process:
+#     it says nothing. Where the half second goes is unknown (offer 51).
 #   - NOT PROVEN: everything the full trial measures - the battery's
 #     likelihood, the agent turns, the N=8 aggregate - on the fix tree; the
 #     fixed candidate had two boots and four storms, production seven
@@ -366,28 +366,20 @@ stream and ends 14 ms before the step that consumes it.
   14.9-15.8 (seven readings, median 15.7): +0.5-0.9 s over the median on
   two boots. At eight decoders it is inside production's three.
 - Not the hand-off: the trace shows three stages wide, the sync empty.
-- The server's counters in the storm window (drafts / K = decoder steps;
-  `iteration_count` = scheduler iterations):
-
-                          s      iterations   ms an iteration   tokens an iteration
-  production, six        15.13      178            85.0              792
-  the fix, six           16.59      227            73.1              622
-  no fix, six            29.65      214           138.6              659
-  production, eight      15.58      218            71.5              650
-  the fix, eight         15.51      144           107.7              985
-  no fix, eight          24.09      149           161.7              949
-  The same prompt, the same config keys (max-num-batched-tokens 8192, the
-  fork's cap 864), and in the trace every storm step carries 864: that
-  needs 162 steps. The counter says 227 on the new base at six decoders and
-  144 at eight - more and fewer than 162. So the counter's iteration is not
-  the worker's step on the new base, and at eight decoders the dependence
-  on K is the other way round than on production's. Written as the
-  prompt's tokens' own time plus so much an iteration, the two K points of
-  a stack give ≈11 ms an iteration for production, ≈13 for the fixed
-  candidate and ≈85 for the candidate without the fix - the per-iteration
-  cost is production's again, and the half second at six is of the same
-  size as the 49 iterations more. That is arithmetic on a counter whose
-  unit is not understood: a reading to make, not a finding (offer 51).
+- The server's `iteration_count` in the storm windows is NOT a count of the
+  scheduler's steps, and the first reading of it (227 against 178 at six
+  decoders, 144 against 218 at eight) led nowhere. Read in the code: the API
+  process's output handler takes the engine's outputs in BATCHES - however
+  many piled up while it was busy - and the Prometheus logger observes the
+  histogram once per batch (`vllm/v1/engine/async_llm.py`: `outputs.outputs`
+  is processed in chunks, then one `record()`; `vllm/v1/metrics/loggers.py:
+  1287` observes the batch's prompt and generation tokens - the same lines
+  on both bases). The token sums are exact; the counts are timing-dependent:
+  production gave 152, 178 and 218-220 for this prompt in the night's
+  readings, the candidates 144-227. The witness of the steps is the trace:
+  162 steps of 864 tokens for the prompt, on both trees. So nothing is
+  known about where the remaining 0.5-0.9 s at six decoders goes; the first
+  reading to take is the request's own timings (offer 51).
 - Also seen, on both stacks: in most storm windows one decoder ends with a
   fifth of the others' rate or with nothing (the fix: 4.1 against 11-16
   tok/s; production: 2.8 against 12-17, and once 0.0) - it has spent its
@@ -460,10 +452,14 @@ trial is `…-a1-rnull-idx.yml` (sha16 c7b6ac968cb98213).
 29. The torch profiler makes an eager mixed step 1.76-1.9 times longer
     (247 against 138.5 ms; 129 against 73.1 on the fix). A trace is
     compared with a trace, and the ratio of two traces is the clean ratio.
-30. A step is not one unit across two bases. The same prompt is 178
-    scheduler iterations on one and 227 on the other, 162 worker steps on
-    both by the trace; storms are compared by the wall clock, and an
-    iteration only within one base.
+30. `iteration_count` is the API process's output batches, not the
+    scheduler's steps: one observation of the histogram per batch of engine
+    outputs that the output handler takes, and a batch is as large as the
+    handler's business makes it (152-227 a storm in one night, for one
+    prompt and one cap of 864 tokens a step). The token sums are exact. A
+    rate "per iteration" from this counter is a rate per batch: the first
+    reading of 12-11 built a per-iteration arithmetic on it and was
+    withdrawn the same hour (the code was read before it reached a verdict).
 31. An `exit` inside an `eval` of a knob's command ends the script that
     evaluates: a command given by a knob runs in a subshell
     (trial49-kept.sh), and a mock's stand-in returns its code with a test.
@@ -505,9 +501,10 @@ trial is `…-a1-rnull-idx.yml` (sha16 c7b6ac968cb98213).
   or a fresh one (35 min beside the service): say which.
 - **51. The remaining half second at six decoders - read first, then
   decide:** the request's own timings from the server (queue, prefill, time
-  to first token: one storm with /metrics read around it) on both stacks;
-  what `iteration_count` counts on the new base (162 worker steps by the
-  trace, 227 by the counter); the stall of one decoder in a storm window.
+  to first token: one storm with /metrics read around it) on both stacks,
+  and the storm read per step from a longer trace (the step's host time by
+  kind along the whole prompt, not its first 57 steps); the stall of one
+  decoder in a storm window.
   A reader beside production and one window of five minutes on the
   candidate; or the trial of offer 50 carries the first two.
 - **52. Upstream, a text to write:** the deferral of the sampled-token
