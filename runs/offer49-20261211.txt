@@ -246,11 +246,13 @@ a trace with a clean counter):
   in CT 101 (the patch is what is published). The fix is the fork's
   increment from now on: it has to be carried onto every next base - a
   preflight lesson of the base move from here on.
-  **Withdrawn at 07:05 MSK the same morning, by the trial:** greedy x2 is
-  not byte-identical on the fixed tree (with the gated config), and the
-  cause is open - the fix, or the base with the retention null. The fix is
-  carried nowhere until that is read (`runs/trial49-20261211.txt`, offer
-  54); the preflight lesson that says so is withdrawn with it.
+  **Withdrawn at 07:05 MSK the same morning, by the trial, and restored at
+  09:45 by offer 54:** greedy x2 was not byte-identical on the fixed tree
+  in the trial's first battery; the tree without the fix behaves the same
+  (alone identical, beside other requests not), and production does too.
+  The cause is not the fix. The fix is the fork's increment again, and the
+  preflight lesson that carries it onto every next base stands
+  (`runs/offer54-20261211.txt`).
 - What upstream's deferral is for, and what the fix gives up: a receive
   posted at once is a kernel that spins on the receiver until the root has
   sampled - one CU of the first two GPUs for most of every step (the trace

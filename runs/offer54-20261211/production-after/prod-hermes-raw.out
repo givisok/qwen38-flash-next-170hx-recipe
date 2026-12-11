@@ -1,0 +1,15 @@
+## 06:24:57 stack: vllm-jump-test:f8d35134 started 2026-12-11T06:18:37
+prompt: 462 tokens; tail '"fahrenheit"}}\n</tool_call><|im_end|>\n<|im_start|>user\nThanks. Now the same for Paris, in celsius.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
+== raw completions, 200 samples (server default sampling)
+   135 x valid JSON body: name='get_weather' args={"city": "Paris", "unit": "celsius"} finish=stop
+    32 x valid JSON body: name='get_weather' args={"city": "Rome", "unit": "fahrenheit"} finish=stop
+    24 x valid JSON body: name=None args=null finish=stop
+     4 x other text finish=stop: '<tool_call>\n<function=get_weather>\n<parameter=city>\nRome\n</parameter>\n<parameter=unit>\nfahrenheit\n</'
+           e.g. '<tool_call>\n<function=get_weather>\n<parameter=city>\nRome\n</parameter>\n<parameter=unit>\nfahrenheit\n</parameter>\n</function>\n</tool_call>'
+     2 x valid JSON body: name='get_weather' args={"city": "Rome", "unit": "celsius"} finish=stop
+     1 x other text finish=stop: '<tool_call>\n{"get_weather>": {"city": "Rome", "unit": "celsius"}}\n</invoke>'
+           e.g. '<tool_call>\n{"get_weather>": {"city": "Rome", "unit": "celsius"}}\n</invoke>'
+     1 x valid JSON body: name='get_weather' args={"city": "Paris", "unit": "fahrenheit"} finish=stop
+     1 x other text finish=stop: '<tool_call>\n{"name": "get_weather", "arguments": {"city": "Rome", "unit": "fahrenheit"}}\n\n\n{"name": '
+           e.g. '<tool_call>\n{"name": "get_weather", "arguments": {"city": "Rome", "unit": "fahrenheit"}}\n\n\n{"name": "get_weather", "arguments": {"city": "Paris", "unit": "celsius"}}'
+## done 06:25:15

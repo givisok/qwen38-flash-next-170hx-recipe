@@ -1,0 +1,19 @@
+== PLE residency before the standard gates
+PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=72.0 MemAvailable=12.1 Cached=49.4 Shmem=1.0 GiB
+
+== battery: std_battery
+=== 1. SOLO TG (code battery, temp 0, 400 tok, x2 rounds) ===
+  py: [206.6, 209.9] median 208.2 tok/s (decode-only)
+  rust: [233.5, 232.6] median 233.0 tok/s (decode-only)
+  edit: [223.2, 222.9] median 223.1 tok/s (decode-only)
+  sql: [385.3, 345.6] median 365.4 tok/s (decode-only)
+  battery acceptance: 71.0% | emitted/step 3.84
+=== 2. N=6 AGGREGATE (6 concurrent code tasks, 400 tok) ===
+  wall 3.5s | aggregate 682 tok/s | acceptance 66.2% | emitted/step 3.65
+=== 3. COLD PREFILL 32k (x2, unique nonce each) ===
+  run0: TTFT 3.14s | ~prefill 10.18k tok/s (approx tokens/TTFT)
+  run1: TTFT 3.16s | ~prefill 10.12k tok/s (approx tokens/TTFT)
+=== 5. GREEDY x2 byte-identity ===
+  byte-identical: False (len 1188 vs 1136)
+rc=0
+

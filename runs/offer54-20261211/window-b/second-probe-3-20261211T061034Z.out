@@ -1,0 +1,6 @@
+2026-12-11T06:15:31Z the references on production: image vllm-jump-test:a7969e71
+2026-12-11T06:15:37Z probe retention rc=0 in 6 s -> prod-retention.out
+2026-12-11T06:16:43Z probe hermes rc=0 in 66 s -> prod-hermes.out
+2026-12-11T06:18:14Z probe interleave rc=0 in 91 s -> prod-interleave.out
+2026-12-11T06:18:36Z probe hermes-raw rc=0 in 22 s -> prod-hermes-raw.out
+2026-12-11T06:18:36Z the references are taken in 185 s

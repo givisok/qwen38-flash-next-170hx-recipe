@@ -1,0 +1,15 @@
+## 06:16:43 stack: vllm-jump-test:a7969e71 started 2026-12-11T06:10:41
+  turn 1 (cold)                      prompt=   45290 cached=       0 re-prefilled= 45290 wall=  3.28s
+  turn 2 (immediately after)         prompt=   46658 cached=   45280 re-prefilled=  1378 wall=  0.87s
+  -- 2 other request(s) so far (last batch 2 x ~50000 tok; last: prompt=50189 cached=0)
+  turn after 2 x ~50k others         prompt=   48057 cached=   46656 re-prefilled=  1401 wall=  0.82s
+  -- 4 other request(s) so far (last batch 2 x ~50000 tok; last: prompt=50280 cached=0)
+  turn after 4 x ~50k others         prompt=   48021 cached=   46656 re-prefilled=  1365 wall=  0.77s
+  -- 8 other request(s) so far (last batch 4 x ~50000 tok; last: prompt=50370 cached=0)
+  turn after 8 x ~50k others         prompt=   48035 cached=   46656 re-prefilled=  1379 wall=  0.84s
+  -- 9 other request(s) so far (last batch 1 x ~200000 tok; last: prompt=200991 cached=0)
+  turn after 1 x ~200k other         prompt=   48049 cached=   46656 re-prefilled=  1393 wall=  0.78s
+  -- 10 other request(s) so far (last batch 1 x ~800000 tok; last: prompt=803980 cached=0)
+  turn after 1 x ~800k other         prompt=   48072 cached=   46656 re-prefilled=  1416 wall=  0.84s
+  same turn again (resend)           prompt=   48072 cached=   48064 re-prefilled=     8 wall=  0.67s
+## done 06:18:14

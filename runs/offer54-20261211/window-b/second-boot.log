@@ -1,0 +1,24 @@
+2026-12-11T06:10:34Z serving stack: image vllm-jump-test:f8d35134, started 2026-12-11T06:04:32.424844228Z restarts 0
+2026-12-11T06:10:34Z candidate tree: 9ce787768d, clean; base a7969e711d0c399ab6e652d833873969d54ad5e4
+2026-12-11T06:10:34Z phase 1: stop the serving stack
+2026-12-11T06:10:35Z serving stack stopped
+2026-12-11T06:10:40Z phase 2: the second boot, jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml
+2026-12-11T06:14:02Z   boot log: Traceback 0, ERROR 0; GPU KV cache size: 8,515,558 tokens
+2026-12-11T06:14:02Z the candidate serves after 202 s
+2026-12-11T06:14:02Z phase 3: 3 probes (a budget of 900 s)
+2026-12-11T06:14:02Z probe 1: . /root/.qwen38fn_env && timeout 300 python3 -I /root/qwen38fn/runs/nd/trial-a796-69899/w46/greedy-check.py 5 3
+2026-12-11T06:14:46Z probe 1 rc=0 in 44 s -> /root/qwen38fn/runs/nd/trial-a796-69899/second-probe-1-20261211T061034Z.out
+2026-12-11T06:14:46Z probe 2: . /root/.qwen38fn_env && timeout 200 python3 -I /root/qwen38fn/runs/nd/trial-a796-69899/w46/greedy-under-load.py
+2026-12-11T06:15:31Z probe 2 rc=0 in 45 s -> /root/qwen38fn/runs/nd/trial-a796-69899/second-probe-2-20261211T061034Z.out
+2026-12-11T06:15:31Z probe 3: mkdir -p /root/qwen38fn/runs/nd/trial-a796-69899/w46/cand54b/probes && PROD_IMAGE=vllm-jump-test:a7969e71 BUDGET=240 timeout 400 bash /root/qwen38fn/runs/nd/trial-a796-69899/w46/prod-refs.sh /root/qwen38fn/runs/nd/trial-a796-69899/w46/cand54b/probes /root/qwen38fn/configs/jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml
+2026-12-11T06:18:36Z probe 3 rc=0 in 185 s -> /root/qwen38fn/runs/nd/trial-a796-69899/second-probe-3-20261211T061034Z.out
+2026-12-11T06:18:36Z   2026-12-11T06:15:37Z probe retention rc=0 in 6 s -> prod-retention.out
+2026-12-11T06:18:36Z   2026-12-11T06:16:43Z probe hermes rc=0 in 66 s -> prod-hermes.out
+2026-12-11T06:18:36Z   2026-12-11T06:18:14Z probe interleave rc=0 in 91 s -> prod-interleave.out
+2026-12-11T06:18:36Z   2026-12-11T06:18:36Z probe hermes-raw rc=0 in 22 s -> prod-hermes-raw.out
+2026-12-11T06:18:36Z restore: back to the serving stack (8 min in)
+2026-12-11T06:21:58Z serving stack back: HTTP 200
+2026-12-11T06:22:18Z PLE warm rc=0: 2026-12-11T06:22:18Z warm (manual --once); before: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | 
+2026-12-11T06:22:18Z phase 4: the references on production
+2026-12-11T06:22:18Z post: image vllm-jump-test:f8d35134, started 2026-12-11T06:18:37.671274521Z restarts 0; the yml mounted: jump-1m-fp8-ssmbf16-mtp4-ngram.yml sha16 11f6a319fd5d738a
+2026-12-11T06:22:18Z 1/3 the references (prod-refs.sh)

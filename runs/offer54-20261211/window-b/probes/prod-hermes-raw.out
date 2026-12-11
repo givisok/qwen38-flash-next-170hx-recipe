@@ -1,0 +1,25 @@
+## 06:18:14 stack: vllm-jump-test:a7969e71 started 2026-12-11T06:10:41
+prompt: 462 tokens; tail '"fahrenheit"}}\n</tool_call><|im_end|>\n<|im_start|>user\nThanks. Now the same for Paris, in celsius.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
+== raw completions, 200 samples (server default sampling)
+   140 x valid JSON body: name='get_weather' args={"city": "Paris", "unit": "celsius"} finish=stop
+    26 x valid JSON body: name=None args=null finish=stop
+    17 x valid JSON body: name='get_weather' args={"city": "Rome", "unit": "fahrenheit"} finish=stop
+     4 x other text finish=stop: '<tool_call>\n<function=get_weather>\n<parameter=city>\nRome\n</parameter>\n<parameter=unit>\nfahrenheit\n</'
+           e.g. '<tool_call>\n<function=get_weather>\n<parameter=city>\nRome\n</parameter>\n<parameter=unit>\nfahrenheit\n</parameter>\n</function>\n</tool_call>'
+     3 x other text finish=stop: '<tool_call>\n{"get_weather>": {"name": "get_weather", "arguments": {"city": "Rome", "unit": "fahrenhe'
+           e.g. '<tool_call>\n{"get_weather>": {"name": "get_weather", "arguments": {"city": "Rome", "unit": "fahrenheit"}}\n</parameter>\n<parameter=city>\nParis\n</parameter>\n<parameter=unit>\ncelsius\n</parameter>\n<
+     3 x other text finish=stop: '<tool_call>\n{"get_weather>": {"name": "get_weather", "arguments": {"city": "Paris", "unit": "celsius'
+           e.g. '<tool_call>\n{"get_weather>": {"name": "get_weather", "arguments": {"city": "Paris", "unit": "celsius"}}}\n</parameter>\n</function>\n</tool_call>'
+     2 x other text finish=stop: '<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n<parameter=unit>\ncelsius\n</pa'
+           e.g. '<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n<parameter=unit>\ncelsius\n</parameter>\n</function>\n</tool_call>'
+     1 x other text finish=stop: '<tool_call>\n{"weather": {"city": "Paris", "temperature": "17", "unit": "celsius"}}\n<tool_call>\n<para'
+           e.g. '<tool_call>\n{"weather": {"city": "Paris", "temperature": "17", "unit": "celsius"}}\n<tool_call>\n<parameter=city>\nParis\n</parameter>\n<parameter=unit>\ncelsius\n</parameter>\n</function>\n</tool_call>
+     1 x other text finish=stop: '<tool_call>\n{"get_weather>": {"name": "get_weather", "arguments": {"city": "Paris", "unit": "fahrenh'
+           e.g. '<tool_call>\n{"get_weather>": {"name": "get_weather", "arguments": {"city": "Paris", "unit": "fahrenheit"}}\n</invoke>\n</{\n</parameter>\n</function>\n</tool_call>'
+     1 x other text finish=stop: '<tool_call>\n{"get_weather>\n<parameter=city>": "null", "unit": "celsius", "Paris": ""}\n</function>\n</'
+           e.g. '<tool_call>\n{"get_weather>\n<parameter=city>": "null", "unit": "celsius", "Paris": ""}\n</function>\n</tool_call>'
+     1 x other text finish=stop: '<tool_call>\n{"get_weather>": {"city": "Rome", "unit": "fahrenheit"}}\n</function>\n\n\n<tool_call>\n<func'
+           e.g. '<tool_call>\n{"get_weather>": {"city": "Rome", "unit": "fahrenheit"}}\n</function>\n\n\n<tool_call>\n<function=get_weather>\n<parameter=city>\nParis\n</parameter>\n<parameter=unit>\ncelsius\n</parameter>
+     1 x other text finish=stop: '<tool_call>\n{"get_weather>": {"city": "Rome", "unit": "fahrenheit", "arguments": {"city": "Paris", "'
+           e.g. '<tool_call>\n{"get_weather>": {"city": "Rome", "unit": "fahrenheit", "arguments": {"city": "Paris", "unit": "celsius"}}\n</parameter>\n</function>\n</tool_call>'
+## done 06:18:36

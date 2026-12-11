@@ -1,0 +1,7 @@
+## 06:22:27 stack: vllm-jump-test:f8d35134 started 2026-12-11T06:18:37
+== through the parser, 120 answers
+   84 x parsed: get_weather city='Paris' unit='celsius' ncalls=1 content_len=0
+   36 x parsed: get_weather city='Rome' unit='fahrenheit' ncalls=1 content_len=0
+== raw text (tool_choice=none), 120 answers
+  120 x finish=stop ''
+## done 06:23:26

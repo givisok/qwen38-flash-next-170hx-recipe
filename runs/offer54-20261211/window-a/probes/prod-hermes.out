@@ -1,0 +1,13 @@
+## 06:01:06 stack: vllm-jump-test:a7969e71 started 2026-12-11T05:56:54
+== through the parser, 120 answers
+   56 x parsed: get_weather city='Rome' unit='fahrenheit' ncalls=1 content_len=0
+   49 x parsed: get_weather city='Paris' unit='celsius' ncalls=1 content_len=0
+    4 x parsed: get_weather city='Paris' unit=None ncalls=1 content_len=0
+    4 x NO CALL: finish=stop content_len=0 content=''
+    3 x parsed: get_weather city='Paris' unit='fahrenheit' ncalls=1 content_len=0
+    2 x parsed: get_weather city='Rome' unit='celsius' ncalls=1 content_len=0
+    1 x NO CALL: finish=length content_len=0 content=''
+    1 x parsed: get_weather city=None unit=None ncalls=1 content_len=0
+== raw text (tool_choice=none), 120 answers
+  120 x finish=stop ''
+## done 06:02:19

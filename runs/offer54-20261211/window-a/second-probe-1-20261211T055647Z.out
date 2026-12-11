@@ -1,0 +1,15 @@
+battery pair 1: identical=True | bytes 1136/1136, chars 1136/1136 | prompt tokens 35/35, cached 32/32 | finish length/length
+battery pair 2: identical=True | bytes 1136/1136, chars 1136/1136 | prompt tokens 35/35, cached 32/32 | finish length/length
+battery pair 3: identical=True | bytes 1136/1136, chars 1136/1136 | prompt tokens 35/35, cached 32/32 | finish length/length
+battery pair 4: identical=True | bytes 1136/1136, chars 1136/1136 | prompt tokens 35/35, cached 32/32 | finish length/length
+battery pair 5: identical=True | bytes 1136/1136, chars 1136/1136 | prompt tokens 35/35, cached 32/32 | finish length/length
+fresh pair 1 (cold, then cached): identical=True | bytes 900/900, chars 900/900 | prompt tokens 6765/6765, cached 0/6752 | finish length/length
+fresh pair 2 (cold, then cached): identical=True | bytes 1167/1167, chars 1167/1167 | prompt tokens 6765/6765, cached 0/6752 | finish length/length
+fresh pair 3 (cold, then cached): identical=True | bytes 1153/1153, chars 1153/1153 | prompt tokens 6765/6765, cached 0/6752 | finish length/length
+cold-cold pair 1 (two salts): identical=True | bytes 900/900, chars 900/900 | prompt tokens 6765/6765, cached 0/0 | finish length/length
+cold-cold pair 2 (two salts): identical=True | bytes 1167/1167, chars 1167/1167 | prompt tokens 6765/6765, cached 0/0 | finish length/length
+cold-cold pair 3 (two salts): identical=True | bytes 1153/1153, chars 1153/1153 | prompt tokens 6765/6765, cached 0/0 | finish length/length
+short pair 1: identical=True | bytes 105/105, chars 105/105 | prompt tokens 21/21, cached 0/16 | finish stop/stop
+short pair 2: identical=True | bytes 105/105, chars 105/105 | prompt tokens 21/21, cached 16/16 | finish stop/stop
+short pair 3: identical=True | bytes 105/105, chars 105/105 | prompt tokens 21/21, cached 16/16 | finish stop/stop
+SUMMARY greedy: battery: 5 of 5 identical; fresh: 3 of 3 identical; cold-cold: 3 of 3 identical; short: 3 of 3 identical | the first request: prompt tokens 35, cached 0

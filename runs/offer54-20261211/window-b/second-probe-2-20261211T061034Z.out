@@ -1,0 +1,8 @@
+under load pair 1: identical=False | bytes 1138/1254 | cached 32/32
+   the first difference at char 121
+   A: 'he class. Let me think about what to include:\n\n1. Full typing (using `typing` module, generics)\n2. M'
+   B: 'he class. Let me think about what to include:\n\n1. A fully typed LRU cache class with:\n   - `get` met'
+alone, after the load pair 1: identical=True | bytes 1136/1136 | cached 32/32
+alone, after the load pair 2: identical=True | bytes 1136/1136 | cached 32/32
+alone, after the load pair 3: identical=True | bytes 1136/1136 | cached 32/32
+alone, after the load pair 4: identical=True | bytes 1136/1136 | cached 32/32

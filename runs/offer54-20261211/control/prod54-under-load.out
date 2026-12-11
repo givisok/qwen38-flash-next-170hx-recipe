@@ -1,0 +1,36 @@
+## 2026-12-11T06:34:08Z production under load: image vllm-jump-test:f8d35134 started 2026-12-11T06:18:37.671274521Z restarts 0; health 200
+## script sha16 7b9ba148af35e814; 126 lines
+the first request alone: 1288 bytes, cached 0; the load: 6 streams of 3000 tokens
+alone, before the load pair 1: identical=True | bytes 1288/1288 | cached 32/32 | streams in flight 0/0
+alone, before the load pair 2: identical=True | bytes 1288/1288 | cached 32/32 | streams in flight 0/0
+under load pair 1: identical=False | bytes 1162/1181 | cached 32/32 | streams in flight 6/6
+   the first difference at char 193 of 1162
+   A: 'e class with:\n   - `get` method - retrieve a value by key, updating access order\n   - `put` method -'
+   B: 'e class with:\n   - `get` method - retrieve a value, mark as recently used\n   - `put` method - insert'
+under load pair 2: identical=False | bytes 1181/1236 | cached 32/32 | streams in flight 6/6
+   the first difference at char 527 of 1181
+   A: "s.OrderedDict` for simplicity\n   - I'll go with a doubly-linked list implementation to show the clas"
+   B: "s.OrderedDict` for simplicity\n   - I'll go with a manual doubly-linked list implementation to show t"
+under load pair 3: identical=False | bytes 1221/1293 | cached 32/32 | streams in flight 6/6
+   the first difference at char 121 of 1221
+   A: 'he class. Let me think about what to include:\n\n1. LRU Cache class with:\n   - `get` method - retrieve'
+   B: 'he class. Let me think about what to include:\n\n1. A fully typed LRU cache class with:\n   - `get` met'
+under load pair 4: identical=False | bytes 1213/1199 | cached 32/32 | streams in flight 6/5
+   the first difference at char 527 of 1199
+   A: "s.OrderedDict` for simplicity\n   - I'll go with a manual doubly-linked list implementation to show t"
+   B: "s.OrderedDict` for simplicity\n   - I'll go with a doubly-linked list implementation to show more dep"
+under load pair 5: identical=False | bytes 1288/1177 | cached 32/32 | streams in flight 3/2
+   the first difference at char 527 of 1177
+   A: "s.OrderedDict` for simplicity\n   - I'll go with a manual doubly-linked list implementation to show t"
+   B: "s.OrderedDict` for simplicity\n   - I'll go with a doubly-linked list implementation to show the clas"
+under load pair 6: identical=True | bytes 1288/1288 | cached 32/32 | streams in flight 1/0
+under load pair 7: identical=True | bytes 1288/1288 | cached 32/32 | streams in flight 0/0
+under load pair 8: identical=True | bytes 1288/1288 | cached 32/32 | streams in flight 0/0
+under load pair 9: identical=True | bytes 1288/1288 | cached 32/32 | streams in flight 0/0
+under load pair 10: identical=True | bytes 1288/1288 | cached 32/32 | streams in flight 0/0
+alone, after the load pair 1: identical=True | bytes 1288/1288 | cached 32/32 | streams in flight 0/0
+alone, after the load pair 2: identical=True | bytes 1288/1288 | cached 32/32 | streams in flight 0/0
+alone, after the load pair 3: identical=True | bytes 1288/1288 | cached 32/32 | streams in flight 0/0
+alone, after the load pair 4: identical=True | bytes 1288/1288 | cached 32/32 | streams in flight 0/0
+SUMMARY greedy under load: alone, before the load: 2 identical, 0 not read; under load: 5 identical, 0 not read; alone, after the load: 4 identical, 0 not read | 6 streams of 3000 tokens
+## rc=0 at 2026-12-11T06:35:21Z; health after 200

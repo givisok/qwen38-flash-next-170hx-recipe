@@ -1,0 +1,4 @@
+2026-12-11T06:22:16Z warm (new server instance 092872689a57); before: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=11.60GiB of 85.2 | MemTotal=72.0 MemAvailable=12.7 Cached=60.7 Shmem=0.9 GiB
+2026-12-11T06:22:16Z already resident - nothing to do
+2026-12-11T06:22:18Z warm (manual --once); before: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=11.60GiB of 85.2 | MemTotal=72.0 MemAvailable=12.7 Cached=60.7 Shmem=0.9 GiB
+2026-12-11T06:22:18Z already resident - nothing to do

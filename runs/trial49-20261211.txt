@@ -7,7 +7,8 @@ candidate is **not switchable - by the rule and by the word** («Если нов
 база даёт улучшения то можно переключить. Но это по тестам надо смотреть,
 чтоб не было регрессии»). The improvements are real and the hand-off loss of
 the parallel agent turns is gone as measured there (-19 % to -5.3 %); but
-three things are regressions, and each alone stops the switch:
+three things were read as regressions, and either of the first two alone
+stops the switch (the third was taken back by offer 54):
 
 - **the N=8 aggregate of sd_bench is 5.9 % below production's** (1180.5 ->
   1110.9 tok/s, the mean of the three lanes) - the same number as on 12-10
@@ -17,10 +18,15 @@ three things are regressions, and each alone stops the switch:
   config (retention null), read with the rule's own tool: code -0.01194 and
   prose -0.01272 nat/token against -0.010 (on 12-10, with the wrong config,
   -0.01099 and -0.01051); Russian -0.00261 holds;
-- **greedy x2 is not byte-identical on the candidate** (1188 against 1136
-  bytes; True on the baseline arm of the same battery, and on the candidate
-  of 12-10). Not explained: the fix, or the base with the retention null -
-  offer 54.
+- **greedy x2 was not byte-identical on the candidate** in the arm's first
+  standard battery (1188 against 1136 bytes; True on the baseline arm of
+  the same battery, and on the candidate of 12-10). *Withdrawn as a
+  regression by offer 54:* the same arm's second battery, 06:44:58, gave
+  1136 against 1136; 28 lone pairs on two more boots were identical; and
+  production itself answers the same greedy request another way beside
+  other requests (5 pairs of 5) - the stack is not batch-invariant on the
+  old base either. The 1188-byte answer is not explained
+  (runs/offer54-20261211.txt).
 
 The storm beside six decoders is no evidence either way: the candidate took
 15.81 s on this boot, and production itself took 16.69 s on its next boot -
@@ -32,9 +38,11 @@ times over, the four probes and the twelve lane points where the night left
 them. Nothing served for 24 min 22 s; the candidate served in production's
 place for 37 min 53 s.
 
-**The fix's standing is withdrawn until offer 54 is read.** The record of
-offer 49 says the fix is carried onto every next base; it is not to be
-carried anywhere before greedy x2 on the fixed tree is explained.
+**The fix's standing stands again (offer 54, read 09:45 MSK).** It was
+withdrawn at 07:05 on the greedy line. The tree without the fix behaves
+the same in every test of the day, so the cause is not the fix: the record
+of offer 49 is read as it stood before the withdrawal - the fix is the
+fork's increment, carried onto every next base.
 
 ## The word, the clock, the host
 
@@ -335,6 +343,16 @@ was byte-identical: the fix (the ring's receive posted at once - the
 sampled-token ring is decode's path) and the config (retention null against
 0). **Offer 54** tells them apart.
 
+**Read again by offer 54 (runs/offer54-20261211.txt).** Both candidates are
+out. The tree without the fix gives the same lone answer (1136 bytes, 14
+of 14 pairs) and changes it beside other requests, as the fix tree does.
+And production is not batch-invariant either: beside six decoding streams
+5 pairs of 5 differ, alone 6 of 6 are the same 1288 bytes. The arm ran its
+standard battery a second time on this very boot, at 06:44:58, and got
+1136 against 1136; the lone answer was 1136 bytes on 28 of 28 pairs on two
+more boots. What put the first answer on another path at about 06:22:50 is
+not known (offer 55); "a regression by any reading" above is withdrawn.
+
 ### The storms of the kept boot (by hand, 06:52-06:53)
 
 A cold 139,242-token prompt beside K decoders, time to first token: K=6
@@ -360,8 +378,9 @@ line - and the premise of offer 51 is weaker than it was written.
    -0.04 %.
 3. **Deterministic gates - holds.** The needle 18/18 with the baseline's
    codes; the tool calls identical; the deep check's gates; FIRST/LAST 6/6
-   on both paths. **Outside the rule: greedy x2 does not hold** (1188 vs
-   1136 bytes against the baseline's 1288 vs 1288).
+   on both paths. Outside the rule: greedy x2 did not hold in the arm's
+   first battery (1188 vs 1136 bytes against the baseline's 1288 vs 1288)
+   - read again by offer 54: not a shown regression.
 4. **Quality by likelihood - fails, more than on 12-10.** Code -0.01194 and
    prose -0.01272 nat/token against the floor of -0.010; Russian -0.00261
    holds. The top-1 of a corpus falls 0.42, 0.04 and 0.16 points (within
@@ -380,10 +399,10 @@ solo (64.6 -> 71.0 %) with 7 % more tokens a step; solo decode +1.6 to
 less of its longest gap; the parallel turns at N=8 from -19 % to -5.3 %.
 
 **Regressions, and any one of them is enough under the word:** the N=8
-aggregate -5.9 %; the likelihood of code and prose under the floor; greedy
-x2 not byte-identical. (The storm at six decoders was written down as a
-fourth at first; production's own 16.69 s on the next boot took it back
-out.)
+aggregate -5.9 %; the likelihood of code and prose under the floor. (Two
+were written down here besides and taken back later: the storm at six
+decoders, by production's own 16.69 s on the next boot; and greedy x2, by
+offer 54.)
 
 **The candidate is not switched.** Production stays on main f8d35134 + fork
 a2184930ac.
@@ -487,20 +506,20 @@ main f8d35134 + fork a2184930ac, A1, yml sha16
   `switch-post.sh` (403e3e4bd2ed4bf5, the usual set on a switched
   production) were not needed. `trial49-hand.sh` and `restore49.sh` are in
   the data directory as they ran.
-- Offers: 50 closed (not switchable). Open from here: 51, 53, 54 below;
-  47, 52 and 48 as they were.
+- Offers: 50 closed (not switchable). 54 closed at 09:45
+  (runs/offer54-20261211.txt: the fix cleared, its standing stands; 55
+  opened there). Open from here: 51, 53 below; 47, 52 and 48 as they were.
 
 ## Offers open from here
 
-- **54. Greedy x2 on the fixed tree - read first, then decide what the fix
-  is:** a window of about 15 minutes on the fix tree with the gated config -
-  the battery's greedy check five times over, the same with a fresh prompt
-  (cold, both runs), and the same three on the tree without the fix
-  (9ce787768d) with the same config: a second boot, 15 minutes more. If the
-  identity holds without the fix and fails with it, the fix corrupts
-  something in decode and is rewritten or dropped; if it fails on both, the
-  cause is the base with the retention null, and the fix stands as it is.
-  Either way the four probes of the kept window are taken on the same boot.
+- **54. Greedy x2 on the fixed tree - DONE, both windows, 09:45**
+  (runs/offer54-20261211.txt): the fix is not the cause; the tree without
+  it behaves the same. The control on production showed the property there
+  too (5 of 5 pairs differ beside six streams): not a regression of the
+  base. The arm's second battery of this trial passed (1136 against 1136).
+  Its four probes were taken on both boots: the Hermes tool call right in
+  41 % against production's 70 %, on both trees - the base or the gated
+  config, not the fix.
 - **51. What is left at eight, and at six in a storm** (stands, now with
   the battery's numbers): the sd_bench N=8 aggregate is 5.9 % below on two
   candidate boots while the lanes pass at production's level - read where
@@ -521,5 +540,5 @@ main f8d35134 + fork a2184930ac, A1, yml sha16
   more than one boot. The bands are the user's call.
 - **52. Upstream, a text to write:** the deferral of the sampled-token
   receive assumes that no stage syncs its stream inside a step. Stands;
-  offer 54 comes first.
+  nothing is before it now.
 - **48. The 12:30 tick** (the upstream watch automation).

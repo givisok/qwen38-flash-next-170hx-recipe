@@ -31,6 +31,9 @@
 # (1200), PROBES49 (the probes of the second boot, one shell line each); a
 # file w49.env beside this script sets any of them for the window at hand
 # (read before the defaults are resolved from them).
+# POST49 (what runs on production after the restore: the default is
+#           w49-post.sh, the whole post pass; `true` when another window
+#           follows at once and the last boot gets the pass - offer 54)
 set -u
 RUN=/root/qwen38fn
 D=$RUN/runs/nd/trial-a796-69899
@@ -153,7 +156,7 @@ case "${1:-}" in
     say "the DRY plan of second-boot.sh:"
     ( cd "$RUN" && env D="$D" NEW_BASE="$BASE" NEW_IMAGE="$IMAGE" NEW_FORK="$FORK" YML2="$YML2" PROD_IMAGE="$PROD_IMAGE" NEG_YML= \
         PROBES="$PROBES49" PROBE_BUDGET="$PROBE_BUDGET" BOOT_TIMEOUT="$BOOT_TIMEOUT" BASE_TRIAL="$D/bin/base-trial.sh" \
-        PROD_REFS="bash $W/w49-post.sh" DRY=1 bash "$D/bin2/second-boot.sh" ) 2>&1 | cut -c1-220
+        PROD_REFS="${POST49-bash $W/w49-post.sh}" DRY=1 bash "$D/bin2/second-boot.sh" ) 2>&1 | cut -c1-220
     ;;
   gates)
     preconditions
@@ -192,7 +195,7 @@ case "${1:-}" in
     say "starting the window: $(basename "$YML2") on $IMAGE, the tree at $FORK_HEAD"
     ( cd "$RUN" && env D="$D" NEW_BASE="$BASE" NEW_IMAGE="$IMAGE" NEW_FORK="$FORK" YML2="$YML2" PROD_IMAGE="$PROD_IMAGE" NEG_YML= \
         PROBES="$PROBES49" PROBE_BUDGET="$PROBE_BUDGET" BOOT_TIMEOUT="$BOOT_TIMEOUT" BASE_TRIAL="$D/bin/base-trial.sh" \
-        PROD_REFS="bash $W/w49-post.sh" \
+        PROD_REFS="${POST49-bash $W/w49-post.sh}" \
         setsid nohup bash "$D/bin2/second-boot.sh" > "$D/w49-driver.out" 2>&1 < /dev/null & )
     for i in 1 2 3 4 5 6; do pgrep -f "$D/bin2/[s]econd-boot.sh" > /dev/null && break; sleep 1; done
     pgrep -f "$D/bin2/[s]econd-boot.sh" > /dev/null || fail "the window did not start: $(tail -n 3 "$D/w49-driver.out" | cut -c1-200)"

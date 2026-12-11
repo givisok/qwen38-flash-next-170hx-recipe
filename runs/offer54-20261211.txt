@@ -1,0 +1,346 @@
+# Offer 54: greedy x2 - the hand-off fix is cleared; a greedy answer depends
+# on who decodes beside it, on production as much as on the candidate
+
+**Answer.** Two windows ran on 2026-12-11 on the word «Делай сейчас»
+(08:49 MSK): the fix tree (72d3dddcf9) and the tree without the fix
+(9ce787768d), both on the new base a7969e711d with the gated config.
+
+- **The hand-off fix is not the cause, and its standing stands** as the
+  record of offer 49 wrote it before 07:05: the fix is the fork's
+  increment, to be carried onto every next base. The tree without it
+  behaves the same in every test of the day: alone, the same greedy
+  request is byte-identical 14 times out of 14 on both trees (1136 bytes);
+  beside other requests, the answer changes on both trees.
+- **The base is not the cause either.** An interim reading of window B
+  (told to the user at 09:17 and withdrawn at 09:36) said the new base's
+  decode had become dependent on the batch and production's had not. The
+  control on production, 09:34-09:35, says otherwise: **beside six
+  decoding streams, 5 pairs of the same greedy request out of 5 differ on
+  production** (1162/1181, 1181/1236, 1221/1293, 1213/1199, 1288/1177
+  bytes); alone, 6 pairs out of 6 before and after are the same 1288
+  bytes. The stack has this property on the old base; it was not measured
+  under load before today.
+- **The trial's "greedy x2 is not byte-identical on the candidate" is not
+  a shown regression.** In the trial's arm the standard battery ran twice
+  on one and the same kept candidate: at about 06:22:50 it gave 1188
+  against 1136 bytes (the first run, the arm's sixth minute), and at
+  06:44:58 it gave 1136 against 1136. On two more boots today the lone
+  answer was 1136 bytes 28 times out of 28. That one answer of 1188 bytes
+  is not explained. The candidate stays **not switchable** by the other
+  lines (runs/trial49-20261211.txt): the sd_bench N=8 aggregate 5.9 %
+  below on two boots, the likelihood under the floor - and, outside the
+  rule, the tool-call path below.
+- **A finding of the four probes, the same on both trees:** the candidate
+  answers the Hermes tool call right in 49 of 120 cases (41 %; it repeats
+  the earlier city, Rome, 56 times) where production answers 84 of 120
+  (70 %; this boot). In raw completions, with the start of the call
+  supplied, the two are equal (Paris 140-142 of 200 against 135). The loss
+  is in the path through the tools, and it is not the fix's. The base and
+  the gated config are not told apart by it.
+
+Nothing served for 22 min 26 s (window A 08:56:49-09:07:53, window B
+09:10:36-09:21:58). Production was back at 09:21:58 and verified by
+09:31:40: the teacher-forced logprobs of the boot are the baseline arm's
+to the last digit on the four corpora, the four probes and the storm where
+production always has them.
+
+## The question and how it was asked
+
+The trial of offer 50 stopped on three lines; the third was the battery's
+fifth check: the first code task twice at temperature 0, back to back,
+1188 and 1136 bytes on the candidate; the same 1288 bytes twice on the
+baseline arm. Two things had changed against the candidate of 12-10,
+which was byte-identical: the fix (the ring's receive posted at once) and
+the config (retention null). Offer 54 was written to tell them apart.
+
+Two boots through the window machinery of offer 49 (`w49.sh go`,
+`second-boot.sh`, the fixed guard with a grace of 1800 s), each: stop,
+boot the candidate, the probes, restore, the post pass. The knobs of each
+are in the data directory (`knobs/w54.env.a`, `knobs/w54.env.b`).
+
+- `greedy-check.py` (new, 5 + 3 + 3 + 3 pairs): the battery's task from
+  the cached prefix five times; three fresh 4,000-token prompts, each
+  cold then cached; the same three with two different cache salts, so
+  that neither request finds the other's blocks; a short prompt three
+  times. All alone, one request at a time.
+- `greedy-under-load.py` (new): six sampled streams of 3,000 tokens as
+  the load; pairs of the same greedy request beside them, then alone.
+- The four probes (`prod-refs.sh`) on both boots.
+
+## Window A: the fix tree (72d3dddcf9 + the gated yml, image a7969e71)
+
+- 08:56:49 production stopped; the candidate served at 09:00:15, 201 s
+  after its start.
+- `greedy-check.py 5 3`: **14 of 14 identical** - battery 5 of 5, fresh 3
+  of 3, cold-cold 3 of 3, short 3 of 3; the battery's task 1136 bytes.
+- By hand, beside the four probes (09:01-09:04), `batch-then-greedy.py`:
+  eight pairs, **4 differ** - 1158/1152 bytes (at char 969), 1164/1134
+  (1017), 1134/1152 (666), 1194/1162 (546). This output was read on the
+  screen and not saved to a file: the five numbers here are what the
+  session's transcript holds.
+- The four probes (209 s): Hermes through the parser **Rome 56 : Paris
+  49** (+4 Paris without a unit, 4 NO CALL, 3 Paris in fahrenheit, 2 Rome
+  in celsius, 1 without a city); raw 142 Paris / 34 without a name / 16
+  Rome / 8 other; retention 13,824 / 15,552 / 32,832 / 20,736 cached;
+  interleave 46,656.
+- The under-load test was started at 09:04:09, too late for the window:
+  the restore cut it ("Remote end closed connection without response").
+  No reading under a sustained load from this window.
+- 09:07:53 production back (HTTP 200); the window 11 min 4 s. The PLE
+  table read 99.1 % at 09:08:13 and the warm pass had nothing to do.
+
+The driver rewrites its log and its status file for every run: the lines
+of window A are gone with window B's start. Its readings are in its two
+probe outputs and here.
+
+## Window B: the tree without the fix (9ce787768d, the same yml and image)
+
+- 09:10:36 start; production stopped at 09:10:35; the candidate served at
+  09:14:02, 202 s; the boot log: 0 Traceback, 0 ERROR; KV pool 8,515,558
+  tokens (production 8,518,855).
+- `greedy-check.py 5 3`: **14 of 14 identical**, 1136 bytes - the same
+  lone answer as on the fix tree.
+- `greedy-under-load.py` (the first version, 45 s): **beside the six
+  streams the first pair differs** - 1138 against 1254 bytes, at char 121
+  (the second answer starts its plan of the class another way); alone
+  after the streams, 4 of 4 identical, 1136 bytes. The first version
+  stopped at the first differing pair, so this is one pair, not the ten
+  planned.
+- The four probes (185 s): **the same as window A** - Rome 56 : Paris 49
+  (5 NO CALL, 4 Paris without a unit, 3 Paris in fahrenheit, 1 Rome in
+  celsius, 1 NO CALL at the length, 1 without a city); raw 140 / 26 / 17 /
+  17; retention 13,824 / 15,552 / 32,832 / 20,736; interleave 46,656.
+- 09:18:36 restore; production's container started 09:18:37; **09:21:58
+  HTTP 200**; the fixed guard left at 09:22:13 by itself; 09:22:18 the
+  PLE table 47.68/47.68 GiB (100.0 %). The window 11 min 22 s.
+- 09:22:18-09:31:40 the post pass on production (below).
+
+At 09:17, on these two windows, I told the user that the non-identity
+under load was the new base's property and that production did not have
+it. Production under load had not been measured: the control came next.
+
+## The control on production (09:34:08-09:35:21)
+
+The corrected `greedy-under-load.py` (every pair printed, with the
+streams still running at each of its two requests), on the production of
+the boot of 09:18:37: image f8d35134, 0 restarts, health 200.
+
+| pairs | streams in flight | identical |
+|---|---|---|
+| alone, before the load | none | **2 of 2** (1288 bytes) |
+| under the load, pairs 1-4 | 6 and 6 | **0 of 4** - 1162/1181 (char 193), 1181/1236 (527), 1221/1293 (121), 1213/1199 (527) |
+| under the load, pair 5 | 3 and 2 | **0 of 1** - 1288/1177 (527) |
+| under the load, pairs 6-10 | 1/0, then none | 5 of 5 (1288 bytes) |
+| alone, after the load | none | **4 of 4** (1288 bytes) |
+
+The six streams of 3,000 tokens last about half a minute; the pairs were
+still running when they ended - the lines say so, and only pairs 1-5 are
+a reading under load. **Five of five differ.** The in-flight count is on
+every line of the output (`control/prod54-under-load.out`).
+
+## The reading
+
+1. **The fix.** Cleared. Every test gives the same on the tree without
+   the fix as on the tree with it. The withdrawal of 07:05 is lifted; the
+   preflight lesson that carries the fix onto every next base stands
+   again (runs/offer49-20261211.txt).
+2. **The stack under load.** A request at temperature 0 is reproducible
+   when it decodes alone and is not reproducible when other requests
+   decode beside it - on production, on the old base, today. The rule's
+   line asks an idle server, so it never saw this. The differences begin
+   early (char 121-527 of answers of 1,100-1,300 bytes) and are choices
+   between equally good continuations ("a doubly-linked list" against "a
+   manual doubly-linked list"), which is what a last-digit change in the
+   logits does at a near tie.
+3. **The trial's lone pair.** The scheduler's log of the kept candidate
+   (every 10 s) shows one request running at 03:22:48Z, the ab_batt
+   battery's last section over at 03:22:06Z, and no request of ours
+   beside the pair that I can find; the log's resolution is 10 s. What
+   else could put the first answer on another path is open: the number of
+   rows in a step (1 + the accepted draft tokens) depends on the drafts,
+   and the drafts of the n-gram lookup depend on what was decoded before
+   - the first run came after the ab_batt battery's 291 s, the second
+   after other work. A hypothesis, not a reading: offer 55.
+4. **The rule.** "Greedy x2, alone" stays a line; the candidate passed it
+   on its second battery and 28 times since, and failed it once. Under
+   load it is a reading, the same on both stacks, until offer 55 says
+   what carries it.
+
+## What the four probes say
+
+| probe | production (09:23-09:25) | fix tree (A) | tree without the fix (B) |
+|---|---|---|---|
+| Hermes through the parser, 120 | Paris 84 : Rome 36 - **70 %** right | Rome 56 : Paris 49 - **41 %** | Rome 56 : Paris 49 - **41 %** |
+| Hermes raw, 200 samples | Paris 135, Rome 32, no name 24 | 142, 16, 34 | 140, 17, 26 |
+| retention, cached of five branches | 17,280 / 0 / 17,280 / 17,280 | 13,824 / 15,552 / 32,832 / 20,736 | the same four |
+| interleave, a 48k turn after others | 46,656 cached | 46,656 | 46,656 |
+
+The raw probe supplies the start of the call in the prompt; the parser
+probe lets the model write the whole call through the chat template with
+the tools. Equal in the first, 29 points apart in the second: the
+candidate loses the city when it has to build the call itself. The probe
+samples at the server's default temperature without seeds, so the same
+two counts (56 and 49) on two boots are a coincidence of sampling (the
+spread of such a count is about 5); the raw probe, 200 samples, moved
+between the boots the way sampling does. Not the fix's; the base and the
+gated config are not separated (the old base cannot run the gated yml).
+A regression outside the rule's lines; worth a line of its own (offer
+47).
+
+## Two leads, closed by reading the code
+
+- The head commit of the new base (a7969e711d, #73057) turns on a CuTe-DSL
+  skinny GEMM for SM80 with a plan per M - batch-dependent by design, and
+  the first candidate for the mechanism. It does not run on our model:
+  the SM80 table holds the shapes of Qwen4-35B-A3B only (K = 2048), our
+  unquantized layers are K = 2560 (`mlp.gate` 512x2560, `shared_expert`
+  640x2560 and 2560x640, `linear_attn.in_proj_qkv` 10240x2560,
+  `out_proj` 2560x6144, the PLE and MTP projections the same way), so
+  `plans.get((N, K))` is None for every layer and nothing is replaced.
+  The old base has no SM80 table at all. Not the cause.
+- The Marlin MoE kernel is order-dependent upstream (#52525); the fork's
+  canonical order of 11-30 covers it. `marlin_moe.py` is byte-identical in
+  production's tree and the candidate's; the switch
+  `VLLM_MARLIN_MOE_CANONICAL_ORDER=1` is set by the launcher (the serving
+  container has it); the candidate compiled `_canonical_order_kernel` at
+  its first use in the trial. The order is canonical on the candidate too.
+  The same kernel can still choose its tiles by M - the probe of offer 55
+  will tell.
+
+## Production after the windows (09:22:18-09:31:40, serving meanwhile)
+
+- The stack: image vllm-jump-test:f8d35134, the container of 09:18:37,
+  0 restarts; the yml mounted `jump-1m-fp8-ssmbf16-mtp4-ngram.yml`, sha16
+  11f6a319fd5d738a; boot log 0 Traceback, 0 ERROR; KV pool 8,518,855;
+  PLE 47.68/47.68 GiB (100.0 %); health 200 before and after.
+- The teacher-forced logprobs of this boot against the baseline arm's:
+  code1 and code2 14 bands each, prose 2, ru 1 - every band's mean
+  difference, |d| mean, |d| p99 and top-1 flips are 0.0000 and 0.0 %.
+- The four probes: the table above.
+- The lanes (`production-after/lanes`), aggregate tok/s and ms a step:
+
+| lane | N=1 | N=8 | ms a step against the pass of 12-10 22:58 |
+|---|---|---|---|
+| code | 243.2 / 17.3 | 1041.4 / 34.2 | -1.1 % at 1, -1.0 % at 2, +17.9 % at 3, +15.1 % at 4, -9.6 % at 6, -3.1 % at 8 |
+| prose | 181.7 / 17.4 | 907.4 / 28.7 | 0.0 %, +3.5 % at 6, +0.3 % at 8 |
+| structured | 282.4 / 17.7 | 1633.1 / 24.4 | +0.6 %, -2.7 % at 6, +0.8 % at 8 |
+
+  N=3 and N=4 are two waves inside one pass each, and the pass's own
+  spread is wide there (22.3-27.6 ms at N=3, 32.9-42.7 ms at N=6); the
+  six other code points are inside ±3 %. Read as: production's lanes
+  where they were, two single-wave readings aside.
+- The storm K=6 on a cold 139,242-token prompt: 15.73 s to the first
+  token, inside production's own eight passes of the night (14.9-16.69).
+- The control of 09:34 touched nothing: health 200 after it.
+
+## What went wrong (mine)
+
+1. **A conclusion before its control.** Window B's one differing pair
+   under load was read as "the new base", and said so at 09:17; the
+   control on production - the other half of the comparison - ran at
+   09:34 and overturned it. The report of 09:36 withdrew it; this record
+   is the corrected one.
+2. **The under-load test was started too late on window A** (09:04:09,
+   with the probes still running and the restore at 09:07:53): cut, no
+   reading. It was not one of the window's probes: it did not exist when
+   the window was planned; it was written after window A's by-hand pairs
+   came out differing.
+3. **The first version of `greedy-under-load.py` stopped at the first
+   differing pair.** On window B that is one pair where ten were planned.
+   Corrected after the window (every pair printed, the streams in flight
+   on the line, a pair that cannot be asked counted apart, exit 2 when
+   nothing answers); `tests/greedy-under-load-mock-test.sh` - 29 checks on
+   a stand-in server and a stand-in for the battery's module, red on the
+   version with the old break. The candidate has not been measured with
+   the corrected script: that is one more boot, by a word.
+4. **A by-hand output not saved** (window A's eight pairs): the numbers
+   in this record are from the session's transcript.
+5. **The window's log and status are rewritten by each run** - window A's
+   lines are gone. The readings are in the probe outputs, which are kept
+   per run.
+
+## Lessons
+
+- **49. A reading under load has two halves: the candidate's and the
+  control's on production under the same load.** The control goes first
+  when it costs no downtime - it ran on production at any time today.
+- **50. "The stack has not had X since …" is a statement about the tests
+  that were run,** here: alone. Before a property is called a
+  regression, the same test goes to production.
+- **51. A test prints every pair, not the first failure.** A rate is the
+  reading; the first failure is an anecdote. A `break` after a failing
+  pair cost window B nine pairs.
+- **52. A by-hand run writes its output to a file** (`> file.out`), as a
+  window's probe does.
+- **53. A battery that runs twice in one arm is a second reading:** read
+  both before a line is called a failure. The trial record read the first
+  run only.
+
+## State (09:45 MSK)
+
+main f8d35134 + fork a2184930ac, A1, yml sha16 11f6a319fd5d738a, the
+container of the boot of 09:18:37, health 200, 0 restarts, PLE 100 %,
+verified as above; the rollback unchanged (`a1-rollout.sh rollback` +
+`a1-go.sh`). Nothing of the windows runs; the guard left by itself at
+09:22:13. Nothing served today for 46 min 48 s in all: the trial 24 min
+22 s, window A 11 min 4 s, window B 11 min 22 s.
+- The backstop of the trial left at 08:15:17 with "nothing to do".
+- On the rig, beside the candidate's pieces the trial record lists: the
+  corrected `w46/greedy-under-load.py` (7b9ba148af35e814; the first
+  version beside it as `…first-version-20261211`), `w46/greedy-check.py`,
+  `w46/batch-then-greedy.py`, `w46/prod54-control.sh`, the outputs under
+  `w46/` and the trial's directory. `w46/w49.env` holds window B's knobs
+  (= `w54.env.b`); the one from before is `w49.env.before-w54`.
+- In the repo: `runs/pyspy-window-20261211/greedy-check.py`,
+  `greedy-under-load.py`, `w49.sh` with the knob POST49 (a command put in
+  place of the full post pass: window A used it to skip the pass after a
+  window that was to be followed by another),
+  `tests/greedy-under-load-mock-test.sh`; the data in
+  `runs/offer54-20261211/`.
+- Offers: 54 closed. Open from here: 55 below; 53, 51, 47, 52, 48 as
+  they were (47 with two more lines to weigh).
+
+## Offers open from here
+
+- **55. A greedy answer depends on who decodes beside it - on production
+  too.** Measured today, never before. What carries it is not known: the
+  candidates are the kernels that choose tiles or a split by the number of
+  rows in a step (the Marlin MoE kernel even in the canonical order, the
+  QSA and the linear-attention decode kernels, the hyper-connection ops)
+  and the number of rows itself, which depends on the drafts accepted and
+  so on the n-gram lookup's history. First step, with no downtime: one
+  decode layer's ops in a side container on the production image (the
+  recipe of 12-03), the same row alone and inside a batch of thirty,
+  compared bit for bit, op by op - the first op that differs is the
+  carrier. Then the choice: fix that kernel, accept it (temperature 0 is
+  reproducible on an idle server only), or measure what a batch-invariant
+  mode would cost in one window (`VLLM_BATCH_INVARIANT=1` on the
+  candidate, about 13 min). The side container on the rig is by a word.
+- **47. The rule's new lines** - and after today two more to weigh: the
+  Hermes right-call rate (the candidate 41 % against 70 %, the same on
+  two trees), and the reading "greedy under load" beside the line "greedy
+  alone" until offer 55 is read. The bands are the user's call.
+- **51. What is left at eight** (the sd_bench N=8 aggregate 5.9 % below
+  on two candidate boots; the likelihood under the floor).
+- **53. The host's kernel 7.0.14-33-z2p is not bootable by its own gate**
+  (the automatic pass of 04:35 will build it again tomorrow).
+- **52. Upstream, a text to write** (the deferral of the sampled-token
+  receive assumes no stage syncs its stream inside a step).
+- **48. The 12:30 tick** (the upstream watch automation).
+- A small one, by the same word as 55's window: the candidate with the
+  corrected `greedy-under-load.py` (ten pairs, the rate beside the five
+  of production) - one boot, 11 minutes.
+
+## The data
+
+`runs/offer54-20261211/`: `window-a/` (the two probe outputs, the four
+probes, the cut under-load run, the PLE warm line), `window-b/` (the
+status, the log, the guard's log, the three probe outputs, the four
+probes, the warm line), `control/` (the output and the runner),
+`production-after/` (the post pass's log of this window, the four
+probes, the four compare files, the twelve lanes and their log, the
+draw), `knobs/` (the two env files), `as-they-ran/` (the first version of
+the under-load script, `batch-then-greedy.py`),
+`trial-arm-first-battery.txt` (the first run's lines out of the arm's
+log; the needle's two lines left out), `trial-arm-second-battery/`
+(the standard battery as the arm's deep step ran it at 06:44:58).
