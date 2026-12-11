@@ -5,12 +5,13 @@
 # the server's counters) inside the guard's grace, then leave - the guard
 # restores production. It stops nothing and restores nothing.
 #
-# Order by the word: guard.sh, then trial49.sh, then this one (all detached,
-# scripts/ct.sh launch). It reads only the trial's status lines that are
-# NEWER THAN THE GUARD'S START (the guard's ON file): the status file keeps
-# the last trial's last line until the new trial writes, and yesterday's
-# "trial over" must not end today's watcher. The guard must be running when
-# this starts; the trial's driver is given START_GRACE seconds to appear.
+# Order by the word: guard49.sh, then trial49.sh, then this one (all
+# detached, scripts/ct.sh launch). It reads only the trial's status marks
+# that are NEWER THAN THE GUARD'S START (the guard's ON file): the status
+# file keeps the last trial's last line until the new trial writes, and
+# yesterday's "trial over" must not end today's watcher; and every mark is
+# read after its UTC stamp. The fixed guard must be running when this
+# starts; the trial's driver is given START_GRACE seconds to appear.
 # Knobs for a mock test (tests/trial49-kept-mock-test.sh): RUN, D, J, W,
 # DRAW, OUT, POLL, GONE_WAIT, START_GRACE, DRIVER_WAIT, IMG_CMD, DRIVER_CMD,
 # HEALTHY_CMD, GUARD_CMD, REF.
@@ -26,7 +27,7 @@ START_GRACE=${START_GRACE:-120}   # the driver may take this long to appear afte
 DRIVER_WAIT=${DRIVER_WAIT:-120}   # after KEPT: this long for the driver to write its last lines
 IMG_CMD=${IMG_CMD:-docker inspect -f '{{.Config.Image}}' qwen-intel 2>/dev/null}
 DRIVER_CMD=${DRIVER_CMD:-pgrep -f "$D/bin/[b]ase-trial.sh"}
-GUARD_CMD=${GUARD_CMD:-pgrep -f "$D/[g]uard.sh"}
+GUARD_CMD=${GUARD_CMD:-pgrep -f "$D/bin2/[t]rial-guard.sh"}   # the fixed guard (guard49.sh starts it)
 REF=${REF:-$D/guard.on}           # touched when the guard of THIS trial started
 LOG=$D/trial49-kept.log
 say() { echo "$(date -u +%FT%TZ) $*" | tee -a "$LOG"; }
@@ -37,10 +38,16 @@ healthy() {
   else [ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/health)" = 200 ]; fi
 }
 driver_alive() { ( eval "$DRIVER_CMD" ) > /dev/null 2>&1; }
-( eval "$GUARD_CMD" ) > /dev/null 2>&1 || { say "the trial's guard is not running: start guard.sh, then trial49.sh, then this watcher"; exit 0; }
+( eval "$GUARD_CMD" ) > /dev/null 2>&1 || { say "the trial's guard is not running: start guard49.sh, then trial49.sh, then this watcher"; exit 0; }
 [ -f "$REF" ] || { say "no guard file $REF: the watcher's own start is the reference"; REF=$LOG.start; : > "$REF"; }
-last() {  # the trial's last line if it is newer than the guard's start, else nothing
-  if [ "$J/trial.status" -nt "$REF" ] 2>/dev/null; then tail -n 1 "$J/trial.status" 2>/dev/null; fi
+last() {  # the trial's last mark, if it is newer than the guard's start, else nothing.
+  # The driver writes "<UTC stamp> KEPT ..." - the mark is read after the
+  # stamp. (2026-12-11: this matched the bare word at the start of the line,
+  # the mark was never seen, and a kept candidate was left without its
+  # draws - runs/trial49-20261211.txt)
+  if [ "$J/trial.status" -nt "$REF" ] 2>/dev/null; then
+    tail -n 1 "$J/trial.status" 2>/dev/null | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z //'
+  fi
 }
 say "waiting for the trial's KEPT in $J/trial.status (lines newer than $REF)"
 t0=$(date +%s)

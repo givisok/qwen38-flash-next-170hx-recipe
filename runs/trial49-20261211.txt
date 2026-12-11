@@ -1,0 +1,525 @@
+# The full trial on the fix tree (offer 50): a7969e711d + #69899 + the fork
+# with the hand-off fix, the gated config - NOT SWITCHABLE; production stays
+# on main f8d35134
+
+**Answer.** The trial ran on 2026-12-11 from 05:53:52 to 06:58:43 MSK and the
+candidate is **not switchable - by the rule and by the word** («Если новая
+база даёт улучшения то можно переключить. Но это по тестам надо смотреть,
+чтоб не было регрессии»). The improvements are real and the hand-off loss of
+the parallel agent turns is gone as measured there (-19 % to -5.3 %); but
+three things are regressions, and each alone stops the switch:
+
+- **the N=8 aggregate of sd_bench is 5.9 % below production's** (1180.5 ->
+  1110.9 tok/s, the mean of the three lanes) - the same number as on 12-10
+  without the fix (1112.1), on another boot with other lanes carrying it;
+  the parallel agent turns at N=8 are 5.3 % below as well (12492 -> 11825);
+- **the likelihood of code and prose is under the floor** with the gated
+  config (retention null), read with the rule's own tool: code -0.01194 and
+  prose -0.01272 nat/token against -0.010 (on 12-10, with the wrong config,
+  -0.01099 and -0.01051); Russian -0.00261 holds;
+- **greedy x2 is not byte-identical on the candidate** (1188 against 1136
+  bytes; True on the baseline arm of the same battery, and on the candidate
+  of 12-10). Not explained: the fix, or the base with the retention null -
+  offer 54.
+
+The storm beside six decoders is no evidence either way: the candidate took
+15.81 s on this boot, and production itself took 16.69 s on its next boot -
+inside its own spread, which is wider than the night's seven passes said.
+The four probes were not taken on the kept candidate (below). Production
+came back at 06:57:42 and is itself: the logprobs of the boot bit-identical
+to the baseline arm's on all four corpora, greedy x2 byte-identical three
+times over, the four probes and the twelve lane points where the night left
+them. Nothing served for 24 min 22 s; the candidate served in production's
+place for 37 min 53 s.
+
+**The fix's standing is withdrawn until offer 54 is read.** The record of
+offer 49 says the fix is carried onto every next base; it is not to be
+carried anywhere before greedy x2 on the fixed tree is explained.
+
+## The word, the clock, the host
+
+The word for the trial came at about 03:25 MSK, in reply to the one question
+of the offer-49 report (the defaults proposed there: the baseline arm of
+12-10, KEEP_NEW on): «Делай все что надо. Чтоб к 9 утра был готовый для
+работы сервер». The session reached it at 05:40 MSK, two hours and a quarter
+later; the trial started at 05:53:52. The word for the switch came at about
+06:00 MSK, with the trial already running: the quote above.
+
+Two things were read before anything was started.
+
+**The host's automatic update had run its morning pass.** 04:19:53: nothing
+staged for a reboot. 04:35-05:09 (rc=1): 11 packages upgraded (the samba
+libraries), the kernel 7.0.14-33-z2p-pve built in 31 minutes (nice 15; 13 h
+40 min of CPU time, a 45.8 GB memory peak) and installed, then the pre-reboot
+gate FAILED for it: "in the 7.0.14-32-z2p-pve initrd but not in
+7.0.14-33-z2p-pve: sata_inic162x.ko". The safety net left GRUB's default on
+the running 7.0.14-32-z2p-pve: "reboot staged: nothing", the marker absent.
+So the trial ran inside the 04:00-08:00 window with nothing staged: no
+reboot could come before tomorrow's timers (04:19 and 04:32). Production
+had come through the build with health 200 and 0 restarts, and the kernel
+log has no OOM line. The build ran beside it for half an hour; whether it
+cost production anything in that half hour was not measured (the last lane
+pass before it is the night's, after window 4). This is offer 53 below.
+
+**The evening's trial, by its phases, is 65 minutes from the stop to
+production serving** (GPU tests 17.5, the boot 6.2, the arm 33, the restore
+3.6) plus the kept window. From 05:53 that put production back near 07:10
+and left an hour and a half before the word's deadline.
+
+## The backstop
+
+The guard brings production back whatever happens to this session - when it
+can read the trial's marks (below, it could not). Its one gap by design: a
+driver hung in a wait of its own is waited for without end. The word sets a
+deadline, so a fourth script was written: `trial49-deadline.sh`
+(`runs/offer49-20261211/`, sha16 ede56da0d835e683). At 08:15 MSK production
+must serve - health 200 with the image vllm-jump-test:f8d35134. When it
+does, the script leaves. When it does not, (1) the trial's driver is ended
+(TERM only: its switch child runs on to its final line), (2) the guard gets
+600 s to bring production back its own way, (3) when production still does
+not serve and no switch runs, the guard's own restore runs here
+(`switch-to.sh run-qwen38fn-jump.sh runs/nd/dts/run-qwen38fn-jump.a1-back.sh`;
+the switch has the lock, so a second switch beside a running one does not
+start). It stops nothing and switches nothing while production serves.
+
+`tests/trial49-deadline-mock-test.sh`: 31 checks on the workstation and 31
+on the rig. The rig's run caught what the mock could not: the default
+deadline was computed with `date -d '2026-12-11 08:15:00 Europe/Moscow'`,
+and the CT's date takes no zone inside the string - "invalid date", an
+empty deadline, and the wait loop's test fails on an empty number, so the
+script would have looked at production at once, found it serving, and left:
+disarmed, silently. Now the zone is before `-d` (`TZ=Europe/Moscow date -d
+'2026-12-11 08:15:00' +%s`), a deadline that is not a number ends the script
+with rc 2 and nothing done, and the test checks the default against the
+epoch of 05:15 UTC. (A deadline passed empty cannot reach the script: bash
+takes the default for an empty variable.)
+
+## The criteria, written before the numbers
+
+Written at 06:11 MSK, before the arm's first number was read. Two
+conditions, read together.
+
+**The rule's six lines** (as applied on 12-10) must all hold on this trial's
+compare against nextbase-20261210T173029Z:
+
+1. Suites: every file of the fork passes on the fix tree; a log may fail
+   only where the stock tree fails the same way (the qsa-ref file: 26 on
+   both, with the tie-fix on and off).
+2. Boot: HTTP 200; 0 Traceback and 0 ERROR in the boot log; the KV pool
+   within 5 % of production's.
+3. Deterministic gates: the needle 18/18 with the baseline's codes; the tool
+   calls byte-identical; the deep check's gates; the recall probe with no
+   hallucinated code; FIRST/LAST 6/6 on both paths. No sampled gate turns
+   from pass to fail.
+4. Likelihood: code, prose and Russian each not under -0.010 nat/token
+   (corpusd.py on the two .bin files of a corpus); the top-1 of a corpus not
+   more than 0.5 points down.
+5. Speed: solo decode (sd_bench N=1, three lanes) not slower; cold prefill
+   within +-0.5 %; the median TTFT of a turn holds; the battery's acceptance
+   not lower; the N=8 aggregate (the mean of the three lanes' tok/s) not
+   below the baseline's.
+
+**Improvement:** at least one material line better than the baseline's - the
+draft acceptance, the tokens emitted a step, solo decode, the N=8 aggregate,
+the storms.
+
+**No regression:** the six lines hold, and nothing outside the rule moves
+against production: the four probes of the kept boot beside production's own
+readings of the night (the Hermes probe through the parser 84-86 Paris of 120
+against 34-36 Rome; Hermes raw 124-126 Paris of 200 against 41-49 Rome; the
+retention branch 17,280 / 0 / 17,280 x 3 with the control 39,984; interleave
+46,656 cached every time), and the storms of the kept boot beside
+production's seven passes (K=6: 14.9-15.8 s; K=8: 15.0-15.6 s). A line
+outside its band is a regression: no switch, whatever the others say - the
+user overrules or not.
+
+**Had it been a switch:** the stock launcher with its four knobs, as the
+trial ran the candidate - `scripts/run-qwen38fn-jump.a796.sh` (sha16
+7a9d9e3dc8812ebb; `PREFLIGHT_ONLY=1` on the rig at 06:08:35 MSK: "PREFLIGHT
+ok: ... = vllm-jump-test:a7969e71 + /root/src/vllm-jump/fix49-post-at-once
+(72d3dddcf9, jump/fix49-pp-recv-post-at-once), overlay 34 files"), by
+`switch-to.sh runs/jump-next/scripts/run-qwen38fn-jump.a796.sh
+run-qwen38fn-jump.sh`: the stock launcher's own defaults are the fallback.
+Not used. `switch-post.sh` (the usual set on a switched production, 17
+checks) was written and mocked for that case as well; not used.
+
+## The GPU suites, read before the arm (06:14-06:17 MSK)
+
+17 min 37 s, 15 logs, the same picture as on 12-10. Every file of the fork
+passes on the fix tree: draft-head 9, pp-hop 11, ple 156, worker-utils 78,
+conv1d 328, hc-ops 93, hc-small-m-sm80 27, qsa-tiefix 7, marlin-order 54.
+Five logs fail, on the stock tree as on the fork's: qsa-ref with the tie-fix
+on (26 failed, 77 passed), with it off (the same), stock-qsa-ref (the
+same), stock-qsa-prepare (13), stock-topk-topp (7). The 26 were read this
+morning, not just counted:
+
+- 23 are the fp8 variants of the indexer's tests (decode selection, prefill
+  selection, sparse paged attention). They call the indexer's Triton kernels
+  with e4m3 directly, and the kernel cannot be built on this architecture
+  ("type fp8e4nv not supported in this architecture"). The model's own code
+  says the same and refuses the mode at start: "indexer_kv_dtype='fp8'
+  requires SM89+ for the Qwen4Exp QSA indexer" (`nvidia/qsa_indexer.py`,
+  unchanged between the two bases). This rig runs the indexer in bf16: a
+  mode the code forbids here is not a serving path.
+- one is an engine test whose core died on a lazy import
+  (`vllm.vllm_flash_attn.layers.rotary`): the file is build-generated - it
+  is in the image, not in a source tree - and the test container runs the
+  tree's package. The same line is on the old base.
+
+## The trial, as it ran
+
+- 05:53:37 the guard on - the wrong one, see below; 05:53:52 the trial
+  started (driver pid 356804: "deadline 300 min, boot timeout 1500s,
+  keep_new=1").
+- 05:53:52-05:55:26 phase 0 beside the serving stack: the config gate rc=0,
+  the model gate rc=0, on the candidate's image, tree and the very yml
+  (sha16 c7b6ac968cb98213). The baseline arm skipped (reused).
+- 05:55:27 the serving stack stopped; 05:55:32-06:13:09 the GPU tests;
+- 06:13:09 the candidate launched; **06:16:31 `NEW healthy in 202 s`**; the
+  boot log: 0 Traceback, 0 ERROR, 6 "Unknown vLLM environment variable" (the
+  fork's knobs, on both bases), **GPU KV cache size 8,515,558 tokens**
+  (production 8,518,855: -0.04 %). Seven Triton kernels were compiled at
+  their first use, 06:17:19-06:19:20 MSK, inside the arm's first minutes
+  (`_canonical_order_kernel`, `_fill_num_accepted_kernel`,
+  `_compress_qsa_groups_kernel`, `store_cache_checkpoints_kernel`,
+  `_post_update_kernel`, `_ple_conv_kernel`, `_ple_conv_writeback_kernel`).
+  (The record of 12-10 says "no JIT compilation during inference" of that
+  boot: it was read at the health mark, before any inference.)
+- 06:16:31-06:49:32 the arm trial-new-20261211T025352Z: 33 min 1 s, every
+  step rc=0; the PLE table 100 %.
+- 06:49:35 `KEPT candidate serving (KEEP_NEW=1)`. From here nothing went as
+  written - the next section.
+- 06:52:35-06:53:54 the storm draws by hand (`trial49-hand.sh`).
+- 06:53:57 `restore49.sh`, by hand: the guard off, production back through
+  switch-to.sh; 06:54:24 the candidate stopped; **06:57:42 HTTP 200 after
+  198 s**; 06:58:43 `WARM rc=0 resident=47.68/47.68GiB (100.0%)`, **`SWITCHED
+  to run-qwen38fn-jump.sh in 261 s`**.
+- 07:00:17 the post pass on production (`w49-post.sh`).
+
+## What went wrong around the kept window
+
+Three of mine, found and handled inside five minutes, one of them too late
+to repair.
+
+1. **The wrong guard.** `trial49.sh` asks for "the guard" by the path
+   `$D/guard.sh` - and that file is the FIRST version of 2026-12-10, which
+   matches the bare word of a mark (`KEPT*` at the start of the line). The
+   driver writes a UTC stamp before every mark. The fixed guard, the one the
+   evening's retry ran, is `bin2/trial-guard.sh` (4c1682a87b01f5ae), started
+   with its environment by `retry-start.sh`. This morning the first version
+   ran; it never saw the KEPT of 06:49:35, and it would never have restored
+   production. Seen at 06:50-06:51, when guard.log was still empty 90 s
+   after KEPT.
+2. **`trial49-kept.sh` has the same defect.** Written at 03:00 last night
+   with a mock that feeds the status file by hand, without the stamp: the
+   lesson of 12-10 ("a mock is fed the real file's format"), repeated by the
+   one who wrote it. At 06:50:17 the watcher left: "the trial's driver is
+   gone and the candidate is not kept: 2026-12-11T03:49:35Z KEPT candidate
+   serving" - the mark in its own message. No draws. (`trial49-probes.sh`,
+   which reads the watcher's log, matches after the stamp; its wait of 2400 s
+   ran out at 06:46:41, three minutes before KEPT.)
+3. **The hand script made no output directory for the four probes.**
+   prod-refs.sh refuses a missing directory and ended rc=1 at once; the
+   script took that for an answer, wrote its done mark, and the restore
+   started. So the Hermes probes - the readings the switch's "no regression"
+   needed on the gated config - were not taken, and the candidate was
+   stopped at 06:54:24.
+
+The old guard was taken off by hand (its file removed; "the guard of this
+trial" was none), and production was brought back by `restore49.sh` through
+switch-to.sh with the guard's own command. That script and `trial49-hand.sh`
+went out with `bash -n` only - no mock before the run, said here, not
+hidden: one-off scripts by hand under a deadline, with the 08:15 backstop
+behind them. They are in the data directory as they ran.
+
+## What was measured
+
+Baseline nextbase-20261210T173029Z (production, 2026-12-10 17:30) ->
+candidate trial-new-20261211T025352Z. Both stacks reproduced themselves
+bit-identically (the noise pairs 0.0000 everywhere).
+
+### Speed
+
+| measurement | baseline | candidate | movement |
+|---|---|---|---|
+| sd_bench N=1, code / prose / structured | 245.3 / 184.2 / 287.2 | 252.4 / 192.5 / 291.9 | +2.9 / +4.5 / +1.6 % |
+| sd_bench N=4, the three lanes | 541.6 / 468.8 / 932.9 | 698.9 / 457.9 / 721.9 | mean 647.8 -> 626.2, -3.3 % |
+| sd_bench N=8, the three lanes | 1046.5 / 841.8 / 1653.2 | 990.4 / 962.2 / 1380.0 | -5.4 / +14.3 / -16.5 % |
+| **sd_bench N=8, the mean of the lanes** | 1180.5 | 1110.9 | **-5.9 %** |
+| sd_bench N=8, per-request median | 159.8 / 109.9 / 221.6 | 157.7 / 127.1 / 181.4 | |
+| the battery, decode only: py / rust / edit / sql | 172.8 / 224.3 / 230.6 / 366.8 | 208.2 / 233.0 / 223.1 / 365.4 | +20.4 / +3.9 / -3.2 / -0.4 % |
+| the battery's acceptance at T=0, solo | 64.6 % | 71.0 % | **+6.4 points** |
+| emitted tokens a step, solo | 3.59 | 3.84 | +7.0 % |
+| the battery's N=6 aggregate (6 code tasks of 400 tokens) | 667 | 682 | +2.2 % (wall 3.6 -> 3.5 s) |
+| the battery's acceptance, N=6 / emitted a step | 65.3 % / 3.61 | 66.2 % / 3.65 | +0.9 points |
+| parallel agent turns, N=4: aggregate | 9951 | 9966 | +0.1 % |
+| parallel agent turns, N=4: all-served TTFT | 2.308 s | 2.320 s | +0.5 % |
+| parallel agent turns, N=8: aggregate | 12492 | 11825 | **-5.3 %** (on 12-10: -19.0 %) |
+| parallel agent turns, N=8: all-served TTFT | 3.767 s | 3.901 s | +3.6 % |
+| grown-tail TTFT on a cached prefix, tails of 652 to 25,612 tokens | | | -1.7 % to -6.7 % (faster); the intercept 0.551 -> 0.516 s |
+| cold prefill, 8k / 32k / 120k / 256k | | | -0.7 / +0.1 / -0.4 / -0.8 % |
+| contention: a 500-token decode beside a 200k prefill | 22.67 s | 22.48 s | the decode's longest gap 0.334 -> 0.267 s |
+| contention: the 200k prefill's TTFT | 20.36 s | 20.35 s | |
+| the median TTFT of a turn, turns 2-6 | 0.516 s | 0.501 s | -3 % |
+| the needle's cold TTFT at 1M | 58.3 s | 58.6 s | |
+| the deep check by depth: tokens a draft, 64k / 262k / 1.04M | 2.05 / 1.78 / 1.86 | 2.13 / 1.67 / 1.78 | |
+
+The sd_bench, battery and parallel-turn rows are tok/s (at N=1,
+per request); the rest are seconds. One run of sd_bench at N=4 or N=8 is
+worth little by the lane - the lanes swap between boots (prose 727 on
+12-10, 962 today; structured 1593 and 1380) - and the mean of the three
+has now read 1112 and 1111 on two candidate boots against production's
+1180: that is the reading.
+
+### Quality by likelihood
+
+corpusd.py on the two .bin files of a corpus (the rule's tool):
+
+| corpus | positions | signed mean d | top-1, baseline -> candidate | top-1 flips |
+|---|---|---|---|---|
+| code | 673,265 | **-0.01194 nat/token** | 87.98 % -> 87.55 % (-0.42 points) | 2.74 % |
+| prose | 68,092 | **-0.01272 nat/token** | 57.80 % -> 57.76 % (-0.04 points) | 9.28 % |
+| Russian | 16,306 | -0.00261 nat/token | 64.36 % -> 64.20 % (-0.16 points) | 6.83 % |
+
+- Code: the whole -8,037 nats; 287,032 positions moved up (mean +0.0691),
+  380,844 down (mean -0.0732). Not uniform: the bands of 50,000 from
+  50,000 to 150,000 lose -0.0620 and -0.0721 nat/token (top-1 85.9 -> 83.7
+  and 89.6 -> 87.1); the rest is within -0.0085 and +0.0012. The same two
+  bands as on 12-10.
+- Prose: the whole -866 nats; the first band -0.0166, the second -0.0019.
+- ab_run's LOGPROB gate: top-1 flips 3,913 of 29,040 and 1,250 of 7,469 (on
+  12-10: 3,976 and 1,265); the mean logprob of the prompt -2.5668 -> -2.5520
+  and -2.9225 -> -2.9160.
+
+The wrong config of 12-10 was not the cause of the likelihood loss: with
+the gated config the corpus means are -0.0119 and -0.0127 against -0.0110
+and -0.0105 the evening before.
+
+### The deterministic gates and the deep check
+
+- **Needle 1M: 18/18 on both**, the same six codes (ALPHA 969031, BRAVO
+  091797, CHARLIE 815557, DELTA 150011, ECHO 976679, FOXTROT 044416),
+  1,009,152 tokens cached on the second round on both.
+- **Tool calls at T=0**: pass on every form (auto, stream, required), one
+  call, `get_weather` with Paris and celsius, as the baseline's. The Hermes
+  form parsed 6/6 (Paris 5 of 6 against the baseline's 4 of 6) and streamed
+  3/3 (Paris 1 of 3 against 2 of 3) - counts of nine answers, not gates. The
+  no-tools guard holds (0 calls); the chat form holds.
+- **The n-gram copy**: 80 lines found and in order on both (3.979 -> 3.989
+  accepted a draft).
+- **Recall-your-own-reply**: codes 36 found, 0 hallucinated, 0 missed, on
+  the resumed and on the cold path, on both. **FIRST/LAST: resume 6/6 and
+  cold 6/6 on both** (on 12-10 the candidate had 5/6 on the resume path).
+  The same answer from the two paths: codes 6/6 on both, the summaries 1/6
+  and 0/6 (the word overlap 0.626 and 0.630); the exact quotes 10/8/8 of 10
+  and 10/11/11 of 12.
+- No sampled gate of the deep check turned from pass to fail.
+
+### Greedy x2 is not byte-identical on the candidate
+
+The battery's fifth check asks the first code task twice at temperature 0
+for 300 tokens, back to back, on an idle server, both from the cached
+prefix: the baseline arm gives the same 1288 bytes twice; the candidate
+gave 1188 and 1136 bytes. Two identical solo runs that differ is a
+run-to-run nondeterminism in decode, which production has not had since
+2026-11-30 (the canonical token order) - a regression by any reading.
+
+What it is not: prefill is deterministic on the candidate (its own two
+teacher-forced runs of every corpus are bit-identical), and decode is right
+in hundreds of sampled steps (the needle's seven-token codes 18/18, the
+n-gram copy 80 lines in order, the recall quotes exact). The battery keeps
+the two texts' lengths only.
+
+What it may be - two variables changed since the candidate of 12-10, which
+was byte-identical: the fix (the ring's receive posted at once - the
+sampled-token ring is decode's path) and the config (retention null against
+0). **Offer 54** tells them apart.
+
+### The storms of the kept boot (by hand, 06:52-06:53)
+
+A cold 139,242-token prompt beside K decoders, time to first token: K=6
+**15.81 s** (the fixed candidate's three boots: 16.55, 16.18, 15.81;
+production's seven passes: 14.9, 15.1, 15.4, 15.7, 15.7, 15.8, 15.8); K=8
+**15.34 s** (15.48, 15.05 before; production 15.0, 15.6, 15.5). 
+Read at 07:09 against the night's seven passes, this looked like the third
+regression. It is not one. Production's own next draw, on the boot the
+restore made, was **16.69 s** - the slowest of its eight passes (14.9, 15.1,
+15.4, 15.7, 15.7, 15.8, 15.8, 16.69). The storm's time to first token moves
+by 1.8 s from boot to boot on one and the same stack; the candidate's three
+readings (15.81, 16.18, 16.55) are inside that spread. What is left of the
+reading: the candidate's three sit above seven of production's eight (about
+one chance in 25 by rank, on three against eight samples). A reading, not a
+line - and the premise of offer 51 is weaker than it was written.
+
+## The verdict by the rule and by the word
+
+1. **Suites - holds.** Every file of the fork passes on the fix tree; the
+   failing logs are the base's own (the fp8 indexer mode this hardware
+   cannot run, read above).
+2. **Boot - holds.** HTTP 200 in 202 s; 0 Traceback and 0 ERROR; the KV pool
+   -0.04 %.
+3. **Deterministic gates - holds.** The needle 18/18 with the baseline's
+   codes; the tool calls identical; the deep check's gates; FIRST/LAST 6/6
+   on both paths. **Outside the rule: greedy x2 does not hold** (1188 vs
+   1136 bytes against the baseline's 1288 vs 1288).
+4. **Quality by likelihood - fails, more than on 12-10.** Code -0.01194 and
+   prose -0.01272 nat/token against the floor of -0.010; Russian -0.00261
+   holds. The top-1 of a corpus falls 0.42, 0.04 and 0.16 points (within
+   0.5); two bands of 50k in the code corpus fall 2.2 and 2.5 points.
+5. **Speed - fails on the aggregate.** Solo decode holds (+2.9, +4.5, +1.6
+   %); cold prefill holds; the median turn TTFT holds (-3 %); the battery's
+   acceptance holds (+6.4 points solo, +0.9 at N=6); N=6 holds (+2.2 %).
+   **The N=8 aggregate: -5.9 %** (sd_bench) and -5.3 % (the parallel agent
+   turns).
+6. **No sampled gate turned from pass to fail - holds.**
+
+**Improvements, and they are real:** the draft acceptance at T=0 +6.4 points
+solo (64.6 -> 71.0 %) with 7 % more tokens a step; solo decode +1.6 to
++4.5 %; the battery's N=6 +2.2 %; the grown-tail TTFT on a cached prefix
+-2 to -7 % at every tail; the decode beside a 200k prefill with a fifth
+less of its longest gap; the parallel turns at N=8 from -19 % to -5.3 %.
+
+**Regressions, and any one of them is enough under the word:** the N=8
+aggregate -5.9 %; the likelihood of code and prose under the floor; greedy
+x2 not byte-identical. (The storm at six decoders was written down as a
+fourth at first; production's own 16.69 s on the next boot took it back
+out.)
+
+**The candidate is not switched.** Production stays on main f8d35134 + fork
+a2184930ac.
+
+## Production after the trial
+
+- The restore, by `restore49.sh` through switch-to.sh: PREFLIGHT ok
+  (run-qwen38fn-jump.sh = vllm-jump-test:f8d35134 +
+  /root/src/vllm-jump/develop-next, a2184930ac on jump/develop, overlay 31
+  files); the candidate stopped 06:54:24; HTTP 200 after 198 s; `WARM rc=0
+  resident=47.68/47.68GiB (100.0%)`; the container started 06:54:24, 0
+  restarts, policy unless-stopped, 36 binds; GPU KV cache size 8,518,855
+  tokens; **`SWITCHED to run-qwen38fn-jump.sh in 261 s`** at 06:58:43.
+- The post pass (w49-post.sh, 07:00:17-07:09:45): image vllm-jump-test:f8d35134;
+  the yml mounted `jump-1m-fp8-ssmbf16-mtp4-ngram.yml`, sha16
+  11f6a319fd5d738a; the boot log 0 Traceback, 0 ERROR; the PLE table
+  47.68/47.68 GiB (100 %); one container.
+- **The teacher-forced logprobs of the boot** (posttrial-20261211T040316Z-lp)
+  against the baseline arm's: **bit-identical on all four corpora** (code1,
+  code2, prose, Russian).
+- **The four probes:** the retention branch 17,280 / 0 / 17,280 / 17,280
+  tokens cached; **Hermes through the parser 83 - 37** (the night's passes
+  84 - 36, the evening's 86 - 34); interleave 46,656 tokens cached after two
+  other requests of ~50k; **Hermes raw 128 Paris / 40 the previous call /
+  24 without a name / 6 other** (the night 124-125 / 41-42).
+- **The step time against N** (ms a step, the pass's medians): code 17.45,
+  19.8, 26.8-29.9, 27.6, 32.9, 34.1 at N = 1, 2, 3, 4, 6, 8; prose 17.5,
+  29.6, 28.4 at N = 1, 6, 8; structured against the night's last pass +0.6,
+  -3.1 and +19.0 %. Every point is inside the range of the night's seven
+  passes; code 2, code 8 and prose 8 are below it (faster), structured 8 at
+  its top. (Against the night's LAST pass three points read 19-20 % slower -
+  that pass was the night's fastest on those three; the seven passes are the
+  reference, not the last of them.)
+- **Greedy x2 on this boot, the battery's check three times over by hand:
+  byte-identical every time** (1288 bytes, the baseline arm's length).
+- **The storm beside six decoders on this boot: 16.69 s** (above, in the
+  storm section).
+- Re-read at 07:21: the A100's power limit 250 W; docker's DOCKER chain in
+  the nat table; one container, 0 restarts; nothing of the trial alive but
+  the backstop. The data of this trial, as the rig has it, is in
+  `runs/offer49-20261211/trial49-trial/`: the comparison file, the three
+  draws, the two hand scripts and their logs.
+
+## Lessons
+
+- **33. A mock's status file is written the way the driver writes it** - a
+  UTC stamp and a space before every mark - never by hand. The mock of
+  `trial49-kept.sh` passed 44 checks on un-stamped lines, and the script
+  left a kept candidate without its work. Lesson 15 of 12-10 said the same.
+- **34. "The guard" has a name and a sha.** Two guards lived in the trial's
+  directory: the first version and the fixed one in `bin2/`. A launcher that
+  checks "a guard runs" by a path can be given the wrong one. The fixed
+  guard is `scripts/trial-guard.sh` (4c1682a87b01f5ae); a trial's launcher
+  names that sha, not a file name.
+- **35. A wait's default is sized by the phases it waits for, written
+  down.** The probes wrapper waited 2400 s for a mark that the phases before
+  it put 43 minutes away.
+- **36. A script that runs another script's failure as its answer.** The
+  hand script did not make the directory prod-refs.sh refuses without; rc=1
+  at once was taken, the done mark written, the restore started. A step that
+  must not be skipped fails loudly: an rc from a zero-second run is not a
+  reading.
+- **37. "No JIT compilation during inference" read at the health mark is
+  not a reading.** There has been no inference yet.
+- **38. A claim about a fix's standing waits for the first full trial.**
+  "Carried onto every next base" was written after windows that measured
+  speed; the trial's battery held a check the windows did not (greedy x2),
+  and it failed.
+- **39. The zone goes before `-d`,** for the CT's date: `TZ=Europe/Moscow
+  date -d '…'`. A live run that prints the computed value catches what a
+  mock with knobs cannot.
+
+## State (07:25 MSK)
+
+main f8d35134 + fork a2184930ac, A1, yml sha16
+  11f6a319fd5d738a, the container of the boot of 06:54:24, health 200, 0
+  restarts, PLE 100 %, verified as above; the rollback unchanged
+  (`a1-rollout.sh rollback` + `a1-go.sh`).
+- On the rig, nothing of the trial runs but the backstop, which is armed
+  until 08:15 MSK and leaves by itself with "nothing to do" when it finds
+  production serving. The candidate's pieces stay:
+  the image vllm-jump-test:a7969e71, the fix tree
+  /root/src/vllm-jump/fix49-post-at-once at 72d3dddcf9 (clean), the trial
+  tree without the fix at 9ce787768d, the gated config `…-a1-rnull-idx.yml`,
+  the baseline arm nextbase-20261210T173029Z, and the unused deploy launcher
+  `runs/jump-next/scripts/run-qwen38fn-jump.a796.sh`.
+- The kit, corrected after the trial, each piece on the rig as in the repo:
+  `trial49-kept.sh` (sha16 79f4111bb5adbf0a) reads the mark after its stamp
+  and asks for the fixed guard; its mock now writes the status lines the way
+  the driver does (a stamp and a space), and against the script as it ran
+  this morning it fails where the rig failed - red, then 44 ok on the
+  corrected one. `trial49.sh` (d806cf9ae5a0c5b6) asks for the fixed guard by
+  path and sha (`$D/bin2/trial-guard.sh`, 4c1682a87b01f5ae), refuses the
+  first version if it runs, and no longer truncates the guard's log.
+  `guard49.sh` (1998af87c1d29600) starts the fixed guard with its
+  environment; live beside production 07:17:21-07:19:41 MSK: on with its
+  "guard on" line in the log, off by hand. The first version is renamed on
+  the rig: `guard.sh.first-version-20261210`. `trial49-probes.sh`
+  (c6e30a3a4b144b07) waits 10,800 s for the watcher (its 2400 s ran out
+  before KEPT). `trial49-deadline.sh` (ede56da0d835e683) and
+  `switch-post.sh` (403e3e4bd2ed4bf5, the usual set on a switched
+  production) were not needed. `trial49-hand.sh` and `restore49.sh` are in
+  the data directory as they ran.
+- Offers: 50 closed (not switchable). Open from here: 51, 53, 54 below;
+  47, 52 and 48 as they were.
+
+## Offers open from here
+
+- **54. Greedy x2 on the fixed tree - read first, then decide what the fix
+  is:** a window of about 15 minutes on the fix tree with the gated config -
+  the battery's greedy check five times over, the same with a fresh prompt
+  (cold, both runs), and the same three on the tree without the fix
+  (9ce787768d) with the same config: a second boot, 15 minutes more. If the
+  identity holds without the fix and fails with it, the fix corrupts
+  something in decode and is rewritten or dropped; if it fails on both, the
+  cause is the base with the retention null, and the fix stands as it is.
+  Either way the four probes of the kept window are taken on the same boot.
+- **51. What is left at eight, and at six in a storm** (stands, now with
+  the battery's numbers): the sd_bench N=8 aggregate is 5.9 % below on two
+  candidate boots while the lanes pass at production's level - read where
+  the aggregate loses it (the wall against the tokens: stragglers, the
+  ramp-up, the per-request spread), and the storm's 0.5 s at six decoders.
+- **53. The host's kernel 7.0.14-33-z2p is not bootable by its own gate:**
+  the automatic pass of 2026-12-11 built and installed it (31 minutes, a
+  45.8 GB memory peak beside production) and the pre-reboot gate failed:
+  `sata_inic162x.ko` is in the running kernel's initrd and not in the new
+  one. GRUB stayed on 7.0.14-32-z2p; nothing is staged. The pass will build
+  it again tomorrow at 04:35 until one of three things is decided: why the
+  module left the initrd (a kconfig or a MODULES list), whether this box
+  needs it at all (an Initio SATA controller: `lspci`), and whether the
+  gate's list should do without it. On the host, by a word.
+- **47. The rule's new lines** (a Hermes right-call line, N=6 of the
+  battery, no single N=4/N=6 readings, a mixed step as a line of its own) -
+  and after today: greedy x2 as a line, and the sd_bench N=8 mean read over
+  more than one boot. The bands are the user's call.
+- **52. Upstream, a text to write:** the deferral of the sampled-token
+  receive assumes that no stage syncs its stream inside a step. Stands;
+  offer 54 comes first.
+- **48. The 12:30 tick** (the upstream watch automation).

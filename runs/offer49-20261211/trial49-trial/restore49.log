@@ -1,0 +1,14 @@
+2026-12-11T03:53:57Z the readings on the candidate are taken (20 s): production comes back
+2026-12-11T03:54:22Z PREFLIGHT ok: run-qwen38fn-jump.sh = vllm-jump-test:f8d35134 + /root/src/vllm-jump/develop-next (a2184930ac, jump/develop), overlay 31 files; fallback runs/nd/dts/run-qwen38fn-jump.a1-back.sh
+2026-12-11T03:54:22Z before: vllm-jump-test:a7969e71 since 2026-12-11T03:13:09.799441049Z, /v1/models 200
+qwen-intel
+2026-12-11T03:54:24Z stopped the serving container
+2026-12-11T03:57:42Z go: HTTP 200 after 198 s (vllm-jump-test:f8d35134)
+2026-12-11T03:58:43Z WARM rc=0 resident=47.68/47.68GiB (100.0%)
+2026-12-11T03:58:43Z overlay: overlay: 31 files of /root/src/vllm-jump/develop-next over vllm-jump-test:f8d35134 (base f8d35134050854e7f3fabae9d16a070d98132e05)
+2026-12-11T03:58:43Z boot: (EngineCore pid=272) INFO 12-11 03:57:35 [kv_cache_utils.py:1218] GPU KV cache size: 8,518,855 tokens, Maximum concurrency for 1,048,576 tokens per request: 8.12x
+2026-12-11T03:58:43Z boot: INFO:     Application startup complete.
+2026-12-11T03:58:43Z container: vllm-jump-test:f8d35134 started 2026-12-11T03:54:24.208536112Z restarts 0 policy unless-stopped binds 36
+2026-12-11T03:58:43Z SWITCHED to run-qwen38fn-jump.sh in 261 s
+2026-12-11T03:58:43Z the switch ended rc=0; its last line: 2026-12-11T03:58:43Z SWITCHED to run-qwen38fn-jump.sh in 261 s
+2026-12-11T03:58:43Z done: image vllm-jump-test:f8d35134, health 200

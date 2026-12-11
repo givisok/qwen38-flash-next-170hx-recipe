@@ -246,6 +246,11 @@ a trace with a clean counter):
   in CT 101 (the patch is what is published). The fix is the fork's
   increment from now on: it has to be carried onto every next base - a
   preflight lesson of the base move from here on.
+  **Withdrawn at 07:05 MSK the same morning, by the trial:** greedy x2 is
+  not byte-identical on the fixed tree (with the gated config), and the
+  cause is open - the fix, or the base with the retention null. The fix is
+  carried nowhere until that is read (`runs/trial49-20261211.txt`, offer
+  54); the preflight lesson that says so is withdrawn with it.
 - What upstream's deferral is for, and what the fix gives up: a receive
   posted at once is a kernel that spins on the receiver until the root has
   sampled - one CU of the first two GPUs for most of every step (the trace
@@ -508,6 +513,8 @@ trial is `…-a1-rnull-idx.yml` (sha16 c7b6ac968cb98213).
   the guard restores production. Without KEEP_NEW the trial goes straight
   back and the draws are not taken: say which. Baseline: the arm of 12-10
   or a fresh one (35 min beside the service): say which.
+  **Ran on 2026-12-11, 05:53-06:58 MSK: the candidate is not switchable -
+  three regressions (`runs/trial49-20261211.txt`).**
 - **51. The remaining half second at six decoders - read first, then
   decide:** the request's own timings from the server (queue, prefill, time
   to first token: one storm with /metrics read around it) on both stacks,

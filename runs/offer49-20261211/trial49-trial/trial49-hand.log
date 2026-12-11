@@ -1,0 +1,18 @@
+2026-12-11T03:52:35Z the storm draws at K = 4, 6, 8 on the kept candidate
+2026-12-11T03:52:35Z stack: vllm-jump-test:a7969e71 started 2026-12-11T03:13:09.799441049Z; py-spy py-spy 0.4.4
+2026-12-11T03:52:36Z VLLM processes: 4 (VLLM::EngineCore x1 VLLM::Worker_PP0 x1 VLLM::Worker_PP1 x1 VLLM::Worker_PP2 x1 )
+2026-12-11T03:52:36Z draw K=4, storm chars 0
+2026-12-11T03:52:52Z draw K=4 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=19 ttft=0.21 s prefill=90 tok/s error=None;  decoders B_storm: -0.0 -0.0 -0.0 -0.0  mean 0.0 tok/s;  ctl window 10.03 s: drafts +1462 iter +1097 iter_tokens +6278;health after: 200 errors 0;
+2026-12-11T03:52:52Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 369361 369362 369363
+2026-12-11T03:52:52Z draw K=6, storm chars 540000
+2026-12-11T03:53:23Z draw K=6 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=139242 ttft=15.81 s prefill=8809 tok/s error=None;  decoders B_storm: 15.6 14.7 14.5 17.7 24.6 16.8  mean 17.3 tok/s;  ctl window 10.03 s: drafts +2088 iter +1044 iter_tokens +8826;health after: 200 errors 0;
+2026-12-11T03:53:23Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 369361 369362 369363
+2026-12-11T03:53:23Z draw K=8, storm chars 540000
+2026-12-11T03:53:54Z draw K=8 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=139242 ttft=15.34 s prefill=9077 tok/s error=None;  decoders B_storm: 17.6 15.7 13.2 18.5 16.9 6.9 14.0 16.7  mean 14.9 tok/s;  ctl window 10.02 s: drafts +2960 iter +740 iter_tokens +12583;health after: 200 errors 0;
+2026-12-11T03:53:54Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 369361 369362 369363
+2026-12-11T03:53:54Z health after: 200; done
+2026-12-11T03:53:54Z the draws rc=0
+2026-12-11T03:53:54Z the four probes on the kept candidate
+ABORT: missing directory /root/qwen38fn/runs/nd/trial-a796-69899/trial49/probes
+2026-12-11T03:53:54Z the probes rc=1
+2026-12-11T03:53:54Z done: health 200

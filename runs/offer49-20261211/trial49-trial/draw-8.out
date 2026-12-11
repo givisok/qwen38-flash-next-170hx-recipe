@@ -1,0 +1,11 @@
+=== draw 8 2026-12-11T03:53:23Z out=/root/qwen38fn/runs/nd/trial-a796-69899/trial49/draws/d8 K=8 storm_chars=540000
+decoders started in 0.40 s; not streaming yet: []
+storm: prompt_tokens=139242 ttft=15.34 s prefill=9077 tok/s error=None
+  decoders A_pure_before: 155.7 160.3 145.8 182.2 156.2 167.5 137.8 148.9  mean 156.8 tok/s
+  decoders B_storm: 17.6 15.7 13.2 18.5 16.9 6.9 14.0 16.7  mean 14.9 tok/s
+  decoders C_after: 5.6 0.0 6.0 9.3 5.6 0.0 10.4 9.9  mean 5.8 tok/s
+  decoder errors: {}
+  ctl window 10.02 s: drafts +2960 iter +740 iter_tokens +12583
+  storm window 15.39 s: drafts +559 iter +146 iter_tokens +141697 accepted +1903 preemptions +0
+  metric keys: ['iteration_count', 'iteration_sum', 'preemptions', 'running', 'spec_decode_num_accepted_tokens_total', 'spec_decode_num_draft_tokens_total', 'spec_decode_num_drafts_total']
+health after: 200 errors 0
