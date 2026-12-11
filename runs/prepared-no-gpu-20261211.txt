@@ -247,12 +247,13 @@ and are better planned once the probe has said which op differs, if any.
 ## State (15:10 MSK)
 
 - Production: main f8d35134 + fork a2184930ac, A1, the container of
-  09:18:37. Not touched in this work; not re-read either (the last check
-  of health was the control of offer 54, 09:35).
+  09:18:37. Not touched in this work; health 200 and the container up six
+  hours, read at about 15:05 MSK by the key scan's call on the rig.
 - The host: 7.0.14-32-z2p-pve; the engine on it is the old one; the twin of
   7.0.14-33 is parked; the pass of 04:32 will build it again from the same
   wrong commit until the engine is installed.
-- The rig: nothing of this work is on it.
+- The rig: nothing of this work stays on it - the key scans' archives were
+  pushed for the scan and removed.
 - The kit's repository: main `e907011`. The recipe's: this record, the
   tools, the probe, the draft.
 - `rebase-rc0/`: `on-main-b940971320-20261211.diff` (the port),
