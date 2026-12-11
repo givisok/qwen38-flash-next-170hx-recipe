@@ -4,9 +4,16 @@
 # cold 139k-token prompt beside 4, 6 and 8 decoders: py-spy on the workers,
 # the server's counters) inside the guard's grace, then leave - the guard
 # restores production. It stops nothing and restores nothing.
-# Started detached BEFORE trial49.sh (scripts/ct.sh launch). Knobs for a mock
-# test (tests/trial49-kept-mock-test.sh): RUN, D, J, W, DRAW, OUT, POLL,
-# GONE_WAIT, IMG_CMD, DRIVER_CMD, HEALTHY_CMD.
+#
+# Order by the word: guard.sh, then trial49.sh, then this one (all detached,
+# scripts/ct.sh launch). It reads only the trial's status lines that are
+# NEWER THAN THE GUARD'S START (the guard's ON file): the status file keeps
+# the last trial's last line until the new trial writes, and yesterday's
+# "trial over" must not end today's watcher. The guard must be running when
+# this starts; the trial's driver is given START_GRACE seconds to appear.
+# Knobs for a mock test (tests/trial49-kept-mock-test.sh): RUN, D, J, W,
+# DRAW, OUT, POLL, GONE_WAIT, START_GRACE, DRIVER_WAIT, IMG_CMD, DRIVER_CMD,
+# HEALTHY_CMD, GUARD_CMD, REF.
 RUN=${RUN:-/root/qwen38fn}
 D=${D:-$RUN/runs/nd/trial-a796-69899}
 J=${J:-$RUN/runs/jump-next}
@@ -14,9 +21,13 @@ W=${W:-$D/w46}
 OUT=${OUT:-$D/trial49/draws}
 DRAW=${DRAW:-timeout 600 bash "$W/w46-draws.sh" "$OUT" 4 6:540000 8:540000}
 POLL=${POLL:-15}
-GONE_WAIT=${GONE_WAIT:-30}   # a gone driver is given this long to write its last line
+GONE_WAIT=${GONE_WAIT:-30}        # a gone driver is given this long to write its last line
+START_GRACE=${START_GRACE:-120}   # the driver may take this long to appear after the watcher
+DRIVER_WAIT=${DRIVER_WAIT:-120}   # after KEPT: this long for the driver to write its last lines
 IMG_CMD=${IMG_CMD:-docker inspect -f '{{.Config.Image}}' qwen-intel 2>/dev/null}
 DRIVER_CMD=${DRIVER_CMD:-pgrep -f "$D/bin/[b]ase-trial.sh"}
+GUARD_CMD=${GUARD_CMD:-pgrep -f "$D/[g]uard.sh"}
+REF=${REF:-$D/guard.on}           # touched when the guard of THIS trial started
 LOG=$D/trial49-kept.log
 say() { echo "$(date -u +%FT%TZ) $*" | tee -a "$LOG"; }
 # the three knob commands run in subshells: whatever they leave behind (an exit
@@ -25,9 +36,14 @@ healthy() {
   if [ -n "${HEALTHY_CMD:-}" ]; then ( eval "$HEALTHY_CMD" )
   else [ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/health)" = 200 ]; fi
 }
-last() { tail -n 1 "$J/trial.status" 2>/dev/null; }
 driver_alive() { ( eval "$DRIVER_CMD" ) > /dev/null 2>&1; }
-say "waiting for the trial's KEPT in $J/trial.status"
+( eval "$GUARD_CMD" ) > /dev/null 2>&1 || { say "the trial's guard is not running: start guard.sh, then trial49.sh, then this watcher"; exit 0; }
+[ -f "$REF" ] || { say "no guard file $REF: the watcher's own start is the reference"; REF=$LOG.start; : > "$REF"; }
+last() {  # the trial's last line if it is newer than the guard's start, else nothing
+  if [ "$J/trial.status" -nt "$REF" ] 2>/dev/null; then tail -n 1 "$J/trial.status" 2>/dev/null; fi
+}
+say "waiting for the trial's KEPT in $J/trial.status (lines newer than $REF)"
+t0=$(date +%s)
 while :; do
   l=$(last)
   case "$l" in
@@ -35,6 +51,7 @@ while :; do
     RESTORED*|DOWN*|"trial over"*) say "the trial ended without keeping the candidate: $l"; exit 0 ;;
   esac
   if ! driver_alive; then
+    if [ $(( $(date +%s) - t0 )) -lt "$START_GRACE" ]; then sleep "$POLL"; continue; fi
     sleep "$GONE_WAIT"
     l=$(last)
     case "$l" in
@@ -47,7 +64,7 @@ done
 say "the trial: $(echo "$l" | cut -c1-120)"
 t0=$(date +%s)
 while driver_alive; do
-  [ $(( $(date +%s) - t0 )) -lt 120 ] || { say "the trial's driver still runs after 120 s: the draws go beside it"; break; }
+  [ $(( $(date +%s) - t0 )) -lt "$DRIVER_WAIT" ] || { say "the trial's driver still runs after $DRIVER_WAIT s: the draws go beside it"; break; }
   sleep 5
 done
 img=$( ( eval "$IMG_CMD" ) 2>/dev/null | head -n 1)

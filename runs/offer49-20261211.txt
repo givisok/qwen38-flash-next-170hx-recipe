@@ -123,7 +123,10 @@
   `runs/offer49-20261211/`: `trial49.sh` - the server-down trial of the fix
   tree (below);
   `trial49-kept.sh` - the watcher that takes the storm draws on the
-  candidate the trial keeps; `tests/trial49-kept-mock-test.sh`: 25 checks.
+  candidate the trial keeps (started after the guard and the trial; it
+  reads only the status lines newer than the guard's start, and stops
+  without the guard running); `tests/trial49-kept-mock-test.sh`: 44
+  checks.
 - `runs/offer49-20261211/`: the patch (140 lines, sha16 06f4e309de139a6e);
   the tables read from both traces (`tables-unfixed/`, `tables-fixed/`:
   the steps of every stage, the ring on one clock, the kinds, the kernels,
@@ -479,12 +482,17 @@ trial is `…-a1-rnull-idx.yml` (sha16 c7b6ac968cb98213).
   jump/fix49-pp-recv-post-at-once), clean; the trial tree without the fix
   at 9ce787768d; the gated config `…-a1-rnull-idx.yml`; the baseline arm
   nextbase-20261210T173029Z (done, in baseline.tag); `trial49.sh`
-  (sha16 f3535edd33ac9e10) and `trial49-kept.sh` (1654dd682f6c9fe9),
+  (sha16 f3535edd33ac9e10) and `trial49-kept.sh` (31612e1b374c561d),
   installed and not started. The order by the word: (1) a fresh baseline
   arm if wanted - `scripts/ct.sh launch …/trial-a796-69899/baseline.sh`,
   35 min beside the service, or keep the arm of 12-10 (the same stack; its
   logprobs are byte-identical on every boot of the night); (2) `launch
-  …/guard.sh`; (3) `launch …/trial49-kept.sh`; (4) `launch …/trial49.sh`.
+  …/guard.sh`; (3) `launch …/trial49.sh`; (4) `launch …/trial49-kept.sh`
+  right after it. (The first version of the watcher took the status file's
+  last line whatever its age and was to be started before the trial: the
+  line there is the last trial's - "trial over" - and it would have left at
+  once. Seen at 03:15 MSK on rereading the prepared order; fixed and
+  mocked: cases 12-17 of its test.)
 - Offers: 46 and 49 closed. 47: the rule's new lines (a Hermes right-call
   line, N=6 of the battery, no single N=4/N=6 readings, a mixed step as a
   line of its own). 48: the 12:30 tick. Open from here: 50-52 below.
