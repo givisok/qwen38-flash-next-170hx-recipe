@@ -236,7 +236,8 @@ a trace with a clean counter):
   --cpus 6`, one at a time; the gate of each run is pytest's own last line):
   upstream's tests on the candidate's tree - "14 passed"; the patched tests
   on the candidate's tree - "3 failed, 11 passed"; the patched tests on the
-  fix tree - "14 passed".
+  fix tree - "14 passed". The run's output, taken
+  again at 03:08 MSK beside production, is in `pytest.out`.
 - Commit 72d3dddcf9 "PP: post the sampled-token receive at once on the
   qwen38 rig": two files, +30/-27, the identity of deploys; the tree stays
   in CT 101 (the patch is what is published). The fix is the fork's

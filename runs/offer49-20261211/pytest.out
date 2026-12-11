@@ -1,0 +1,25 @@
+=== 1 upstream's tests on the candidate's tree
+..............                                                           [100%]
+14 passed in 2.97s
+   as wanted: 14 passed
+=== 2 the patched tests on the candidate's tree (without the fix)
+    
+        _step(handler, _decode_batch(3))
+>       assert posted == [3]
+E       assert [] == [3]
+E         
+E         Right contains one more item: 3
+E         Use -v to get more diff
+
+/thetest/test_pp_utils.py:259: AssertionError
+=========================== short test summary info ============================
+FAILED ../thetest/test_pp_utils.py::test_every_receive_is_posted_at_once - as...
+FAILED ../thetest/test_pp_utils.py::test_receive_is_posted_at_once_and_consumed_pp_size_steps_later[2]
+FAILED ../thetest/test_pp_utils.py::test_receive_is_posted_at_once_and_consumed_pp_size_steps_later[4]
+3 failed, 11 passed in 2.39s
+   as wanted: 3 failed, 11 passed
+=== 3 the patched tests on the fix tree
+..............                                                           [100%]
+14 passed in 2.14s
+   as wanted: 14 passed
+w49-pytest: all three as wanted
