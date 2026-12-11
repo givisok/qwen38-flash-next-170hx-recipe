@@ -1,0 +1,175 @@
+# The host's kernel 7.0.14-33-z2p: built from the wrong commit, refused by
+# its own gate, parked - nothing was rebooted (2026-12-11, 10:00-11:40 MSK)
+
+**Answer.** On «Перегружал сервер чтоб ядро обновилось, и посмотри что там
+есть из нового»: nothing had been rebooted. The host has been up since
+2026-12-09 18:51:09 on 7.0.14-32-z2p-pve, CT 101 since 12-10 05:03:22, and
+production's container since 09:18:37 (window B's restore); health 200. The
+kernel did not move, and a plain reboot cannot move it: the automatic pass
+of 04:35 built and installed 7.0.14-33-z2p-pve (31 minutes) and then its
+own pre-reboot gate refused it. Both kernels of 7.0.14-33 are parked in
+`/boot/.trial-hidden/`, and GRUB's first entry is 7.0.14-32-z2p-pve.
+
+**The cause, in two layers.**
+
+1. *What the gate saw:* `sata_inic162x.ko` is in the running kernel's
+   initrd and not in the twin's. The box does not need it. There is no
+   Initio device on the bus: the storage is an NVMe SSD on `nvme` and two
+   ASMedia ASM1061/1062 SATA controllers on `ahci`; the root filesystem is
+   on NVMe (LVM `pve-root`); the module is not loaded; `ahci` and `nvme`
+   are in the twin's initrd. The gate's refusal was right by its letter
+   and wrong for this hardware.
+2. *Why the twin has no such module:* **the engine built the twin from
+   the wrong commit.** `release_commit()` in `host-update` takes "the
+   newest commit on origin/master that builds release N". For 7.0.14-33
+   that is master's head of 12-09 (6d2aaec) - which is the NEXT release's
+   work. On 12-09 10:51 Proxmox moved the kernel source to
+   Ubuntu-7.0.0-51.51 (6659ce26c; "update sources to Ubuntu-7.0.0-51.51",
+   "rebase patches on top of Ubuntu-7.0.0-51.51") and then cherry-picked
+   fix after fix for it, without raising KREL from 7.0.14-33. The stock
+   7.0.14-33 was released on 12-06 from "bump version to 7.0.14-33" up to
+   "update ABI file for 7.0.14-33-pve", on the previous source d28b7c099
+   (`Proxmox-7.0-20261116`) - the source of every kernel this box has run.
+   In the new source the Initio driver does not exist (no
+   `config SATA_INIC162X` in `drivers/ata/Kconfig`, no `sata_inic162x.c`)
+   and the PCI power-control option is `PCI_PWRCTRL_GENERIC` where the
+   older source has `PCI_PWRCTRL_SLOT`. So **the twin labelled
+   7.0.14-33-z2p is not "the stock 7.0.14-33 plus the two patches": it is
+   master's state of 12-09 under the name of 33.** The configs tell it in
+   two lines: the stock 33 and the twin 33 differ in exactly those two
+   options (and the toolchain's lines); the stock 32 and the twin 32 differ
+   in none.
+
+**What I said wrongly on the way.** At 10:05 the cause was given as "the
+twin's build starts from `config-7.0.14-amd64.org`, where the option never
+was". That was wrong: that file is the same for the stock kernel and the
+twin. The option is absent because the twin's kernel source has no such
+driver. With the same mistake the first of the four options offered at
+10:13 - "build the twin on the stock kernel's config" - cannot work: a
+config cannot ask for a driver the source does not have. Both corrected at
+11:20.
+
+## The pass of 04:35-05:09, as it ran (`engine.log`)
+
+| Time | What |
+|---|---|
+| 04:35:02 | the run (11 packages: 9 samba client libraries, the stock kernel 7.0.14-33, …) |
+| 04:35:35 | kernel 7.0.14-33: building and installing 7.0.14-33-z2p-pve |
+| 04:36:01-04:37:09 | the cmpunlocker and NVIDIA modules (615.71.09) under the stock 33: ready; "it is a STOCK kernel: no BAR1 REBAR quirk - boot it only as a fallback" |
+| 04:37:09 | fetching pve-kernel; **6d2aaec "cherry-pick uprobes and x86 kprobes fixes"** |
+| 04:37:10 | fetching the kernel source commit **6659ce26c** (Ubuntu-7.0.0-51.51) |
+| 04:37:15-04:37:41 | the build tree; both PCI patches (9901, 9902) are in it |
+| 04:37:41-05:07:21 | `make deb`: 31 minutes |
+| 05:07:22-05:09:04 | the packages installed; the NVIDIA modules under the twin: ready |
+| 05:09:07 | GRUB default set to 7.0.14-33-z2p-pve; the pre-reboot gate starts |
+| 05:09:14 | **FAILED: in the 7.0.14-32-z2p-pve initrd but not in 7.0.14-33-z2p-pve: sata_inic162x.ko** |
+| 05:09:14-05:09:15 | GRUB default back to 7.0.14-32-z2p-pve; both -33 kernels hidden from the menu; the safety net: 5 kernels in the menu, default 7.0.14-32-z2p-pve; rc=1 |
+
+`/run/reboot-required` stands since 05:07 (the packages were upgraded);
+`host-update status`: "reboot staged: nothing", the trial guard's timer
+disabled, 0 packages upgradable.
+
+## What follows
+
+- **The fix is the engine's choice of the commit.** The twin of release N
+  is to be built from the newest commit of origin/master that builds N
+  **and keeps the kernel source of the release's first commit** - for
+  7.0.14-33: 74fe330 of 12-08 (two debian-only fixes after the release),
+  source d28b7c099. Built so, the twin has `sata_inic162x.ko`, the gate
+  passes as it is, and the engine reboots in its window (04:00-08:00)
+  with its rollback guard. The cost: one more build of 31 minutes in the
+  nightly window, beside production. The change is in the kit's repository
+  (`host/update/host-update`, `release_commit()`; its offline tests have
+  the build path with a fake pve-kernel tree), then `install.sh` on the
+  host.
+- **Without touching the engine:** an allow-list in the gate for a module
+  whose device is not on this bus. Then what boots is the twin already
+  built - master's state of 12-09 (a newer kernel source than the stock
+  33), under the name of 33. It is a kernel Proxmox has not released.
+- **By hand now:** bring the twin back into the menu, make it the default
+  for one boot, arm the rollback guard, reboot: 15-20 minutes without the
+  LLM; the same not-released kernel.
+- **Nothing decided.** The question went to the user at 10:13 (four
+  options, the first of them wrong as said above) and was not answered;
+  at 11:0x came «запиши находки все куда надо и закомить пока что
+  накопали». Nothing was changed on the host or on the rig.
+
+What the stock 7.0.14-33 brings (its changelog): KVM/x86 fixes (among them
+guest-triggered host divide errors), vhost/block/storage with a row of
+CVEs, io_uring, network. Whether master's 12-09 state carries all of that
+plus more was not read; its commits are titled "cherry-pick … fixes" per
+subsystem.
+
+## The upstream check of 10:02 MSK (the other half of the request)
+
+Run by hand, read-only; nothing started, nothing else committed. The
+report: `host-kernel-gate-20261211/upstream-report-20261211T070212Z.txt`.
+
+- The nightly has not changed since 12-10 10:07 MSK: a7969e711d - the
+  candidate of offers 50 and 54, not switchable. Today's was not out at
+  10:02; the tick of 12:30 catches it.
+- main (a4eb68bdcf) is 96 commits past the nightly. For the rig:
+  #69899 of the watch-list (the commit the candidate needed on top of the
+  nightly; the next nightly carries it by itself); #73459 the NVFP4 KV
+  cache for Qwen4Exp on SM80/SM86; #68569, #69655 and #72989 - batch
+  invariance, the property offer 55 is about; #68199 and #73540 in
+  speculative decoding; #59848 the size of the offloaded PLE table;
+  #71685 Mamba/SSM hybrids under PP on NIXL.
+- The fork's increment onto this nightly: conflicts in six files
+  (`vllm/config/speculative.py`, `vllm/envs.py`,
+  `vllm/models/qwen4_exp/nvidia/{hyperconnection,model,mtp}.py`,
+  `vllm/renderers/hf.py`) - verdict port-by-hand; `upstream-run.sh` is not
+  run on that verdict.
+
+## Lessons
+
+- **55. A refusal is read down to the line that made the missing piece.**
+  "The config has no that option" was the symptom; the twin had been built
+  from another source. The second question - why the option is absent -
+  was not asked at 10:05, and the answer given was a guess.
+- **56. "The newest commit that builds release N" is not the release's
+  commit once master has moved on.** A release is known by its version and
+  by its kernel source; a twin that must equal the stock kernel keeps
+  both.
+- **57. An explanation offered before its source is read is marked as a
+  guess, or not offered.** Two of the four options of 10:13 stood on the
+  guess of 10:05; one of them could not work.
+- **58. A finding is written to the home of the thing it is about:** the
+  gate's and the engine's - to the kit's repository
+  (`cmp-170hx-driver-fuse`, `docs/host-kernel-20261211.md`); the rig's
+  journal keeps this record and points there.
+- **59. The evidence of a by-hand reading goes into a file at the first
+  reading** (lesson 52 again): everything above was read on the screen at
+  10:00-10:12 and collected again into files at 11:10.
+
+## State (11:40 MSK)
+
+- Production: main f8d35134 + fork a2184930ac, A1, yml sha16
+  11f6a319fd5d738a, the container of 09:18:37, health 200, 0 restarts;
+  verified at 09:31:40 after window B. Not touched since.
+- The host: 7.0.14-32-z2p-pve, up since 12-09 18:51:09; the packages of
+  7.0.14-33 (stock and twin, headers too) installed; their `vmlinuz`
+  parked in `/boot/.trial-hidden/`; `/run/reboot-required` present; the
+  next pass at 04:32 tomorrow builds the same twin from the same commit
+  again and stops at the same gate line until one of the ways above is
+  chosen.
+- The kit's repository (`cmp-170hx-driver-fuse`, the engine's home): the
+  same finding in `docs/host-kernel-20261211.md` and a note in
+  `host/update/README.md` - commit dda77bc; the engine and the gate on the
+  host are as they were.
+- Offers: 53 is read (above) and waits for the choice of the way; 55, 51,
+  47, 52, 48 as they were.
+
+## The data (`runs/host-kernel-gate-20261211/`)
+
+`host-facts.txt` (the kernel, the uptime, the boots, `host-update status`,
+the packages, `/boot`, the parked kernels, the GRUB menu, the pass's last
+lines), `the-configs.txt` (the two config diffs, the symbols in the four
+configs, the initrds' contents, the module files, the source's Kconfig,
+the base config, the two local patches), `the-hardware.txt` (the storage
+controllers, the root filesystem, the loaded drivers),
+`how-the-twin-is-built.txt` (the engine's `prepare_sources` and
+`build_debs`, today's `engine.log` and `builder.log`, the pve-kernel
+commits of 12-06 and 12-09 with the kernel source each one points to, the
+engine's `release_commit`), `the-changelog-7.0.14-33.txt`,
+`upstream-report-20261211T070212Z.txt`.

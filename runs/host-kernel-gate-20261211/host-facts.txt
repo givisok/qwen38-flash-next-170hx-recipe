@@ -1,0 +1,83 @@
+### 2026-12-11 11:10:01 MSK: the host
+kernel: 7.0.14-32-z2p-pve | up: up 1 day, 16 hours, 18 minutes | booted: 2026-12-09 18:51:09
+--- journalctl --list-boots (the last 3)
+ -2 409b6c29a245481ba5a17111db30d7b8 Fri 2026-12-04 15:24:34 MSK Wed 2026-12-09 04:33:53 MSK
+ -1 31da865c3e1f4a7481df90cbe4407703 Wed 2026-12-09 04:34:50 MSK Wed 2026-12-09 18:37:49 MSK
+  0 b0346a5a6b1249e998ed149eda096274 Wed 2026-12-09 18:51:20 MSK Fri 2026-12-11 11:10:01 MSK
+--- host-update status
+host: pve-manager/9.3.1/4cbab754a7da645d (running kernel: 7.0.14-32-z2p-pve) | up since 2026-12-09 18:51:09 | GRUB default: 7.0.14-32-z2p-pve
+kernels:
+  -z2p  7.0.14-29-z2p-pve      ready
+  -z2p  7.0.14-31-z2p-pve      ready
+  -z2p  7.0.14-32-z2p-pve      RUNNING ready
+  -z2p  7.0.14-33-z2p-pve      not-ready
+  stock 7.0.14-31-pve          in the menu
+  stock 7.0.14-32-pve          in the menu
+  stock 7.0.14-33-pve          hidden from GRUB (no ready -z2p twin)
+reboot staged: nothing
+guard: timer disabled/inactive; NEW=7.0.14-33-z2p-pve OLD=7.0.14-32-z2p-pve; marker: absent
+settings: REBOOT=auto, window 04:00-08:00, quiet >= 15 min, A100 250 W, mail to root
+timers:
+  Sat 2026-12-12 04:19:45 MSK 17h Fri 2026-12-11 04:19:53 MSK 6h ago host-update-reboot.timer host-update-reboot.service
+  Sat 2026-12-12 04:32:45 MSK 17h Fri 2026-12-11 04:35:02 MSK 6h ago host-update.timer        host-update.service
+last run: rc=1 пакеты: обновлено 9: libldb2 libsmbclient0 libtalloc2 libtdb1 libtevent0t64 libwbclient0 samba-common samba-libs smbclient  скрыто из меню GRUB: 7.0.14-33-pve
+packages: 0 upgradable (cached package lists)
+--- a reboot pending?
+12-11_05:07 /run/reboot-required
+12-11_05:07 /var/run/reboot-required
+--- the kernel packages installed
+ii proxmox-headers-7.0.14-31-pve 7.0.14-31
+ii proxmox-headers-7.0.14-31-z2p-pve 7.0.14-31
+ii proxmox-headers-7.0.14-32-pve 7.0.14-32
+ii proxmox-headers-7.0.14-32-z2p-pve 7.0.14-32
+ii proxmox-headers-7.0.14-33-pve 7.0.14-33
+ii proxmox-headers-7.0.14-33-z2p-pve 7.0.14-33
+ii proxmox-kernel-7.0.14-31-pve-signed 7.0.14-31
+ii proxmox-kernel-7.0.14-31-z2p-pve 7.0.14-31
+ii proxmox-kernel-7.0.14-32-pve-signed 7.0.14-32
+ii proxmox-kernel-7.0.14-32-z2p-pve 7.0.14-32
+ii proxmox-kernel-7.0.14-33-pve-signed 7.0.14-33
+ii proxmox-kernel-7.0.14-33-z2p-pve 7.0.14-33
+--- /boot: the files of 7.0.14-32 and -33
+12-02_21:38 308511 config-7.0.14-32-pve
+12-02_21:38 308319 config-7.0.14-32-z2p-pve
+12-06_13:55 308511 config-7.0.14-33-pve
+12-06_13:55 308299 config-7.0.14-33-z2p-pve
+12-04_04:37 88965226 initrd.img-7.0.14-32-pve
+12-04_05:10 88962847 initrd.img-7.0.14-32-z2p-pve
+12-11_04:37 88956234 initrd.img-7.0.14-33-pve
+12-11_05:09 88980957 initrd.img-7.0.14-33-z2p-pve
+12-02_21:38 10396935 System.map-7.0.14-32-pve
+12-02_21:38 11394983 System.map-7.0.14-32-z2p-pve
+12-06_13:55 10397275 System.map-7.0.14-33-pve
+12-06_13:55 11400551 System.map-7.0.14-33-z2p-pve
+12-02_21:38 16354408 vmlinuz-7.0.14-32-pve
+12-02_21:38 16462336 vmlinuz-7.0.14-32-z2p-pve
+--- parked kernels: /boot/.trial-hidden
+12-11_05:09 4096 .
+12-11_05:09 4096 ..
+12-06_13:55 16358504 vmlinuz-7.0.14-33-pve
+12-06_13:55 16470528 vmlinuz-7.0.14-33-z2p-pve
+--- the GRUB menu (the entries in order)
+'Proxmox VE GNU/Linux
+'Advanced options for Proxmox VE GNU/Linux' $menuentry_id_option 'gnulinux-advanced-4807e9
+'Proxmox VE GNU/Linux, with Linux 7.0.14-32-z2p-pve
+'Proxmox VE GNU/Linux, with Linux 7.0.14-32-z2p-pve (recovery mode)
+'Proxmox VE GNU/Linux, with Linux 7.0.14-32-pve
+'Proxmox VE GNU/Linux, with Linux 7.0.14-32-pve (recovery mode)
+'Proxmox VE GNU/Linux, with Linux 7.0.14-31-z2p-pve
+'Proxmox VE GNU/Linux, with Linux 7.0.14-31-z2p-pve (recovery mode)
+'Proxmox VE GNU/Linux, with Linux 7.0.14-31-pve
+GRUB_DEFAULT=saved
+GRUB_TIMEOUT=5
+saved_entry=0
+--- the last run of the pass (the tail) and its failure
+пакеты: обновлено 9: libldb2 libsmbclient0 libtalloc2 libtdb1 libtevent0t64 libwbclient0 samba-common samba-libs smbclient 
+скрыто из меню GRUB: 7.0.14-33-pve
+скрыто из меню GRUB: 7.0.14-33-z2p-pve
+возвращено в меню GRUB: 7.0.14-33-z2p-pve
+возвращено в меню GRUB: 7.0.14-33-pve
+ядро 7.0.14-33-z2p-pve установлено за 33 мин; сток 7.0.14-33-pve — с модулями, второй записью в меню
+скрыто из меню GRUB: 7.0.14-33-z2p-pve
+скрыто из меню GRUB: 7.0.14-33-pve
+ОШИБКА: pre-reboot gate FAILED for 7.0.14-33-z2p-pve:  in the 7.0.14-32-z2p-pve initrd but not in 7.0.14-33-z2p-pve:  sata_inic162x.ko;

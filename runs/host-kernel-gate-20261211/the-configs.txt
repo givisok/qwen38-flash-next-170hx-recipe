@@ -1,0 +1,49 @@
+### the configs: the stock kernel against the twin, 7.0.14-33
+--- stock 7.0.14-33-pve < > twin 7.0.14-33-z2p-pve (the lines that differ)
+> CONFIG_PCI_PWRCTRL_GENERIC=m
+< CONFIG_PCI_PWRCTRL_SLOT=m
+< CONFIG_SATA_INIC162X=m
+< # CONFIG_X86_NATIVE_CPU is not set
+< # Linux/x86 7.0.14-33-pve Kernel Configuration
+> # Linux/x86 7.0.14-33-z2p-pve Kernel Configuration
+--- the same for 7.0.14-32
+< # CONFIG_X86_NATIVE_CPU is not set
+< # Linux/x86 7.0.14-32-pve Kernel Configuration
+> # Linux/x86 7.0.14-32-z2p-pve Kernel Configuration
+--- the three symbols in the four configs
+7.0.14-32-pve: CONFIG_PCI_PWRCTRL_SLOT=m CONFIG_SATA_INIC162X=m 
+7.0.14-32-z2p-pve: CONFIG_PCI_PWRCTRL_SLOT=m CONFIG_SATA_INIC162X=m 
+7.0.14-33-pve: CONFIG_PCI_PWRCTRL_SLOT=m CONFIG_SATA_INIC162X=m 
+7.0.14-33-z2p-pve: CONFIG_PCI_PWRCTRL_GENERIC=m 
+--- the initrds: inic, ahci, nvme, and all modules
+7.0.14-32-z2p-pve: inic 5 | ahci+libahci 2 | nvme 2 | modules 1737
+7.0.14-33-z2p-pve: inic 4 | ahci+libahci 2 | nvme 2 | modules 1736
+7.0.14-33-pve: inic 5 | ahci+libahci 2 | nvme 2 | modules 1737
+--- the module file in the three kernel trees
+7.0.14-32-z2p-pve: 1 file(s)
+7.0.14-33-pve: 1 file(s)
+7.0.14-33-z2p-pve: 0 file(s)
+--- does the twin's KERNEL SOURCE have the driver at all?
+/root/kernel-p2p/pve-kernel/submodules/ubuntu-kernel: Kconfig lines 'config SATA_INIC162X' 0 | files named sata_inic162x* 0 | inic named anywhere in drivers/ata/Kconfig 0
+/root/kernel-p2p/pve-kernel/proxmox-kernel-7.0.14/ubuntu-kernel: Kconfig lines 'config SATA_INIC162X' 0 | files named sata_inic162x* 0 | inic named anywhere in drivers/ata/Kconfig 0
+--- the PCI pwrctrl symbols in the twin's source
+6:config PCI_PWRCTRL
+9:config PCI_PWRCTRL_PWRSEQ
+14:config PCI_PWRCTRL_GENERIC
+27:config PCI_PWRCTRL_TC9563
+--- the twin's source: its version and date
+commit 6659ce26c 2026-12-05 02:23 UBUNTU: Ubuntu-7.0.0-51.51
+VERSION = 7;PATCHLEVEL = 0;SUBLEVEL = 14;NAME = Baby Opossum Posse;
+--- the stock kernels: their versions
+7.0.14-32-pve: VERSION = 7;PATCHLEVEL = 0;SUBLEVEL = 14;NAME = Baby Opossum Posse;
+7.0.14-33-pve: VERSION = 7;PATCHLEVEL = 0;SUBLEVEL = 14;NAME = Baby Opossum Posse;
+--- the base config the packaging starts from (in the twin's tree) and its two symbols
+2026-12-11 04:37
+6802:CONFIG_PCI_PWRCTRL=m
+6803:CONFIG_PCI_PWRCTRL_GENERIC=m
+6804:CONFIG_PCI_PWRCTRL_TC9563=m
+--- the packaging's config line (PMX_CONFIG_OPTS) and the two local patches
+29:PMX_CONFIG_OPTS = \
+0
+9901-pci-size-bridge-window-for-child-alignm ent.patch
+9902-pci-quirk-cmp170hx-rebar-early-32g.patc h

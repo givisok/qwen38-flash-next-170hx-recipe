@@ -1,0 +1,19 @@
+### the hardware that boots the box (2026-12-11 11:10:11 MSK)
+--- the SATA/storage controllers on the PCI bus
+02:00.0 Non-Volatile memory controller [0108]: Silicon Motion, Inc. SM2269XT (DRAM-less) NVMe SSD Controller [126f:2269] (rev 03)
+0f:00.0 SATA controller [0106]: ASMedia Technology Inc. ASM1061/ASM1062 Serial ATA Controller [1b21:0612] (rev 02)
+10:00.0 SATA controller [0106]: ASMedia Technology Inc. ASM1061/ASM1062 Serial ATA Controller [1b21:0612] (rev 02)
+--- an Initio device (vendor 16ca) on the bus: 0
+--- the module loaded in the running kernel: 0
+--- the root filesystem
+/dev/mapper/pve-root ext4
+nvme0n1                      disk  1.9T 
+├─nvme0n1p1                  part 1007K 
+├─nvme0n1p2                  part    1G /boot/efi
+└─nvme0n1p3                  part  1.9T 
+  ├─pve-swap                 lvm     8G [SWAP]
+  ├─pve-root                 lvm    96G /
+  ├─pve-data_tmeta           lvm  15.9G 
+  │ └─pve-data-tpool         lvm   1.7T 
+  │   ├─pve-data             lvm   1.7T 
+--- the storage drivers loaded: zfs btrfs nvme nvme_core ahci libahci 

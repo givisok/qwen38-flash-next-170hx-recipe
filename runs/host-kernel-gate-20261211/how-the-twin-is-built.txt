@@ -1,0 +1,253 @@
+### the engine: the twin's build (lines 376-460 of /usr/local/sbin/host-update)
+}
+
+prepare_sources() {
+    local n=$1 sub=submodules/ubuntu-kernel want tag p commit
+    cd "$KSRC" || fail "kernel sources not found at $KSRC"
+    for p in patches/kernel/9901-*.patch patches/kernel/9902-*.patch; do
+        [ -s "$p" ] || fail "kernel patch missing: $KSRC/$p"
+    done
+    log "kernel $n: fetching pve-kernel"
+    git checkout -- Makefile 2>>"$RUN/git.log"
+    timeout 300 git fetch --no-recurse-submodules origin >>"$RUN/git.log" 2>&1 || fail "git fetch of pve-kernel failed (see $RUN/git.log)"
+    commit=$(release_commit "$n") || fail "pve-kernel origin/master has no commit for release $n yet"
+    git checkout -q "$commit" || fail "git checkout $commit failed"
+    sed -i 's/^KREL_EXTRA=.*/KREL_EXTRA=-z2p/' Makefile
+    [ "$(grep -E '^KREL_EXTRA=' Makefile)" = "KREL_EXTRA=-z2p" ] || fail "could not set KREL_EXTRA=-z2p"
+    log "kernel $n: pve-kernel $(git log -1 --format='%h %s' | cut -c1-90)"
+    kparts "$n"
+    mkrelease=$(makefile_release HEAD) || mkrelease=""
+    [ "$mkrelease" = "$n" ] || fail "the checked-out pve-kernel builds '$mkrelease', not $n - not building"
+    want=$(git ls-tree HEAD submodules/ubuntu-kernel | awk '{print $3}')
+    [ -n "$want" ] || fail "cannot read the ubuntu-kernel commit of $commit"
+    if ! git -C "$sub" cat-file -e "$want^{commit}" 2>/dev/null; then
+        log "kernel $n: fetching the kernel source commit $want"
+        if ! timeout 1200 git -C "$sub" fetch --depth 1 origin "$want" >>"$RUN/git.log" 2>&1; then
+            # the mirror has no HEAD and plain fetches fail on it; the release commit carries a tag
+            tag=$(git -C "$sub" ls-remote --tags origin 2>/dev/null | awk -v w="$want" '$1==w {sub("^refs/tags/", "", $2); print $2; exit}')
+            [ -z "$tag" ] || timeout 1800 git -C "$sub" fetch --depth 1 origin "refs/tags/$tag:refs/tags/$tag" >>"$RUN/git.log" 2>&1
+        fi
+        git -C "$sub" cat-file -e "$want^{commit}" 2>/dev/null || fail "cannot fetch the kernel source commit $want (see $RUN/git.log)"
+    fi
+    git -C "$sub" checkout -q --detach "$want" || fail "cannot check out the kernel source $want"
+    timeout 600 git submodule update --init --depth 1 submodules/zfsonlinux >>"$RUN/git.log" 2>&1 || fail "cannot update the zfsonlinux submodule"
+    for p in patches/kernel/990*.patch; do
+        ( cd "$sub" && patch --dry-run --batch -p1 ) <"$p" >"$RUN/patch-dryrun-$(basename "$p").log" 2>&1 \
+            || fail "kernel patch $(basename "$p") does not apply to the $n sources - it needs a rebase"
+        ! grep -q -i -E 'FAILED|fuzz|reject' "$RUN/patch-dryrun-$(basename "$p").log" \
+            || fail "kernel patch $(basename "$p") applies only with fuzz to the $n sources - it needs a rebase"
+    done
+    mkdir -p "$STATE/debs"      # make clean below removes the previous -z2p packages: keep a copy
+    cp -p proxmox-kernel-*-z2p-pve_*.deb proxmox-headers-*-z2p-pve_*.deb "$STATE/debs/" 2>/dev/null
+    log "kernel $n: preparing the build tree"
+    nice -n "$BUILD_NICE" make build-dir-fresh >"$RUN/build-dir-fresh.log" 2>&1 || fail "make build-dir-fresh failed (see $RUN/build-dir-fresh.log)"
+    ! grep -q -E 'FAILED|\.rej|Patch failed|malformed' "$RUN/build-dir-fresh.log" || fail "a patch failed while preparing the build tree"
+    # both local patches must be in the tree that is about to be compiled
+    local tree="proxmox-kernel-$KP_VER3/ubuntu-kernel"
+    if [ ! -d "$tree" ]; then fail "the prepared tree $tree is missing after make build-dir-fresh (see $RUN/build-dir-fresh.log)"; fi
+    nq=$(grep -c 'CMP 170HX' "$tree/drivers/pci/quirks.c" 2>/dev/null) || nq=0
+    if [ "${nq:-0}" -lt 5 ] || ! grep -q 'size += ALIGN(r_size, align)' "$tree/drivers/pci/setup-bus.c"; then
+        fail "the local PCI patches are not in the prepared tree $tree"
+    fi
+    log "kernel $n: both PCI patches are in the prepared tree"
+}
+
+build_depends() {         # the Build-Depends field of a debian/control file, continuation lines joined
+    awk '/^Build-Depends:/ { p = 1; sub(/^Build-Depends:[[:space:]]*/, ""); printf "%s", $0; next }
+         p && /^[[:space:]]/ { sub(/[[:space:]]+/, " "); printf "%s", $0; next }
+         p { exit }' "$1"
+}
+
+build_debs() {
+    local n=$1 changes i=0
+    kparts "$n"
+    changes="proxmox-kernel-${KP_MAJMIN}_${n}_amd64.changes"
+    cd "$KSRC" || fail "kernel sources not found at $KSRC"
+    apt_env
+    # Build dependencies, satisfied straight from the control file. The metapackage mk-build-deps
+    # would install declares a Conflicts against every binary this source builds - i.e. against the
+    # -z2p kernel and headers of this very release whenever it is rebuilt (a rehearsal, a retry
+    # after a failed trial) - and dpkg then refuses it (seen 2026-12-01).
+    deps=$(build_depends "proxmox-kernel-$KP_VER3/debian/control") || deps=""
+    [ -n "$deps" ] || fail "no Build-Depends in proxmox-kernel-$KP_VER3/debian/control"
+    rm -f proxmox-kernel-*-build-deps_*.deb      # left behind by earlier mk-build-deps runs
+    log "kernel $n: build dependencies"
+    apt-get satisfy -y "$deps" >>"$RUN/build.log" 2>&1 \
+        || fail "cannot install the build dependencies (see $RUN/build.log)"
+    [ ! -e "$changes" ] || fail "$changes exists before the build - stale files in $KSRC"
+    log "kernel $n: make deb (30-50 min, nice $BUILD_NICE)"
+    setsid nice -n "$BUILD_NICE" make deb >"$RUN/make-deb.log" 2>&1 </dev/null &
+    BUILD_PG=$!
+    while [ ! -s "$changes" ]; do
+        kill -0 "$BUILD_PG" 2>/dev/null || break
+        i=$((i + 1))
+        [ "$i" -le $((BUILD_TIMEOUT_MIN * 2)) ] || break
+        sleep 30
+    done
+### the tree now
+## HEAD (no branch)
+ M Makefile
+?? build.log
+?? patches/kernel/<token>
+?? patches/kernel/9902-pci-quirk-cmp170hx-rebar-early-32g.patch
+6d2aaec cherry-pick uprobes and x86 kprobes fixes
+a1fd82a cherry-pick KVM arm64 vgic and GICv4 security fixes
+39b9a4f cherry-pick Spectre-v1 speculative fd type-check hardening
+### the submodule ubuntu-kernel (the kernel source the packaging uses)
+source head: 6659ce26c 2026-12-05 02:23 UBUNTU: Ubuntu-7.0.0-51.51
+## HEAD (no branch)
+Kconfig symbols there: config PCI_PWRCTRL config PCI_PWRCTRL config PCI_PWRCTRL_GENERIC config PCI_PWRCTRL_TC9563 
+SATA_INIC162X in its Kconfig: 0
+### the packaging rules in the tree: the config line
+debian/rules:85:	cd $(KERNEL_SRC); scripts/config $(PMX_CONFIG_OPTS)
+### the local patches the twin adds
+0001-Make-mkcompile_h-accept-an-alternate-ti mestamp-strin.patch
+0002-wireless-Add-Debian-wireless-regdb-cert ificates.patch
+0003-bridge-keep-MAC-of-first-assigned-port. patch
+0004-pci-Enable-overrides-for-missing-ACS-ca pabilities-4..patch
+0005-kvm-disable-default-dynamic-halt-pollin g-growth.patch
+0006-net-core-downgrade-unregister_netdevice -refcount-lea.patch
+0007-Revert-fortify-Do-not-cast-to-unsigned- char.patch
+0008-kvm-xsave-set-mask-out-PKRU-bit-in-xfea tures-if-vCPU.patch
+### today's run: engine.log, builder.log, build.log
+2026-12-11 04:35:02 === host-update run (after-apt=0 dry=0 use-built-debs= force-kernel=no) ===
+2026-12-11 04:35:02 packages: apt-get update
+2026-12-11 04:35:04 packages: upgrading 11
+2026-12-11 04:35:35 GRUB default is now: 7.0.14-32-z2p-pve
+2026-12-11 04:35:35 kernel 7.0.14-33: building and installing 7.0.14-33-z2p-pve
+2026-12-11 04:37:09 kernel 7.0.14-33: fetching pve-kernel
+2026-12-11 04:37:10 kernel 7.0.14-33: pve-kernel 6d2aaec cherry-pick uprobes and x86 kprobes fixes
+2026-12-11 04:37:10 kernel 7.0.14-33: fetching the kernel source commit 6659ce26cc490d75258e0449f1ffedda58ae438f
+2026-12-11 04:37:15 kernel 7.0.14-33: preparing the build tree
+2026-12-11 04:37:41 kernel 7.0.14-33: both PCI patches are in the prepared tree
+2026-12-11 04:37:41 kernel 7.0.14-33: build dependencies
+2026-12-11 04:37:41 kernel 7.0.14-33: make deb (30-50 min, nice 15)
+2026-12-11 05:07:21 kernel 7.0.14-33: packages ready (31 min)
+2026-12-11 05:07:22 kernel 7.0.14-33: installing the packages
+2026-12-11 05:07:44 GRUB default is now: 7.0.14-32-z2p-pve
+2026-12-11 05:09:07 GRUB default is now: 7.0.14-33-z2p-pve
+2026-12-11 05:09:07 kernel: pre-reboot gate for 7.0.14-33-z2p-pve (fallback 7.0.14-32-z2p-pve)
+2026-12-11 05:09:14 GRUB default is now: 7.0.14-32-z2p-pve
+2026-12-11 05:09:14 FAILED: pre-reboot gate FAILED for 7.0.14-33-z2p-pve:  in the 7.0.14-32-z2p-pve initrd but not in 7.0.14-33-z2p-pve:  sata_inic162x.ko;
+2026-12-11 05:09:14 safety net: making sure GRUB boots a complete -z2p kernel
+2026-12-11 05:09:15 safety net: GRUB default is 7.0.14-32-z2p-pve - safe
+2026-12-11 05:09:15 safety net: 5 kernel(s) in the menu, default 7.0.14-32-z2p-pve
+2026-12-11 05:09:15 end rc=1
+--- builder.log
+2026-12-11 04:35:35 === run: kernels '7.0.14-33-pve' driver=615.71.09 force=0 dry=0 ===
+2026-12-11 04:35:35 7.0.14-33-pve: building cmpunlocker modules (driver 615.71.09)
+2026-12-11 04:35:35   installing proxmox-headers-7.0.14-33-pve
+2026-12-11 04:36:01   building nvidia modules (this takes a few minutes)
+  seeded 7.0.14-33-pve/gpu_inventory metadata
+2026-12-11 04:37:09 7.0.14-33-pve: DONE - ready for the next boot (running driver untouched)
+2026-12-11 04:37:09   7.0.14-33-pve is a STOCK kernel: no BAR1 REBAR quirk -> boot it only as a fallback
+2026-12-11 04:37:09   for real use rebuild the -z2p variant: 9901-9902 (see /root/CMP170HX-README.md), see /root/CMP170HX-README.md
+2026-12-11 04:37:09 === finished, rc=0 ===
+2026-12-11 05:07:56 === run: kernels '7.0.14-33-z2p-pve' driver=615.71.09 force=0 dry=0 ===
+2026-12-11 05:07:56 7.0.14-33-z2p-pve: building cmpunlocker modules (driver 615.71.09)
+2026-12-11 05:07:56   building nvidia modules (this takes a few minutes)
+  seeded 7.0.14-33-z2p-pve/gpu_inventory metadata
+2026-12-11 05:09:04 7.0.14-33-z2p-pve: DONE - ready for the next boot (running driver untouched)
+2026-12-11 05:09:04 === finished, rc=0 ===
+--- build.log
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following packages were automatically installed and are no longer required:
+  proxmox-kernel-7.0.14-31-pve-signed proxmox-kernel-7.0.14-32-pve-signed
+Use 'apt autoremove' to remove them.
+--- the head of build-dir-fresh.log (where the source comes from)
+make clean
+make[1]: Entering directory '/root/kernel-p2p/pve-kernel'
+rm -rf *~ proxmox-kernel-[0-9]*/ *.prepared config-7.0.14-amd64.org
+rm -f *.deb *.dsc *.changes *.buildinfo *.build proxmox-kernel*.tar.*
+make[1]: Leaving directory '/root/kernel-p2p/pve-kernel'
+make proxmox-kernel-7.0.14.prepared
+make[1]: Entering directory '/root/kernel-p2p/pve-kernel'
+test -f "submodules/ubuntu-kernel/README" || git submodule update --init submodules/ubuntu-kernel
+test -f "submodules/zfsonlinux/upstream/README.md" || git submodule update --init --recursive submodules/zfsonlinux
+rm -rf proxmox-kernel-7.0.14/ubuntu-kernel ubuntu-kernel.prepared
+mkdir -p proxmox-kernel-7.0.14/ubuntu-kernel
+git -C submodules/ubuntu-kernel archive HEAD | tar -xf - -C proxmox-kernel-7.0.14/ubuntu-kernel
+cd proxmox-kernel-7.0.14/ubuntu-kernel; python3 debian/scripts/misc/annotations --arch amd64 --export >../../config-7.0.14-amd64.org
+cp config-7.0.14-amd64.org proxmox-kernel-7.0.14/ubuntu-kernel/.config
+sed -i proxmox-kernel-7.0.14/ubuntu-kernel/Makefile -e 's/^EXTRAVERSION.*$/EXTRAVERSION=-33-z2p-pve/'
+rm -rf proxmox-kernel-7.0.14/ubuntu-kernel/debian proxmox-kernel-7.0.14/ubuntu-kernel/debian.master
+set -e; cd proxmox-kernel-7.0.14/ubuntu-kernel; \
+  for patch in ../../patches/kernel/*.patch; do \
+    echo "applying patch '$patch'"; \
+    patch --batch -p1 < "${patch}"; \
+  done
+applying patch '../../patches/kernel/<token>'
+6d2aaec 12-09 10:59 Thomas Lamprecht | cherry-pick uprobes and x86 kprobes fixes
+a1fd82a 12-09 10:59 Thomas Lamprecht | cherry-pick KVM arm64 vgic and GICv4 security fixes
+39b9a4f 12-09 10:59 Thomas Lamprecht | cherry-pick Spectre-v1 speculative fd type-check hardening
+81cb075 12-09 10:51 Thomas Lamprecht | cherry-pick tracing, perf, GPU, x86, and arm64 fixes
+f9c0693 12-09 10:51 Thomas Lamprecht | cherry-pick BPF security and verifier fixes
+1c352d7 12-09 10:51 Thomas Lamprecht | cherry-pick network, TCP, TUN, IPVS, and NIC driver fixes
+86ec46a 12-09 10:51 Thomas Lamprecht | cherry-pick SMB client and pNFS fixes
+78e865e 12-09 10:51 Thomas Lamprecht | cherry-pick NVMe, SCSI, and RDMA storage fixes
+--- the kernel source commits the fork's releases point to
+6d2aaec cherry-pick uprobes and x86 kprobes fixes -> 6659ce26c
+a1fd82a cherry-pick KVM arm64 vgic and GICv4 security fi -> 6659ce26c
+39b9a4f cherry-pick Spectre-v1 speculative fd type-check -> 6659ce26c
+81cb075 cherry-pick tracing, perf, GPU, x86, and arm64 f -> 6659ce26c
+f9c0693 cherry-pick BPF security and verifier fixes -> 6659ce26c
+1c352d7 cherry-pick network, TCP, TUN, IPVS, and NIC dri -> 6659ce26c
+86ec46a cherry-pick SMB client and pNFS fixes -> 6659ce26c
+78e865e cherry-pick NVMe, SCSI, and RDMA storage fixes -> 6659ce26c
+### addendum 2026-12-11 11:13:21 MSK: the release commits of pve-kernel's master and the kernel source each points to
+6d2aaec 12-09 10:59 Thomas Lamprecht | cherry-pick uprobes and x86 kprobes fixes -> source 6659ce26c
+a1fd82a 12-09 10:59 Thomas Lamprecht | cherry-pick KVM arm64 vgic and GICv4 security fixes -> source 6659ce26c
+39b9a4f 12-09 10:59 Thomas Lamprecht | cherry-pick Spectre-v1 speculative fd type-check hardening -> source 6659ce26c
+81cb075 12-09 10:51 Thomas Lamprecht | cherry-pick tracing, perf, GPU, x86, and arm64 fixes -> source 6659ce26c
+f9c0693 12-09 10:51 Thomas Lamprecht | cherry-pick BPF security and verifier fixes -> source 6659ce26c
+1c352d7 12-09 10:51 Thomas Lamprecht | cherry-pick network, TCP, TUN, IPVS, and NIC driver fixes -> source 6659ce26c
+86ec46a 12-09 10:51 Thomas Lamprecht | cherry-pick SMB client and pNFS fixes -> source 6659ce26c
+78e865e 12-09 10:51 Thomas Lamprecht | cherry-pick NVMe, SCSI, and RDMA storage fixes -> source 6659ce26c
+705db52 12-09 10:51 Thomas Lamprecht | cherry-pick block, device-mapper, ext4, iomap, btrfs, and XFS fixes -> source 6659ce26c
+6e9202a 12-09 10:51 Thomas Lamprecht | cherry-pick memory management and folio refcount fixes -> source 6659ce26c
+a996501 12-09 10:51 Thomas Lamprecht | cherry-pick VFS, userns, NFS, FUSE, and overlayfs fixes -> source 6659ce26c
+a419715 12-09 10:51 Thomas Lamprecht | build: initialize the nested ZFS submodule if it is missing -> source 6659ce26c
+fa342b2 12-09 10:51 Thomas Lamprecht | build: switch source package to 3.0 (quilt) and clean before dsc -> source 6659ce26c
+c9e2575 12-09 10:51 Thomas Lamprecht | build: export submodule sources cleanly via git archive -> source 6659ce26c
+6561b62 12-09 10:51 Thomas Lamprecht | rebase patches on top of Ubuntu-7.0.0-51.51 -> source 6659ce26c
+7efec78 12-09 10:51 Thomas Lamprecht | update sources to Ubuntu-7.0.0-51.51 -> source 6659ce26c
+74fe330 12-08 17:33 Thomas Lamprecht | debian: postrm: skip cleanup if the kernel image is still installed -> source d28b7c099
+a6f4b5c 12-08 17:33 Thomas Lamprecht | debian: signing-template: install modules and modprobe.d under /usr/lib -> source d28b7c099
+310f1c8 12-06 12:37 Thomas Lamprecht | update ABI file for 7.0.14-33-pve (amd64) -> source d28b7c099
+6b2013a 12-06 11:55 Thomas Lamprecht | bump version to 7.0.14-33 -> source d28b7c099
+fc9df2a 12-06 11:55 Thomas Lamprecht | cherry-pick XFS, SMB, btrfs and virtiofs fixes -> source d28b7c099
+4976b87 12-06 11:55 Thomas Lamprecht | cherry-pick network, RDS and bnxt fixes -> source d28b7c099
+--- the tags of the release
+--- the changelog's top entry at HEAD
+proxmox-kernel-7.0 (7.0.14-33) trixie; urgency=medium
+
+  * KVM, x86: reset local APIC timer metadata on guest reset and INIT to
+    prevent guest-triggered host divide errors, disable the VMX preemption
+    timer on TSC deadline wrap, validate the target CPU before sending
+--- the engine: how the release commit is found
+363:release_commit() {        # newest commit on origin/master that builds release $1
+364-    local want=$1 c v bump=""
+365-    for c in $(git log origin/master --format=%H -n 400 -- Makefile); do
+366-        v=$(makefile_release "$c") || continue
+367-        [ "$v" = "$want" ] && { bump=$c; break; }
+368-        if [ "$(printf '%s\n%s\n' "$v" "$want" | sort -V | head -1)" = "$v" ]; then break; fi   # older than wanted
+369-    done
+370-    [ -n "$bump" ] || return 1
+371-    for c in $(git log origin/master --format=%H "$bump~1..origin/master"); do
+372-        v=$(makefile_release "$c") || continue
+373-        [ "$v" = "$want" ] && { echo "$c"; return 0; }
+374-    done
+375-    echo "$bump"
+376-}
+377-
+359:makefile_release() {      # version a pve-kernel commit's Makefile builds, e.g. 7.0.14-31
+360-    git show "$1:Makefile" 2>/dev/null | awk -F= '/^KERNEL_MAJ=/{maj=$2} /^KERNEL_MIN=/{min=$2} /^KERNEL_PATCHLEVEL=/{p=$2} /^KREL=/{rel=$2} \
+361-        END{if (maj != "" && rel != "") print maj "." min "." p "-" rel}'
+362-}
+363-release_commit() {        # newest commit on origin/master that builds release $1
+364-    local want=$1 c v bump=""
+365-    for c in $(git log origin/master --format=%H -n 400 -- Makefile); do
+366-        v=$(makefile_release "$c") || continue
+367-        [ "$v" = "$want" ] && { bump=$c; break; }
