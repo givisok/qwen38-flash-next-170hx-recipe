@@ -1,4 +1,4 @@
-# A text for vLLM upstream - a DRAFT, not sent (offer 52, written 2026-12-11)
+# A text for vLLM upstream - a DRAFT, not sent (offer 52, written 2026-12-11; one paragraph added 2026-12-14, after #73381)
 
 To send or not to send is the user's word. Everything below is from the
 records of 2026-12-11 (`runs/offer49-20261211.txt`, the fix;
@@ -86,6 +86,11 @@ ranks on one clock (`runs/offer49-20261211/tables-unfixed/`):
 
 Before #71295 every rank posted in its step T; by `T + pp_size` the kernel
 had long finished, and the synchronisation never met it.
+
+#73381 (merged 2026-12-13) came to the same conclusion for another device:
+it posts the receive at once on CPU, because "CPU broadcasts block the host
+and must also precede the next send." On our rig the NCCL broadcast blocks
+the first stage's host in the same way, through its stream synchronisation.
 
 ### What posting at once does
 

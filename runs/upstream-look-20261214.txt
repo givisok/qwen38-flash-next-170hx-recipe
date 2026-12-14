@@ -1,0 +1,200 @@
+The look of 2026-12-14 - what is new for the rig, and the fork re-ported onto the nightly 44d15cc43d
+=====================================================================================================
+
+On «посмотри есть что то новое для нас» (10:34-10:50 MSK). Production was not
+touched: the container of 12-11 09:18:37, restarts 0, health 200 at 10:34.
+Nothing was run on the rig; the port was made on the workstation only.
+
+## Answer
+
+- A new nightly, `44d15cc43d` (10:08 MSK today), 638 commits past
+  production's base, 121 more than Friday's; main is 11 past it. The tick's
+  verdict is `port-by-hand`, as before.
+- Three things carry weight for the rig:
+  1. **#69488, batch invariance for the Qwen GDN layers, is merged** (12-13,
+     07:27 MSK). For our model it is not enough yet: the same author opened
+     **#74025** the same day, "Batch invariance for Qwen4 (PLE short conv,
+     QSA attention and indexer)". With the GDN layers in, a Qwen4 engine
+     still refused to start under `VLLM_BATCH_INVARIANT=1` - at the PLE short
+     conv, then at the QSA indexer and attention. That is upstream's own
+     list of where a Qwen4Exp row's bits depend on its batch: the question of
+     offers 55 and 56. #74025 claims a row's QSA attention output bitwise
+     identical alone and in batches of 8, 100 and 1100 rows, "both sides of
+     the split-K tiers". Under the switch speculative decoding is still
+     refused.
+  2. **Somebody else serves on a CMP 170HX.** In #55122 (a deterministic
+     `persistent_topk`) a comment of 12-14 03:41 MSK tells of an SM80 fast
+     path measured "on a software-unlocked NVIDIA CMP 170HX (SM80, 70 SMs)":
+     at 60K tokens and 8 decode rows 76.57 -> 71.88 us for paged scoring,
+     selection and attention, 1.068x as the geometric mean over 12 seeds,
+     attention outputs byte-identical over 84 inputs; not measured end to
+     end. #74070 (a deterministic, index-ordered `top_k_per_row`) is open
+     beside it.
+  3. **#73381, "[CI][CPU] Avoid deferred PP sampled-token broadcast
+     deadlocks"** (12-13): upstream now posts the sampled-token receive at
+     once on CPU, because "CPU broadcasts block the host and must also
+     precede the next send" - the conclusion of offer 52, drawn for another
+     device. On CUDA the deferral stays; our fix stands, and on this base it
+     takes #73381's condition away.
+- Friday's port was made against `b940971320` and is stale. It is re-ported
+  onto `44d15cc43d`: `rebase-rc0/on-main-44d15cc43d-20261214.diff`, sha16
+  `4eb127d1f9a14bf3`, 59 files +7067/-194. Two conflicts, both settled; the
+  static checks read as they did on Friday. **Not run on the rig.**
+
+## 1. Upstream since Friday
+
+The nightly against `b940971320`: 121 commits, 664 files. Of the hand port's
+59 files upstream changed 11, of the fork increment's 58 - 10. The commits
+that matter, with what they are for the rig:
+
+| What | For the rig |
+|---|---|
+| #73381 `pp_utils.py`: the receive is immediate on CPU | The precedent for offer 52. In the port: fix49 kept, the CPU condition removed. |
+| #69488, merged: 17 files, +393/-18 | GDN layers batch-invariant under the switch; without it nothing changes. For Qwen4Exp the switch still refuses to start: #74025. |
+| #71719 "Keep the target input embedding on the last PP stage for drafters": `qwen4_exp/nvidia/{model,mtp}.py`, `models/utils.py` | The drafter's embedding under PP - our topology. The port's hunks merged by the three-way apply without a conflict; to be looked at in the trial. |
+| #69180 "GDN ReplaySSM for Qwen3.5/3.6 speculative decoding", +1922 lines | Not ours: its own documentation says "Pipeline parallelism is not supported"; tuned on B200 and H200. |
+| #71176 "Plan the KV cache config across all pipeline stages": `kv_cache_planning.py`, `kv_cache_interface.py`, `engine/core.py` | Under PP=3 the KV pool of each stage is to be read again at the trial. |
+| #53981 "Route directly constructed embeddings through CPU offload": `model_loader/utils.py` | Next to our PLE path. The port does not touch the file. |
+| #72532: `vllm-flash-attn` bumped, `flash_attn.py` +84 | The nightly image's attention kernels: numerics to be compared at the trial, as at every move of the base. |
+| #73517: `gptq_gemm` and `ExllamaLinearKernel` removed | Neither the fork's increment nor the port names them: 0 hits in both. |
+| #70304, #73751, #72841: the parser's engine (JSON-wrapped tool arguments scanned incrementally; Ergo's arguments streamed as generated) | The fork's parser changes merged without a conflict. The fork's parser tests are the rig's half. |
+| #71936 and #54240 in `scheduler.py`, #72527 in `test_ple.py`, #73426 in `speculative.py` | Merged without a conflict. |
+| #73329 in `hf.py`: `LLM(chat_template=...)` deprecated | One import beside ours - one of the two settled below. |
+| #72532: `vllm-flash-attn` bumped, `flash_attn.py` changed in 84 lines | The nightly image's attention kernels: numerics to be compared at the trial, as at every move of the base. |
+| The Rust frontend brought "like Python" in about a dozen places (#65397, #72473, #73441, #71180 among them) | Which frontend serves the agents' requests on the new base is a question of the trial. |
+
+Main past the nightly: 11 commits, none in a file of the fork or of the port.
+One to remember: **#73672 bumps NCCL to 2.32.3** in the Docker image ("the
+multi-segment VMM IPC fix"). The nightly after this one carries another NCCL
+than production's 2.30.7, and the pipeline hop over PCIe is to be measured
+again on it.
+
+## 2. The PRs we watch
+
+Read through GitHub's API (50 of the 60 calls of an hour).
+
+- **#69488** merged 12-13 07:27 MSK. The author's note of 16:01: "With the
+  GDN layers in, Qwen4 needed three more paths to run batch invariant: the
+  PLE short conv, and the QSA attention and indexer, which refused to start
+  under VLLM_BATCH_INVARIANT=1. The follow-up is #74025."
+- **#74025** (bfoing, opened 12-13 15:54): under the switch a Qwen4 engine
+  refused to start - `VLLM batch_invariant mode is not supported for
+  QWEN4_EXP_QSA_INDEXER`. The PR makes the PLE short conv, the QSA indexer
+  and the QSA attention batch invariant on CUDA and claims the determinism
+  suite passes for Qwen4-35B-A3B-FP8; the attention row identical alone and
+  in batches of 8, 100 and 1100 rows, bf16 and fp8, decode and prefill.
+- **#74070** (carmenlok, opened 12-13 21:29): a deterministic,
+  index-ordered `top_k_per_row` without the output sort.
+- **#71326**, adaptive verification for Qwen3.8-Flash-Next: a report of
+  12-11 23:46 - on H100 fine (Qwen4-35B-A3B, MTP3, fp8 and nvfp4 KV); on
+  B200 with nvfp4 KV and adaptive verification on, gsm8k falls from 0.841 to
+  0.714 (the PrimTS decode path on SM100). Open.
+- **#67590**, RecoverSSM for the Qwen GDN: rebased, then #69180 landed and
+  it conflicts in three files; the author is weighing whether it is still
+  needed. It would support PP > 1, which #69180 does not. `needs-rebase`.
+- **#72049**, the ngram_gpu Triton scan with a right-to-left early exit:
+  benches added 12-13 on an L4 at 32k tokens, -3.4 % of the mean TPOT, gsm8k
+  0.3207 against 0.3207; waiting for a review.
+- **#55122**: the CMP 170HX comment above.
+- #70958 (the Mamba prefix-caching stall with a draft model):
+  `needs-rebase` since 12-13. #72096: in conflict on 12-12 and again on
+  12-13, resolved the same day both times. #70254: reduced to a startup
+  check, asking for a re-review. #72058: a comment on the Ascend side.
+  #70469: a long exchange on the shared-prefix junction.
+- Where they were: #71295 (silent since its merge day), #52532 and #48032
+  (12-07), #71944 and #72073 (12-11), #66787 (12-10).
+
+**The ticks did not run on 12-12 and 12-13.** No report was written between
+12-11 19:34 and today 10:34. The automation is enabled; its last run is
+12-11 18:30, its next is 12:30 today.
+
+## 3. The re-port onto 44d15cc43d
+
+A clean tree of the nightly; `git apply --3way` of Friday's patch: 57 files
+cleanly, 2 unmerged.
+
+- `vllm/renderers/hf.py`: #73329's `from .types import LiteralChatTemplate`
+  against our `from .prefix_token_cache import PrefixTokenizeCache`. Both
+  kept, in order.
+- `vllm/v1/worker/gpu/pp_utils.py`: #73381's `immediate = (self.device.type
+  == "cpu" or ...)` against fix49's post at once. Fix49 kept - it posts at
+  once on every device, CPU included - and the seven lines of the condition
+  go.
+
+The added and removed lines against Friday's patch: the same in 58 files;
+`pp_utils.py` differs only in the lines it removes.
+
+The checks (`scripts/port-checks/`, their digests in the evidence file):
+
+- compile: 59 of 59.
+- names: 147 checked, 0 problems; 0 gone; the one knob of both sides is
+  `VLLM_BATCH_INVARIANT`.
+- signatures: 2,432 calls, 184 resolved, 0 suspects; 16 classes with a
+  resolved base, 61 overrides, 0; 10 `super()` calls, 6 resolved, 0.
+- changed signatures: 6 changed, 3 removed - as on Friday. Call lines
+  upstream added: `_propose` three times in `SingleForwardSpeculator` - a
+  method of its own from #73426, a hit by name and not a call of ours - and
+  `tokenize_prompt` once, with the cache left at its default.
+- ruff 0.17.2: 75 findings in the fork's three files, the count of 12-06,
+  12-07, 12-10 and 12-11; `format --check`: 3 would be reformatted, 56
+  formatted.
+- secrets: `scan_secrets` gives `[]`; key-like assignments 0; private-range
+  addresses 0.
+- `git apply --check` on a pristine tree of the nightly: clean.
+- The checks' own self-test on a pristine tree of this nightly with the fork
+  base `f8d35134`: 6 premises and 31 checks, 0 failed.
+
+Evidence: `rebase-rc0/44d1-static-checks-20261214.txt`. The tree with the
+port staged: `rebase-rc0/wt-on-main-44d1`; Friday's `wt-on-main-b940` is
+kept beside it.
+
+**What is not proven:** that it runs. The rig's half is one command, by the
+word:
+
+    NEW_BASE=44d15cc43dd72c1ef9eca8e37ff08704897eb7b8 scripts/upstream-run.sh --diff /home/givis/Projects/vllm/rebase-rc0/on-main-44d15cc43d-20261214.diff
+
+about an hour and a half beside production, with the QSA warm check on GPU 1
+at the end. Then the server-down trial, by the word too.
+
+## 4. What else was written
+
+- `scripts/upstream-watchlist.txt`: #74025 and #74070 added.
+- `runs/offer52-upstream-text-20261211.md`: #73381 named as the precedent.
+
+## 5. Offer 57
+
+When #74025 is merged and the base has moved to a nightly that carries it:
+boot the candidate with `VLLM_BATCH_INVARIANT=1` and speculative decoding
+off, and run `bi_probe.py` on it. That tells two things nothing else can:
+whether the SM80 stack can be made batch-invariant at all, and what the
+switch costs in speed here. A window with the server down; not before the
+merge.
+
+## What waits for the word
+
+- `install.sh` of the engine on the host (the 04:32 pass builds the wrong
+  twin until then; three nights have passed so).
+- The rig's half of the port: the command above.
+- The server-down trial on the new nightly, after it is green.
+- `bi_probe.py`: carried to the rig and read on the server (the server has
+  been in use since 12-11).
+- Offer 55's probe on GPU 1; offer 56's reading of the decode row's kernels
+  under MTP-4 (no GPU needed).
+- Sending offer 52's text.
+- Offer 57, when #74025 merges.
+
+## State (10:50 MSK)
+
+- Production: main f8d35134 + fork a2184930ac, A1; the container of 12-11
+  09:18:37, restarts 0; health 200 at 10:34. No reboot of the host since:
+  the container would have restarted with it.
+- The host: the engine of 12-11 not installed; `install.sh` by the word.
+- The workstation: 98 GB free of 469 (it was 3.3 GB on 12-11 evening).
+
+## The data
+
+- On the workstation, `~/Projects/vllm/rebase-rc0/`: the patch of the port,
+  the evidence file, the tree with the port staged.
+- The tick's report of today:
+  `~/Projects/vllm/upstream-watch/reports/20261214T073458Z.txt` (not
+  committed, as the ticks' reports are not).

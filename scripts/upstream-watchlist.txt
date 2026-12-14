@@ -43,3 +43,5 @@
 47584    # [Spec Decode][Perf] Rowwise-fp8 draft lm_head for DSpark (opt-in)
 72098    # [Core] Opt in to reserving KV blocks for running prefills at admission
 72058    # [Bugfix][Spec Decode] Drop the skip_drafts vote when DP coordination is skipped
+74025    # [Feature] Batch invariance for Qwen4 (PLE short conv, QSA attention and indexer)
+74070    # [Kernel] Deterministic, index-ordered top_k_per_row without the output sort
