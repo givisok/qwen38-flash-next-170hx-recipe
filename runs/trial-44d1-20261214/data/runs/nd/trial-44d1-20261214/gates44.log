@@ -1,0 +1,5 @@
+2026-12-14T15:25:42Z gates rc=0
+2026-12-14T15:25:42Z   2026-12-14T15:24:59Z gate config rc=0 :: (MainProcess pid=13) WARNING 12-14 15:24:41 [model.py:2986] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None ;layer types      pass: linear_attention x36, indexed_attention x12: every name is one the model's code writes (32 files of models/qwen4_exp/ and nvidia/);
+2026-12-14T15:25:42Z   2026-12-14T15:25:42Z gate model rc=0 :: (MainProcess pid=13) WARNING 12-14 15:25:24 [model.py:2986] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None ;TARGET MODEL BUILT in 1 s: Qwen4ExpForConditionalGeneration, 24,754,653,297 stored weight elements on meta;DRAFT MODEL BUILT in 0 s: Qwen4ExpMTP, 2,692,599,808
+2026-12-14T15:25:42Z   2026-12-14T15:25:42Z gates: config rc=0, model rc=0
+2026-12-14T15:25:42Z health 200; containers: qwen-intel 

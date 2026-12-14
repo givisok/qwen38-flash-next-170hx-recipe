@@ -79,7 +79,7 @@ check "no restore: production came back healthy" test ! -e $c/restored
 
 echo "== 7 the script parses, and its default deadline is in the future of the trial it guards"
 check "bash -n" bash -n "$S"
-check "the default deadline line carries its zone before -d" grepf "TZ=Europe/Moscow date -d '2026-12-11 08:15:00' +%s" "$S"
+check "the default deadline line carries its zone before -d" grepf "${EXPECT_LINE:-TZ=Europe/Moscow date -d '2026-12-11 08:15:00' +%s}" "$S"   # EXPECT_LINE: a copy's own deadline line
 
 echo "== 8 a knob command that ends in an exit cannot end the backstop"
 c=$(mk exitstub vllm-jump-test:a7969e71 200)
@@ -97,7 +97,7 @@ check "the driver was not ended" test ! -e $c/killed
 check "no restore" test ! -e $c/restored
 
 echo "== 10 the script's default deadline: 08:15 MSK of 2026-12-11 on this box's date (the rig's live run caught an empty one)"
-want=$(date -u -d '2026-12-11 05:15:00' +%s)
+want=$(date -u -d "${EXPECT_UTC:-2026-12-11 05:15:00}" +%s)   # EXPECT_UTC: a copy's own default deadline, in UTC
 got=$(bash -c 'DEADLINE=${DEADLINE:-$(TZ=Europe/Moscow date -d "$(grep -oE "[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}" "$1" | head -n 1)" +%s)}; echo $DEADLINE' _ "$S")
 check "the script's default deadline computes to the epoch of 05:15 UTC (08:15 MSK)" test "$got" = "$want"
 

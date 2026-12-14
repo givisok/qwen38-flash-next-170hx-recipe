@@ -126,7 +126,7 @@ check "no draws" test ! -e $c/drawn
 echo "== 15 the guard is not running: said so, no draws"
 c=$(mk noguard); echo "$(date -u +%FT%TZ) KEPT candidate serving" > $c/j/trial.status
 go $c 'false' GUARD_CMD=false DRAW="$(draws $c)" > /dev/null
-check "said so" grepq "the trial's guard is not running: start guard49.sh, then trial49.sh, then this watcher" $c/trial49-kept.log
+check "said so" grepq "the trial's guard is not running: start guard[0-9]+\.sh, then trial[0-9]+\.sh, then this watcher" $c/trial49-kept.log   # the names of the trial's own starters (49 on 12-11, 44 on 12-14)
 check "no draws" test ! -e $c/drawn
 
 echo "== 16 no guard file: the watcher's own start is the reference - a line older than it is not this trial's"

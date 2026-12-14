@@ -1,0 +1,7 @@
+== bi_probe tag=prod-before-44d1 sets=decode,split start 2026-12-14T14:25:16Z
+
+== decode: task py, 300 tokens, 3 requests for each company
+   control, alone: identical=True | 32/32 tokens cached of the prompt
+   decoders: request 1 identical=True | 300 logprobs compared | in flight streams 6, prefills 0 -> streams 6, prefills 0
+   decoders: request 2 identical=False | the text differs from char 527 of 1288 / 1177 bytes; logprobs differ in 292 of 300, first at token 0; the control's margin there 8.7500; 161 tokens differ | in flight streams 6, prefills 0 -> streams 6, prefills 0
+2026-12-14T14:25:35Z rc=143

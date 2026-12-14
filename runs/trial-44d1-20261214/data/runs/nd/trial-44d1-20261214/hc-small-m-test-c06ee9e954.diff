@@ -1,0 +1,102 @@
+From c06ee9e954c5f426e5ef32c758ef7279a828607c Mon Sep 17 00:00:00 2001
+From: deploy <deploy@local>
+Date: Mon, 14 Dec 2026 18:05:56 +0000
+Subject: [PATCH] tests: the SM80 small-M dispatch test on upstream's arm
+ (#72822), carried from 9ce787768d
+
+On the base of 2026-12-14 (44d15cc43d) the SM80 arm is upstream's own, as on
+2026-12-10: it asks the capability family, takes the kernel below 32 tokens,
+the Triton up projection from 32 tokens on, and warms 32 rows. The fork's
+increment carries the test of its own arm (16 tokens, the exact capability),
+which read 5 failed of 27 in the trial of 2026-12-14. The adaptation was
+written on 2026-12-11 for the fix branch (9ce787768d) and never carried into
+jump/develop. Tests only: vllm/ is untouched.
+---
+ .../models/qwen4_exp/test_hc_small_m_sm80.py  | 35 ++++++++++++++-----
+ 1 file changed, 26 insertions(+), 9 deletions(-)
+
+diff --git a/tests/models/qwen4_exp/test_hc_small_m_sm80.py b/tests/models/qwen4_exp/test_hc_small_m_sm80.py
+index 3a64b58d14..f59660b123 100644
+--- a/tests/models/qwen4_exp/test_hc_small_m_sm80.py
++++ b/tests/models/qwen4_exp/test_hc_small_m_sm80.py
+@@ -3,7 +3,11 @@
+ """The fused small-M HC up-projection + gate mix (upstream #70750) on sm80: the
+ kernel against the unfused path it replaces, and the dispatch GatedResidual
+ makes on a capability-80 card (fork branch jump/feat/hc-small-m-sm80;
+-runs/hc-small-m-sm80-20261201.txt in the recipe repo)."""
++runs/hc-small-m-sm80-20261201.txt in the recipe repo). On the base of
++2026-12-10 the SM80 arm is upstream's own (#72822): it asks the capability
++family, takes the kernel below 32 tokens, the Triton up projection from 32
++tokens on, and warms 32 rows - the expectations below are its.
++"""
+ 
+ import pytest
+ import torch
+@@ -77,12 +81,21 @@ def _gated_residual(monkeypatch, capability: int, batch_invariant: bool = False)
+     monkeypatch.setattr(
+         current_platform, "is_device_capability", lambda c: capability == c
+     )
++    # upstream's SM80 arm asks the capability family: answered for 80 only
++    # (SM100 and SM120 stay off here, as they did)
+     monkeypatch.setattr(
+-        current_platform, "is_device_capability_family", lambda c: False
++        current_platform,
++        "is_device_capability_family",
++        lambda c: c == 80 and capability == 80,
+     )
+     monkeypatch.setattr(torch.accelerator, "current_device_index", lambda: 0)
+     monkeypatch.setattr(envs, "VLLM_BATCH_INVARIANT", batch_invariant)
+     monkeypatch.setattr(small_m_module, "hc_up_gate_mix_small_m", recorder)
++    # upstream's SM80 arm takes the Triton up projection from 32 tokens on: a
++    # second stand-in, so that path is recorded and not run (a Triton kernel
++    # does not run on the CPU tensors of this test)
++    recorder.triton = _Recorder()
++    monkeypatch.setattr(hc_module, "hc_up_gate_mix_triton", recorder.triton, raising=False)
+ 
+     def gate_mix(xn: torch.Tensor, gate: torch.Tensor, hc_count: int):
+         # hc_gate_mix is a Triton kernel; the same arithmetic in torch for CPU
+@@ -117,16 +130,15 @@ def _run(module, num_tokens: int) -> torch.Tensor:
+         )
+ 
+ 
+-# upstream dispatches the kernel on SM90 (M <= 16), SM100 and SM120 (M <= 32);
+-# here it is also taken on capability 80 for M <= 16 (one row group per CTA;
+-# at M = 32 it gains nothing)
++# upstream dispatches the kernel on SM90 (M <= 16), SM100 and SM120 (M <= 32)
++# and, since #72822, on capability 80 for M < 32
+ @pytest.mark.parametrize(
+     ("capability", "num_tokens", "fused"),
+     [
+         (80, 1, True),
+         (80, 5, True),
+         (80, 16, True),
+-        (80, 17, False),
++        (80, 17, True),
+         (80, 48, False),
+         (90, 5, True),
+         (90, 16, True),
+@@ -146,13 +158,18 @@ def test_dispatch_by_capability_and_m(
+     # which this fake leaves off.
+     assert (recorder.warmup is not None) is (capability in (80, 90))
+     if capability == 80:
+-        # (hidden, rank, rows covered, dtype, device): one compiled variant
+-        assert recorder.warmup == (64, 32, 16, torch.bfloat16, 0)
++        # (hidden, rank, rows covered, dtype, device): one compiled variant,
++        # warmed for the largest threshold in _up_gate_mix
++        assert recorder.warmup == (64, 32, 32, torch.bfloat16, 0)
+     elif capability == 90:
+         assert recorder.warmup == (64, 32, 32, torch.bfloat16, 0)
+     out = _run(module, num_tokens)
+     assert recorder.calls == ([num_tokens] if fused else [])
+-    if not fused:
++    if capability == 80 and num_tokens >= 32:
++        assert recorder.triton.calls == [num_tokens], "the Triton up projection"
++    else:
++        assert recorder.triton.calls == []
++    if not fused and not recorder.triton.calls:
+         assert out.abs().sum() > 0, "the unfused path must compute something"
+ 
+ 
+-- 
+2.43.0
+

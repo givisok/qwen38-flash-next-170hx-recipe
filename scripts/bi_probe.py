@@ -15,7 +15,9 @@ with its control's bit for bit.
           compared starts decoding at once), then beside
             decoders  STREAMS sampled streams of STREAM_TOKENS tokens
             prefill   PREFILLS cold prompts of PREFILL_TOKENS tokens, still
-                      prefilling when the request is sent
+                      prefilling when the request is sent (600,000 by
+                      default: alone on this rig a 200,000-token prefill was
+                      over before a 300-token request ended, 2026-12-14)
             both      the two together
           REPEATS requests for each company, then the control again. A
           request is compared by its text, its tokens and its chosen
@@ -30,12 +32,17 @@ with its control's bit for bit.
             shared    cold and whole again while another prompt of twice
                       the length is prefilling beside it: the token budget
                       is shared, so the chunk ends fall elsewhere
-            hit       the prompt's first part asked first (so it is in the
-                      prefix cache), then the whole prompt: a hit; the
-                      logprobs of the part after the cached tokens against
-                      the control's
-          Position by position: how many differ, the first one, the top-1
-          flips.
+            hit       the prompt's first part asked first without a salt
+                      (so it is in the prefix cache), then the whole prompt
+                      again: a hit. A request with prompt_logprobs reads
+                      nothing from the prefix cache (on 2026-12-14
+                      production answered cached 0; the engine's limit for
+                      such a request is 0), so the hit is read through a
+                      generation: MAX_TOKENS greedy tokens and their
+                      logprobs against a cold generation's - with its own
+                      control, two cold generations
+          Position by position for the prompt's logprobs: how many differ,
+          the first one, the top-1 flips.
 
 The criteria, written before any number is read:
   INVARIANT       every control pair identical and every request identical
@@ -51,7 +58,7 @@ a reading to track, not a gate: a gate needs a fix first.
 usage: python3 bi_probe.py <tag> [--sets decode,split] [--repeats 3]
                             [--tasks 1] [--max-tokens 300]
                             [--streams 6] [--stream-tokens 3000]
-                            [--prefills 1] [--prefill-tokens 200000]
+                            [--prefills 1] [--prefill-tokens 600000]
                             [--split-tokens 65536] [--company-cap 1800]
                             [--out DIR]
 The exit code is 0 for a reading (INVARIANT or NOT INVARIANT), 2 for NO
@@ -147,12 +154,16 @@ class InFlight:
         return f"streams {d['streams']}, prefills {d['prefills']}"
 
 
-def ask_g(ns, task, max_tokens, lps=2):
+def ask_g(ns, task, max_tokens, lps=2, prompt=None, salt=None):
     """one greedy request: text, token ids, the chosen tokens' logprobs and the top-2 at each; lps: how many
-    logprobs to ask for (0: none). A server that refuses them says so in `refused`."""
-    body = {"model": "qwen3.8", "prompt": task, "max_tokens": max_tokens, "temperature": 0}
+    logprobs to ask for (0: none); prompt: token ids in place of the task (the split set's hit);
+    salt: the prefix cache's salt (a cold request). A server that refuses logprobs says so in `refused`."""
+    t0 = time.time()
+    body = {"model": "qwen3.8", "prompt": task if prompt is None else prompt, "max_tokens": max_tokens, "temperature": 0}
     if lps:
         body.update(logprobs=lps, return_tokens_as_token_ids=True)
+    if salt:
+        body["cache_salt"] = salt
     try:
         r = ns["post"](body)
     except urllib.error.HTTPError as e:
@@ -166,7 +177,8 @@ def ask_g(ns, task, max_tokens, lps=2):
     u = r.get("usage") or {}
     return {"text": ch["text"], "ids": list(lg.get("tokens") or []), "lps": list(lg.get("token_logprobs") or []),
             "tops": list(lg.get("top_logprobs") or []),
-            "cached": (u.get("prompt_tokens_details") or {}).get("cached_tokens"), "err": None}
+            "cached": (u.get("prompt_tokens_details") or {}).get("cached_tokens"), "tokens": u.get("prompt_tokens"),
+            "seconds": time.time() - t0, "err": None}
 
 
 def margin(ans, i):
@@ -388,7 +400,8 @@ def set_split(ns, a, flight, res):
     whole = head + " " + tail
     ids = tokenize(ns, whole)
     cut = len(tokenize(ns, head))      # the whole prompt's first tokens: a true prefix at the token level
-    one = res["split"] = {"control_ok": False, "shared": None, "hit": None, "error": None}
+    one = res["split"] = {"control_ok": False, "gen_control_ok": False, "gen_control": "not read", "shared": None, "hit": None,
+                          "error": None}
     try:
         first = ask_prompt(ns, ids, f"{nonce}-1")
         second = ask_prompt(ns, ids, f"{nonce}-2")
@@ -431,23 +444,41 @@ def set_split(ns, a, flight, res):
             + ("" if one["shared"]["beside"] else " | NOT beside" if open_ else " | nothing to compare"))
     end_company([th], "the other prefill", a)
 
+    # hit: the prompt's first part asked first without a salt (so it is in the prefix cache), then the whole
+    # prompt again without a salt. A request with prompt_logprobs reads nothing from the prefix cache (the
+    # engine's limit for such a request is 0: on 2026-12-14 production answered cached 0, and the first form of
+    # this arm could never read), so the hit is read through a generation - with its own control, two cold ones.
+    g1 = ask_g(ns, None, a.max_tokens, a.lps, prompt=ids, salt=f"{nonce}-G1")
+    g2 = ask_g(ns, None, a.max_tokens, a.lps, prompt=ids, salt=f"{nonce}-G2")
+    if g1["text"] is None or g2["text"] is None:
+        one["error"] = g1["err"] or g2["err"]
+        say(f"   hit: not read | the cold generations: {one['error']}")
+        return
+    dc = compare_g(g1, g2)
+    one["gen_control_ok"] = dc["same"]
+    one["gen_control"] = "identical" if dc["same"] else "differs"
+    say(f"   control of the hit, two cold generations: identical={dc['same']} | "
+        + (f"{dc['n']} logprobs compared" if dc["same"] and dc["n"] else describe_g(g1, g2, dc))
+        + f" | cached {g1['cached']}/{g2['cached']}")
     try:
-        ask_prompt(ns, ids[:cut], None)      # no salt: from here on the first part is in the prefix cache
-        hit = ask_prompt(ns, ids, None)
+        ns["post"]({"model": "qwen3.8", "prompt": ids[:cut], "max_tokens": 1, "temperature": 0})   # no salt: the first part goes into the cache
     except Exception as e:
         one["error"] = f"{type(e).__name__}: {str(e)[:160]}"
-        say(f"   hit: not read | {one['error']}")
+        say(f"   hit: not read | the first part could not be asked: {one['error']}")
         return
-    from_pos = hit["cached"] or 0
-    d = compare_prompt(first, hit, from_pos)
-    read = d["n"] > 0 and from_pos > 0
+    hit = ask_g(ns, None, a.max_tokens, a.lps, prompt=ids)   # no salt
+    if hit["text"] is None:
+        one["error"] = hit["err"]
+        say(f"   hit: not read | {hit['err']}")
+        return
+    d = compare_g(g1, hit)
+    read = (hit["cached"] or 0) > 0
     one["hit"] = dict(d, cached=hit["cached"], beside=read)
     if read:
         say(f"   hit, the first part cached: identical={d['same']} | {hit['cached']} of {hit['tokens']} tokens cached; "
-            f"{describe_prompt(d)} | {hit['seconds']:.1f} s")
+            f"{describe_g(g1, hit, d)} | {hit['seconds']:.1f} s")
     else:
-        say(f"   hit: not a reading | {hit['cached']} of {hit['tokens']} tokens cached: nothing after the cached "
-            f"tokens to compare | {hit['seconds']:.1f} s")
+        say(f"   hit: not a reading | {hit['cached']} of {hit['tokens']} tokens cached: no hit came | {hit['seconds']:.1f} s")
 
 
 def verdict(sets, res):
@@ -470,10 +501,13 @@ def verdict(sets, res):
     s = res.get("split")
     if "split" in sets:
         take(s is not None and s["control_ok"], s is not None and s["control_ok"], "the split control")
+        gok = s is not None and s.get("gen_control_ok", False)
+        take(gok, gok, "the control of the hit")   # the hit's own control: two cold generations
         if s is not None:
-            for arm in ("shared", "hit"):
-                r = s[arm]
-                take(s["control_ok"] and r is not None and r["beside"], r is not None and r["same"], f"split {arm}")
+            r = s["shared"]
+            take(s["control_ok"] and r is not None and r["beside"], r is not None and r["same"], "split shared")
+            r = s["hit"]
+            take(gok and r is not None and r["beside"], r is not None and r["same"], "split hit")
     return NO_READING if missing else NOT_INVARIANT if differs else INVARIANT
 
 
@@ -499,7 +533,7 @@ def main(argv=None):
     ap.add_argument("--streams", type=int, default=6)
     ap.add_argument("--stream-tokens", type=int, default=3000)
     ap.add_argument("--prefills", type=int, default=1)
-    ap.add_argument("--prefill-tokens", type=int, default=200000)
+    ap.add_argument("--prefill-tokens", type=int, default=600000)
     ap.add_argument("--split-tokens", type=int, default=65536)
     ap.add_argument("--company-cap", type=int, default=1800)
     ap.add_argument("--out", default=OUT_DIR)
@@ -507,7 +541,8 @@ def main(argv=None):
     a.lps = 2                          # the logprobs asked for; 0 when the server refuses them
     sets = [s for s in a.sets.split(",") if s]
     if not sets or any(s not in ("decode", "split") for s in sets):
-        ap.error("--sets: decode, split or both")
+        # (2026-12-14: "decode, split or both" was read on the rig as a value "both")
+        ap.error("--sets: decode, split or decode,split")
     t0 = time.time()
     say(f"== bi_probe tag={a.tag} sets={','.join(sets)} start {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}")
     res = {"decode": [], "split": None}
@@ -527,9 +562,14 @@ def main(argv=None):
     if s is None:
         sp = "not run"
     else:
+        # an arm whose control was not identical (or could not be read) has no reading, whatever its own line said
+        gok = s.get("gen_control_ok", False)
         arms = ", ".join(f"{arm} " + ("no reading" if s[arm] is None or not s[arm]["beside"]
+                                      or not (s["control_ok"] if arm == "shared" else gok)
                                       else "yes" if s[arm]["same"] else "no") for arm in ("shared", "hit"))
         sp = arms + ("" if s["control_ok"] else " | control not identical")
+        if not gok:
+            sp += " | the hit's control " + ("not read" if s.get("gen_control") == "not read" else "not identical")
     say(f"BI-PROBE {a.tag}: {v} | decode: {dec} | split: {sp} | {time.time() - t0:.0f} s")
     os.makedirs(a.out, exist_ok=True)
     json.dump({"tag": a.tag, "seconds": time.time() - t0, "sets": sets, "args": vars(a), "verdict": v, "results": res},

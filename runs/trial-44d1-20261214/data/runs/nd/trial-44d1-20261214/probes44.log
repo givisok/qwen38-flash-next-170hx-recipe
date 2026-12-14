@@ -1,0 +1,11 @@
+2026-12-14T16:07:58Z waiting for the draws of kept44.sh (the lines of /root/qwen38fn/runs/nd/trial-44d1-20261214/trial49-kept.log after this start), at most 9000 s
+2026-12-14T17:05:19Z the watcher: 2026-12-14T17:05:17Z the draws rc=0 :: prompt_tokens=19 ttft=0.19 s;prompt_tokens=139242 ttft=15.31 s;prompt_tokens=139242 ttft=15.37 s;
+2026-12-14T17:05:19Z the references on production: image vllm-jump-test:44d15cc4
+2026-12-14T17:05:25Z probe retention rc=0 in 6 s -> prod-retention.out
+2026-12-14T17:06:30Z probe hermes rc=0 in 65 s -> prod-hermes.out
+2026-12-14T17:08:01Z probe interleave rc=0 in 91 s -> prod-interleave.out
+2026-12-14T17:08:20Z probe hermes-raw rc=0 in 19 s -> prod-hermes-raw.out
+2026-12-14T17:08:20Z the references are taken in 181 s
+2026-12-14T17:08:20Z the four probes rc=0 in 181 s, 4 output file(s)
+2026-12-14T17:13:20Z bi_probe rc=0 in 300 s :: == wrote /root/qwen38fn/runs/nd/trial-44d1-20261214/trial44/bi/cand-44d1.json
+2026-12-14T17:13:20Z probes done: health 200

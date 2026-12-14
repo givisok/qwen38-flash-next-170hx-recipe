@@ -1,0 +1,49 @@
+2026-12-14T16:14:06Z gpu[2] stock-qsa-ref rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;26 failed, 79 passed, 38 skipped, 104 warnings in 275.53s (0:04:35);
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_hisparse_starts_with_automatic_cache_layout
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_kv_cache_spec_ignores_language_model_only
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_unfused_cache_update_ignores_padded_qk
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-1-2]
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-2-2]
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-3-2]
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-2]
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-33]
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-0-dtype1]
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-1792-dtype1]
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-0-dtype1]
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-1792-dtype1]
+2026-12-14T16:15:23Z gpu[2] stock-hc-ops rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;93 passed, 40 skipped, 18 warnings in 54.49s;
+2026-12-14T16:16:11Z gpu[2] stock-qsa-prepare rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;15 failed, 5 passed, 66 warnings in 25.32s;
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-indexer_dtype1]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-indexer_dtype0]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-indexer_dtype1]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-model-1d-indexer_dtype0]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-model-1d-indexer_dtype1]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-no-position-cache-indexer_dtype1]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-model-1d-no-position-cache-indexer_dtype0]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-model-1d-no-position-cache-indexer_dtype1]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-with-position-cache-indexer_dtype0]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-with-position-cache-indexer_dtype1]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[fresh-indexer_dtype1]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[tiled-indexer_dtype1]
+2026-12-14T16:20:06Z gpu[2] stock-topk-topp rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;7 failed, 199 passed, 100 skipped, 329 warnings in 212.73s (0:03:32);
+2026-12-14T16:20:06Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[8-None]
+2026-12-14T16:20:06Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[16-None]
+2026-12-14T16:20:06Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[None-0.5]
+2026-12-14T16:20:06Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[None-0.7]
+2026-12-14T16:20:06Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[None-0.99]
+2026-12-14T16:20:06Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[8-0.9]
+2026-12-14T16:20:06Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[4-0.5]
+2026-12-14T16:22:34Z gpu[2] stock-conv1d rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;326 passed in 128.23s (0:02:08);
+2026-12-14T16:27:01Z gpu[2] fork-qsa-ref-tiefix-off rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;26 failed, 79 passed, 38 skipped, 104 warnings in 245.57s (0:04:05);
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_hisparse_starts_with_automatic_cache_layout
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_kv_cache_spec_ignores_language_model_only
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_unfused_cache_update_ignores_padded_qk
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-1-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-2-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-3-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-33]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-0-dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-1792-dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-0-dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-1792-dtype1]

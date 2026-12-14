@@ -1,0 +1,42 @@
+cp: warning: behavior of -n is non-portable and may change in future; use --update=none instead
+cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free
+/usr/local/lib/python3.14/dist-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+..............FFFFF........                                              [100%]
+=================================== FAILURES ===================================
+_________________ test_dispatch_by_capability_and_m[80-1-True] _________________
+tests/models/qwen4_exp/test_hc_small_m_sm80.py:147: in test_dispatch_by_capability_and_m
+    assert (recorder.warmup is not None) is (capability in (80, 90))
+E   assert (None is not None) is (80 in (80, 90))
+E    +  where None = <tests.models.qwen4_exp.test_hc_small_m_sm80._Recorder object at 0x7130a2f6e7b0>.warmup
+---------------------------- Captured stderr setup -----------------------------
+[rank0]:[W1214 16:14:51.821422821 ProcessGroupGloo.cpp:527] Warning: Unable to resolve hostname to a (local) address. Using the loopback address as fallback. Manually set the network interface to bind to with GLOO_SOCKET_IFNAME. (function operator())
+_________________ test_dispatch_by_capability_and_m[80-5-True] _________________
+tests/models/qwen4_exp/test_hc_small_m_sm80.py:147: in test_dispatch_by_capability_and_m
+    assert (recorder.warmup is not None) is (capability in (80, 90))
+E   assert (None is not None) is (80 in (80, 90))
+E    +  where None = <tests.models.qwen4_exp.test_hc_small_m_sm80._Recorder object at 0x7130b4399f90>.warmup
+________________ test_dispatch_by_capability_and_m[80-16-True] _________________
+tests/models/qwen4_exp/test_hc_small_m_sm80.py:147: in test_dispatch_by_capability_and_m
+    assert (recorder.warmup is not None) is (capability in (80, 90))
+E   assert (None is not None) is (80 in (80, 90))
+E    +  where None = <tests.models.qwen4_exp.test_hc_small_m_sm80._Recorder object at 0x7130a041c410>.warmup
+________________ test_dispatch_by_capability_and_m[80-17-False] ________________
+tests/models/qwen4_exp/test_hc_small_m_sm80.py:147: in test_dispatch_by_capability_and_m
+    assert (recorder.warmup is not None) is (capability in (80, 90))
+E   assert (None is not None) is (80 in (80, 90))
+E    +  where None = <tests.models.qwen4_exp.test_hc_small_m_sm80._Recorder object at 0x7130a03b6ea0>.warmup
+________________ test_dispatch_by_capability_and_m[80-48-False] ________________
+tests/models/qwen4_exp/test_hc_small_m_sm80.py:147: in test_dispatch_by_capability_and_m
+    assert (recorder.warmup is not None) is (capability in (80, 90))
+E   assert (None is not None) is (80 in (80, 90))
+E    +  where None = <tests.models.qwen4_exp.test_hc_small_m_sm80._Recorder object at 0x7130a03b5940>.warmup
+=========================== short test summary info ============================
+FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_dispatch_by_capability_and_m[80-1-True]
+FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_dispatch_by_capability_and_m[80-5-True]
+FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_dispatch_by_capability_and_m[80-16-True]
+FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_dispatch_by_capability_and_m[80-17-False]
+FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_dispatch_by_capability_and_m[80-48-False]
+5 failed, 22 passed in 27.59s

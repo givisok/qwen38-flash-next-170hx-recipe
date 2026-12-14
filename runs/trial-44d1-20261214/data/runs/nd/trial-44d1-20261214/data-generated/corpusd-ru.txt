@@ -1,0 +1,4 @@
+nextbase-20261214T153021Z -> trial-new-20261214T160730Z ru.bin: positions 16306 of 16307; signed mean d -0.00261 nat/token; top-1 64.36% -> 64.20% (-0.16 points); flips 6.83%; mean old -1.7252, new -1.7278
+  the worst 1 % of positions: mean d -1.4558 (sum -237 nats); the best 1 %: mean d +1.4065 (sum +229 nats); the whole: -42 nats
+  moved: up 8035 (mean +0.1360), down 8241 (mean -0.1377), equal 30
+  bands of 5000 with |mean d| > 0.010:

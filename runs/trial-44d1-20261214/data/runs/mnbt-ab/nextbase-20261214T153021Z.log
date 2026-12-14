@@ -1,0 +1,237 @@
+== ab_run tag=nextbase-20261214T153021Z yml=/root/qwen38fn/configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml sections=ladder,conc,cold,logprob,contention reps=5
+== start 2026-12-14T15:30:21Z
+0, 48, 75.33 W, 1470 MHz, 1728 MHz
+1, 51, 72.62 W, 1470 MHz, 1728 MHz
+2, 48, 72.22 W, 1470 MHz, 1728 MHz
+== scheduler knobs in /root/qwen38fn/configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml
+18:pipeline-parallel-size: 3
+23:max-model-len: 1048576
+24:block-size: 1728
+25:max-num-seqs: 16
+26:max-num-batched-tokens: 8192
+27:long-prefill-token-threshold: 2048
+35:prefix-cache-retention-interval: 17280
+36:prefix-match-unit: 16
+37:enable-chunked-prefill: true
+38:async-scheduling: true
+== container
+started=2026-12-14T08:25:55.977511377Z status=running restart=unless-stopped
+== stack.yml mounted into the container
+/root/qwen38fn/configs/jump-1m-fp8-ssmbf16-mtp4-ngram.yml -> /opt/stack.yml
+== PLE residency BEFORE
+PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=72.0 MemAvailable=11.4 Cached=56.8 Shmem=1.3 GiB
+== PLE state for this arm: drop stale weight pages, warm the table (15:30:26)
+fadvise DONTNEED on 56 non-PLE shards (85.2 GiB)
+warm: read 47.68 GiB of PLE in 27.5s
+PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=72.0 MemAvailable=11.4 Cached=56.8 Shmem=1.3 GiB
+
+== battery: ab_batt
+=== ab_batt tag=nextbase-20261214T153021Z smoke=False reps=5 yml_mnbt=8192
+quiet at start: True | running/waiting=(0.0, 0.0)
+prefix: 196780 chars, 74636 tokens (/tokenize)
+
+--- section ladder (quiet=True) 15:31:06Z ---
+  [ladder] rep-1 tail~   250: ttft=4.219s hdr=0.184s prompt=75004 cached=0 new=75004 comp=2
+  [ladder] rep-1 tail~  1728: ttft=0.584s hdr=0.197s prompt=76539 cached=74304 new=2235 comp=2
+  [ladder] rep-1 tail~  3456: ttft=0.870s hdr=0.204s prompt=78919 cached=74304 new=4615 comp=2
+  [ladder] rep-1 tail~  5184: ttft=0.995s hdr=0.161s prompt=81140 cached=74304 new=6836 comp=2
+  [ladder] rep-1 tail~  6912: ttft=1.269s hdr=0.230s prompt=82804 cached=74304 new=8500 comp=2
+  [ladder] rep-1 tail~  8192: ttft=1.266s hdr=0.168s prompt=84745 cached=74304 new=10441 comp=2
+  [ladder] rep-1 tail~ 10368: ttft=1.410s hdr=0.241s prompt=86466 cached=74304 new=12162 comp=2
+  [ladder] rep-1 tail~ 13824: ttft=1.626s hdr=0.185s prompt=91063 cached=74304 new=16759 comp=2
+  [ladder] rep-1 tail~ 20736: ttft=2.048s hdr=0.271s prompt=98826 cached=74304 new=24522 comp=2
+  [ladder] rep-1 resend      : ttft=0.525s hdr=0.153s prompt=76817 cached=74304 new=2513 comp=2
+  [ladder] rep+0 tail~   250: ttft=0.535s hdr=0.249s prompt=74933 cached=74304 new=629 comp=2
+  [ladder] rep+0 tail~  1728: ttft=0.070s hdr=0.012s prompt=76817 cached=76816 new=1 comp=2
+  [ladder] rep+0 tail~  3456: ttft=0.824s hdr=0.209s prompt=79128 cached=74304 new=4824 comp=2
+  [ladder] rep+0 tail~  5184: ttft=1.147s hdr=0.165s prompt=81399 cached=74304 new=7095 comp=2
+  [ladder] rep+0 tail~  6912: ttft=1.272s hdr=0.227s prompt=82911 cached=74304 new=8607 comp=2
+  [ladder] rep+0 tail~  8192: ttft=1.312s hdr=0.177s prompt=84381 cached=74304 new=10077 comp=2
+  [ladder] rep+0 tail~ 10368: ttft=1.450s hdr=0.235s prompt=86866 cached=74304 new=12562 comp=2
+  [ladder] rep+0 tail~ 13824: ttft=1.624s hdr=0.186s prompt=90811 cached=74304 new=16507 comp=2
+  [ladder] rep+0 tail~ 20736: ttft=2.118s hdr=0.271s prompt=99558 cached=74304 new=25254 comp=2
+  [ladder] rep+0 resend      : ttft=0.067s hdr=0.009s prompt=76817 cached=76816 new=1 comp=2
+  [ladder] rep+1 tail~   250: ttft=0.516s hdr=0.233s prompt=74965 cached=74304 new=661 comp=2
+  [ladder] rep+1 tail~  1728: ttft=0.530s hdr=0.151s prompt=76927 cached=74304 new=2623 comp=2
+  [ladder] rep+1 tail~  3456: ttft=0.810s hdr=0.208s prompt=78777 cached=74304 new=4473 comp=2
+  [ladder] rep+1 tail~  5184: ttft=1.055s hdr=0.171s prompt=80838 cached=74304 new=6534 comp=2
+  [ladder] rep+1 tail~  6912: ttft=1.329s hdr=0.233s prompt=83706 cached=74304 new=9402 comp=2
+  [ladder] rep+1 tail~  8192: ttft=1.326s hdr=0.197s prompt=84405 cached=74304 new=10101 comp=2
+  [ladder] rep+1 tail~ 10368: ttft=1.486s hdr=0.240s prompt=87471 cached=74304 new=13167 comp=2
+  [ladder] rep+1 tail~ 13824: ttft=1.657s hdr=0.191s prompt=91318 cached=74304 new=17014 comp=2
+  [ladder] rep+1 tail~ 20736: ttft=2.093s hdr=0.276s prompt=99916 cached=74304 new=25612 comp=2
+  [ladder] rep+1 resend      : ttft=0.069s hdr=0.010s prompt=76817 cached=76816 new=1 comp=2
+  [ladder] rep+2 tail~   250: ttft=0.468s hdr=0.204s prompt=74956 cached=74304 new=652 comp=2
+  [ladder] rep+2 tail~  1728: ttft=0.537s hdr=0.152s prompt=76696 cached=74304 new=2392 comp=2
+  [ladder] rep+2 tail~  3456: ttft=0.804s hdr=0.205s prompt=78688 cached=74304 new=4384 comp=2
+  [ladder] rep+2 tail~  5184: ttft=1.001s hdr=0.169s prompt=80980 cached=74304 new=6676 comp=2
+  [ladder] rep+2 tail~  6912: ttft=1.300s hdr=0.237s prompt=83591 cached=74304 new=9287 comp=2
+  [ladder] rep+2 tail~  8192: ttft=1.316s hdr=0.183s prompt=84580 cached=74304 new=10276 comp=2
+  [ladder] rep+2 tail~ 10368: ttft=1.494s hdr=0.248s prompt=87325 cached=74304 new=13021 comp=2
+  [ladder] rep+2 tail~ 13824: ttft=1.666s hdr=0.197s prompt=91635 cached=74304 new=17331 comp=2
+  [ladder] rep+2 tail~ 20736: ttft=2.168s hdr=0.285s prompt=100130 cached=74304 new=25826 comp=2
+  [ladder] rep+2 resend      : ttft=0.072s hdr=0.012s prompt=76817 cached=76816 new=1 comp=2
+  [ladder] rep+3 tail~   250: ttft=0.500s hdr=0.204s prompt=74976 cached=74304 new=672 comp=2
+  [ladder] rep+3 tail~  1728: ttft=0.520s hdr=0.161s prompt=76483 cached=74304 new=2179 comp=2
+  [ladder] rep+3 tail~  3456: ttft=0.816s hdr=0.214s prompt=78637 cached=74304 new=4333 comp=2
+  [ladder] rep+3 tail~  5184: ttft=1.070s hdr=0.181s prompt=80843 cached=74304 new=6539 comp=2
+  [ladder] rep+3 tail~  6912: ttft=1.307s hdr=0.238s prompt=83040 cached=74304 new=8736 comp=2
+  [ladder] rep+3 tail~  8192: ttft=1.327s hdr=0.183s prompt=84818 cached=74304 new=10514 comp=2
+  [ladder] rep+3 tail~ 10368: ttft=1.493s hdr=0.242s prompt=87569 cached=74304 new=13265 comp=2
+  [ladder] rep+3 tail~ 13824: ttft=1.663s hdr=0.200s prompt=91161 cached=74304 new=16857 comp=2
+  [ladder] rep+3 tail~ 20736: ttft=2.139s hdr=0.285s prompt=99765 cached=74304 new=25461 comp=2
+  [ladder] rep+3 resend      : ttft=0.078s hdr=0.011s prompt=76817 cached=76816 new=1 comp=2
+  [ladder] rep+4 tail~   250: ttft=0.513s hdr=0.236s prompt=74950 cached=74304 new=646 comp=2
+  [ladder] rep+4 tail~  1728: ttft=0.557s hdr=0.163s prompt=76766 cached=74304 new=2462 comp=2
+  [ladder] rep+4 tail~  3456: ttft=0.806s hdr=0.204s prompt=78739 cached=74304 new=4435 comp=2
+  [ladder] rep+4 tail~  5184: ttft=1.000s hdr=0.175s prompt=80790 cached=74304 new=6486 comp=2
+  [ladder] rep+4 tail~  6912: ttft=1.270s hdr=0.225s prompt=82879 cached=74304 new=8575 comp=2
+  [ladder] rep+4 tail~  8192: ttft=1.326s hdr=0.180s prompt=84911 cached=74304 new=10607 comp=2
+  [ladder] rep+4 tail~ 10368: ttft=1.432s hdr=0.247s prompt=87183 cached=74304 new=12879 comp=2
+  [ladder] rep+4 tail~ 13824: ttft=1.659s hdr=0.196s prompt=91371 cached=74304 new=17067 comp=2
+  [ladder] rep+4 tail~ 20736: ttft=2.131s hdr=0.278s prompt=100686 cached=74304 new=26382 comp=2
+  [ladder] rep+4 resend      : ttft=0.072s hdr=0.010s prompt=76817 cached=76816 new=1 comp=2
+
+  LADDER SUMMARY (measured reps only):
+  tail~ | new tok | TTFT med  min    max   | prefill tok/s (new/med)
+    250 |     652 |  0.513  0.468  0.535 |    1271  (grown, 5 reps)
+   1728 |    2392 |  0.530  0.070  0.557 |    4513  (grown, 5 reps)
+   3456 |    4435 |  0.810  0.804  0.824 |    5476  (grown, 5 reps)
+   5184 |    6539 |  1.055  1.000  1.147 |    6200  (grown, 5 reps)
+   6912 |    8736 |  1.300  1.270  1.329 |    6721  (grown, 5 reps)
+   8192 |   10276 |  1.326  1.312  1.327 |    7751  (grown, 5 reps)
+  10368 |   13021 |  1.486  1.432  1.494 |    8761  (grown, 5 reps)
+  13824 |   17014 |  1.659  1.624  1.666 |   10255  (grown, 5 reps)
+  20736 |   25612 |  2.131  2.093  2.168 |   12021  (grown, 5 reps)
+      0 |       1 |  0.072  0.067  0.078 |       0  (resend, 5 reps)
+--- section ladder done in 70.1s ---
+
+--- section conc (quiet=True) 15:32:20Z ---
+  [conc] warm prefix 0: ttft=1.977s hdr=0.079s prompt=28514 cached=0 new=28514 comp=2
+  [conc] warm prefix 1: ttft=1.948s hdr=0.062s prompt=28514 cached=0 new=28514 comp=2
+  [conc] warm prefix 2: ttft=1.979s hdr=0.080s prompt=28514 cached=0 new=28514 comp=2
+  [conc] warm prefix 3: ttft=1.961s hdr=0.067s prompt=28514 cached=0 new=28514 comp=2
+  [conc] warm prefix 4: ttft=1.969s hdr=0.079s prompt=28514 cached=0 new=28514 comp=2
+  [conc] warm prefix 5: ttft=1.953s hdr=0.061s prompt=28514 cached=0 new=28514 comp=2
+  [conc] warm prefix 6: ttft=1.974s hdr=0.079s prompt=28514 cached=0 new=28514 comp=2
+  [conc] warm prefix 7: ttft=1.958s hdr=0.061s prompt=28514 cached=0 new=28514 comp=2
+  [conc] N=4 rep0: TTFT [0.88, 1.84, 2.27, 1.51] | wall 2.29s | new 22931 tok -> 9995 tok/s
+  [conc] N=4 rep1: TTFT [1.51, 0.88, 2.32, 1.94] | wall 2.35s | new 23455 tok -> 9987 tok/s
+  [conc] N=4 rep2: TTFT [0.86, 1.58, 2.30, 1.89] | wall 2.32s | new 23289 tok -> 10029 tok/s
+  [conc] N=4 rep3: TTFT [0.94, 1.54, 2.05, 2.42] | wall 2.45s | new 23195 tok -> 9470 tok/s
+  [conc] N=4 rep4: TTFT [0.90, 2.31, 1.52, 1.94] | wall 2.33s | new 22897 tok -> 9807 tok/s
+  [conc] N=8 rep0: TTFT [2.03, 1.59, 0.87, 2.53, 2.74, 3.21, 3.63, 3.99] | wall 4.02s | new 46572 tok -> 11573 tok/s
+  [conc] N=8 rep1: TTFT [0.91, 2.42, 1.97, 1.52, 2.62, 3.10, 3.45, 3.76] | wall 3.80s | new 46323 tok -> 12192 tok/s
+  [conc] N=8 rep2: TTFT [2.80, 2.92, 2.49, 0.92, 3.27, 3.13, 3.61, 4.04] | wall 4.08s | new 47272 tok -> 11600 tok/s
+  [conc] N=8 rep3: TTFT [2.17, 2.59, 2.90, 0.86, 3.22, 3.55, 3.86, 4.23] | wall 4.26s | new 47398 tok -> 11123 tok/s
+  [conc] N=8 rep4: TTFT [2.92, 0.89, 2.49, 2.79, 3.27, 3.14, 3.58, 4.01] | wall 4.05s | new 45583 tok -> 11255 tok/s
+
+  CONC SUMMARY: N | per-request TTFTs (all reps) | all-served (max TTFT) med | agg tok/s med
+  4 | [0.88, 1.84, 2.27, 1.51, 1.51, 0.88, 2.32, 1.94, 0.86, 1.58, 2.30, 1.89, 0.94, 1.54, 2.05, 2.42, 0.90, 2.31, 1.52, 1.94] | 2.313s | 10018
+  8 | [2.03, 1.59, 0.87, 2.53, 2.74, 3.21, 3.63, 3.99, 0.91, 2.42, 1.97, 1.52, 2.62, 3.10, 3.45, 3.76, 2.80, 2.92, 2.49, 0.92, 3.27, 3.13, 3.61, 4.04, 2.17, 2.59, 2.90, 0.86, 3.22, 3.55, 3.86, 4.23, 2.92, 0.89, 2.49, 2.79, 3.27, 3.14, 3.58, 4.01] | 4.014s | 11625
+--- section conc done in 80.8s ---
+
+--- section cold (quiet=True) 15:33:45Z ---
+  [cold] ~  8000 #0: ttft=1.262s hdr=0.062s prompt=13659 cached=0 new=13659 comp=8 -> 10825 tok/s
+  [cold] ~  8000 #1: ttft=1.271s hdr=0.079s prompt=13659 cached=0 new=13659 comp=8 -> 10749 tok/s
+  [cold] ~  8000 #2: ttft=1.248s hdr=0.057s prompt=13659 cached=0 new=13659 comp=8 -> 10945 tok/s
+  [cold] ~ 32000 #0: ttft=3.291s hdr=0.135s prompt=55328 cached=0 new=55328 comp=8 -> 16812 tok/s
+  [cold] ~ 32000 #1: ttft=3.248s hdr=0.101s prompt=55328 cached=0 new=55328 comp=8 -> 17033 tok/s
+  [cold] ~ 32000 #2: ttft=3.358s hdr=0.149s prompt=55328 cached=0 new=55328 comp=8 -> 16476 tok/s
+  [cold] ~120000 #0: ttft=11.016s hdr=0.398s prompt=208682 cached=0 new=208682 comp=8 -> 18944 tok/s
+  [cold] ~120000 #1: ttft=11.128s hdr=0.486s prompt=208682 cached=0 new=208682 comp=8 -> 18754 tok/s
+  [cold] ~120000 #2: ttft=11.040s hdr=0.391s prompt=208682 cached=0 new=208682 comp=8 -> 18902 tok/s
+  [cold] ~256000 #0: ttft=24.163s hdr=1.034s prompt=445388 cached=0 new=445388 comp=8 -> 18433 tok/s
+
+  COLD SUMMARY: size | TTFTs | tok/s (new/TTFT) | median
+    8000 | [1.26, 1.27, 1.25] | 10825, 10749, 10945 | 10825
+   32000 | [3.29, 3.25, 3.36] | 16812, 17033, 16476 | 16812
+  120000 | [11.02, 11.13, 11.04] | 18944, 18754, 18902 | 18902
+  256000 | [24.16] | 18433 | 18433
+--- section cold done in 91.8s ---
+
+--- section logprob (quiet=True) 15:35:21Z ---
+  [logprob] ~6000: prompt_tokens=7470 tokenize=7470 positions=7469 actual-not-returned=0 in 1.33s
+  [logprob] ~24000: prompt_tokens=29041 tokenize=29041 positions=29040 actual-not-returned=0 in 3.30s
+--- section logprob done in 6.8s ---
+
+--- section contention (quiet=True) 15:35:32Z ---
+  [contention] A: 500 tok in 22.9s, 114 deltas during B's prefill, max gap 0.40s, stalls>1s [] | B: new 200415 tok, TTFT 20.71s (9679 tok/s)
+--- section contention done in 23.0s ---
+
+wrote /root/qwen38fn/runs/mnbt-ab/nextbase-20261214T153021Z.json (wall 293s)
+rc=0
+
+== PLE residency before the standard gates
+PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=72.0 MemAvailable=11.4 Cached=56.8 Shmem=1.3 GiB
+
+== battery: std_battery
+=== 1. SOLO TG (code battery, temp 0, 400 tok, x2 rounds) ===
+  py: [171.5, 172.8] median 172.1 tok/s (decode-only)
+  rust: [223.5, 222.8] median 223.2 tok/s (decode-only)
+  edit: [229.2, 229.5] median 229.4 tok/s (decode-only)
+  sql: [377.0, 351.3] median 364.2 tok/s (decode-only)
+  battery acceptance: 64.6% | emitted/step 3.59
+=== 2. N=6 AGGREGATE (6 concurrent code tasks, 400 tok) ===
+  wall 3.7s | aggregate 644 tok/s | acceptance 63.9% | emitted/step 3.56
+=== 3. COLD PREFILL 32k (x2, unique nonce each) ===
+  run0: TTFT 3.19s | ~prefill 10.05k tok/s (approx tokens/TTFT)
+  run1: TTFT 3.20s | ~prefill 10.01k tok/s (approx tokens/TTFT)
+=== 4. NEEDLE at 64k ===
+  secret=2584 | found=True | answer head: '<think>\nThe user is asking me to recall the secret access code for the north gat'
+=== 5. GREEDY x2 byte-identity ===
+  byte-identical: True (len 1288 vs 1288)
+rc=0
+
+== battery: sd_bench 1 4
+== code ==
+  N=1: per-req median 244.0 tok/s | aggregate 244.0 tok/s | TTFT 115 ms | passes 3/3
+  N=4: per-req median 209.7 tok/s | aggregate 550.5 tok/s | TTFT 249 ms | passes 3/3
+== prose ==
+  N=1: per-req median 183.2 tok/s | aggregate 183.2 tok/s | TTFT 115 ms | passes 3/3
+  N=4: per-req median 119.4 tok/s | aggregate 458.1 tok/s | TTFT 196 ms | passes 3/3
+== structured ==
+  N=1: per-req median 285.9 tok/s | aggregate 285.9 tok/s | TTFT 115 ms | passes 3/3
+  N=4: per-req median 232.3 tok/s | aggregate 885.2 tok/s | TTFT 200 ms | passes 3/3
+rc=0
+
+== battery: needle_1m
+doc chars=1535949 tokens=1010326 (target 1010000)
+codes={'ALPHA': '969031', 'BRAVO': '091797', 'CHARLIE': '815557', 'DELTA': '150011', 'ECHO': '976679', 'FOXTROT': '044416'}
+r1 ALPHA@5%: PASS | ptok=1010360 cached=0 | ttft=59.0s total=59.0s comp=7 | '969031'
+r1 BRAVO@20%: PASS | ptok=1010361 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '091797'
+r1 CHARLIE@40%: PASS | ptok=1010362 cached=1009152 | ttft=2.8s total=2.9s comp=7 | '815557'
+r1 DELTA@60%: PASS | ptok=1010361 cached=1009152 | ttft=2.6s total=2.6s comp=7 | '150011'
+r1 ECHO@80%: PASS | ptok=1010361 cached=1009152 | ttft=2.7s total=2.7s comp=7 | '976679'
+r1 FOXTROT@95%: PASS | ptok=1010362 cached=1009152 | ttft=2.6s total=2.6s comp=7 | '044416'
+r2 ALPHA@5%: PASS | ptok=1010354 cached=1009152 | ttft=2.7s total=2.8s comp=7 | '969031'
+r2 BRAVO@20%: PASS | ptok=1010355 cached=1009152 | ttft=3.0s total=3.0s comp=7 | '091797'
+r2 CHARLIE@40%: PASS | ptok=1010356 cached=1009152 | ttft=2.8s total=2.8s comp=7 | '815557'
+r2 DELTA@60%: PASS | ptok=1010355 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '150011'
+r2 ECHO@80%: PASS | ptok=1010355 cached=1009152 | ttft=2.7s total=2.8s comp=7 | '976679'
+r2 FOXTROT@95%: PASS | ptok=1010356 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '044416'
+r3 ALPHA@5%: PASS | ptok=1010359 cached=1009152 | ttft=2.7s total=2.8s comp=7 | '969031'
+r3 BRAVO@20%: PASS | ptok=1010360 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '091797'
+r3 CHARLIE@40%: PASS | ptok=1010361 cached=1009152 | ttft=2.6s total=2.7s comp=7 | '815557'
+r3 DELTA@60%: PASS | ptok=1010360 cached=1009152 | ttft=2.8s total=2.8s comp=7 | '150011'
+r3 ECHO@80%: PASS | ptok=1010360 cached=1009152 | ttft=2.7s total=2.7s comp=7 | '976679'
+r3 FOXTROT@95%: PASS | ptok=1010361 cached=1009152 | ttft=2.6s total=2.6s comp=7 | '044416'
+ctrl ZULU (absent station): OK-neg | ptok=1010362 cached=1009152 | ttft=2.7s total=2.9s comp=32 | 'There is no secret access code for station ZULU mentioned in'
+
+=== SUMMARY (per depth, rounds in order) ===
+ALPHA@5%: ['PASS', 'PASS', 'PASS']
+BRAVO@20%: ['PASS', 'PASS', 'PASS']
+CHARLIE@40%: ['PASS', 'PASS', 'PASS']
+DELTA@60%: ['PASS', 'PASS', 'PASS']
+ECHO@80%: ['PASS', 'PASS', 'PASS']
+FOXTROT@95%: ['PASS', 'PASS', 'PASS']
+ctrl-ZULU: ['OK-neg']
+needle queries passed: 18/18
+rc=0
+
+== PLE residency END
+PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=72.0 MemAvailable=11.2 Cached=56.8 Shmem=1.3 GiB
+0, 43, 48.80 W, 1140 MHz, 1728 MHz
+1, 45, 47.51 W, 1140 MHz, 1728 MHz
+2, 43, 47.51 W, 1140 MHz, 1728 MHz
+== done 2026-12-14T15:39:49Z

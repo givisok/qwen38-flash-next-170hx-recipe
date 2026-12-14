@@ -1,0 +1,4 @@
+== bi_probe tag=prod-after-44d1 sets=decode,split start 2026-12-14T17:42:30Z
+ERR KeyError: 'QWEN38FN_API_KEY'
+BI-PROBE prod-after-44d1: NO READING | decode: not run | split: not run | 0 s
+== wrote /root/qwen38fn/runs/nd/trial-44d1-20261214/bi-after/prod-after-44d1.json

@@ -1,0 +1,14 @@
+trial 20261214T160730Z: deadline 300 min, boot timeout 1500s, keep_new=1 dry=0
+2026-12-14T16:07:30Z PREFLIGHT ok
+2026-12-14T16:07:30Z PHASE gates
+2026-12-14T16:09:00Z GATES ok
+2026-12-14T16:09:00Z PHASE baseline skipped (reusing nextbase-20261214T153021Z)
+2026-12-14T16:09:00Z PHASE stop
+2026-12-14T16:09:07Z PHASE gpu
+2026-12-14T16:27:01Z GPU tests done: 6 logs with failures (of this phase)
+2026-12-14T16:27:01Z PHASE new-boot
+2026-12-14T16:30:53Z NEW healthy in 232 s
+2026-12-14T16:30:53Z PHASE new-arm
+2026-12-14T17:03:45Z NEW arm done
+2026-12-14T17:03:45Z PHASE compare
+2026-12-14T17:03:48Z KEPT candidate serving (KEEP_NEW=1); rollback = ./run-qwen38fn-jump.sh

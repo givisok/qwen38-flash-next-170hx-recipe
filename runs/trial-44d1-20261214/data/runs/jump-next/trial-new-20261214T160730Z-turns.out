@@ -1,0 +1,8 @@
+== trial-new-20261214T160730Z-turns: first message ~40000 tokens, replies capped at 600
+turn 1: prompt=59248 cached=0 new=59248 (new user msg ~59248 tok) | reply=2 tok finish=stop | ttft=3.455s hdr=0.121s
+turn 2: prompt=60556 cached=59232 new=1324 (new user msg ~1355 tok) | reply=600 tok finish=length | ttft=0.438s hdr=0.136s
+turn 3: prompt=62777 cached=60544 new=2233 (new user msg ~1659 tok) | reply=600 tok finish=length | ttft=0.510s hdr=0.133s
+turn 4: prompt=65189 cached=62768 new=2421 (new user msg ~1850 tok) | reply=487 tok finish=stop | ttft=0.490s hdr=0.137s
+turn 5: prompt=67263 cached=65664 new=1599 (new user msg ~1626 tok) | reply=600 tok finish=length | ttft=0.462s hdr=0.141s
+turn 6: prompt=69453 cached=67392 new=2061 (new user msg ~1629 tok) | reply=472 tok finish=stop | ttft=0.517s hdr=0.150s
+wrote /root/qwen38fn/runs/mnbt-ab/trial-new-20261214T160730Z-turns-turns.json

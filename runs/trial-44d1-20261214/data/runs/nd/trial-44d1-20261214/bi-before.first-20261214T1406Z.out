@@ -1,0 +1,26 @@
+== bi_probe tag=prod-before-44d1 sets=decode,split start 2026-12-14T14:06:18Z
+
+== decode: task py, 300 tokens, 3 requests for each company
+   control, alone: identical=True | 32/32 tokens cached of the prompt
+   decoders: request 1 identical=False | the text differs from char 527 of 1288 / 1203 bytes; logprobs differ in 297 of 300, first at token 0; the control's margin there 8.7500; 160 tokens differ | in flight streams 6, prefills 0 -> streams 6, prefills 0
+   decoders: request 2 identical=False | the text differs from char 724 of 1288 / 1236 bytes; logprobs differ in 288 of 300, first at token 0; the control's margin there 8.7500; 128 tokens differ | in flight streams 6, prefills 0 -> streams 6, prefills 0
+   decoders: request 3 identical=False | the text differs from char 958 of 1288 / 1305 bytes; logprobs differ in 151 of 300, first at token 146; the control's margin there 0.7500; 79 tokens differ | in flight streams 6, prefills 0 -> streams 6, prefills 0
+   decoders: 0 of 3 identical (3 beside, 0 not beside, 0 not read) in 22 s
+   prefill: request 1 identical=False | the text differs from char 527 of 1288 / 1201 bytes; logprobs differ in 295 of 300, first at token 0; the control's margin there 8.7500; 161 tokens differ | in flight streams 0, prefills 1 -> streams 0, prefills 1
+   prefill: request 2 identical=False | the text differs from char 193 of 1288 / 1200 bytes; logprobs differ in 300 of 300, first at token 0; the control's margin there 8.7500; 250 tokens differ | in flight streams 0, prefills 1 -> streams 0, prefills 0 | NOT beside: its company was not open at both ends
+   prefill: request 3 identical=True | 300 logprobs compared | in flight streams 0, prefills 0 -> streams 0, prefills 0 | NOT beside: its company was not open at both ends
+   prefill: 0 of 1 identical (1 beside, 2 not beside, 0 not read) in 35 s
+   both: request 1 identical=False | the text differs from char 527 of 1288 / 1180 bytes; logprobs differ in 298 of 300, first at token 0; the control's margin there 8.7500; 161 tokens differ | in flight streams 6, prefills 1 -> streams 6, prefills 0 | NOT beside: its company was not open at both ends
+   both: request 2 identical=False | the text differs from char 958 of 1288 / 1305 bytes; logprobs differ in 151 of 300, first at token 146; the control's margin there 0.7500; 79 tokens differ | in flight streams 6, prefills 0 -> streams 6, prefills 0 | NOT beside: its company was not open at both ends
+   both: request 3 identical=False | the text differs from char 958 of 1288 / 1305 bytes; logprobs differ in 151 of 300, first at token 146; the control's margin there 0.7500; 79 tokens differ | in flight streams 6, prefills 0 -> streams 6, prefills 0 | NOT beside: its company was not open at both ends
+   both: 0 of 0 identical (0 beside, 3 not beside, 0 not read) in 44 s
+   control, alone, after: identical=True
+== decode: task py in 125 s
+
+== split: a prompt of about 65536 tokens, cold and whole, then with company and from a hit
+   control, cold and whole: identical=True | 110533 positions the same | 110534 tokens, cached 0/0, 9.8 and 9.5 s
+   shared, cold beside another prefill: identical=False | 110152 of 110533 differ, first at 1, max 7.0824, mean 0.0052, flips 204 (first at 10) | in flight streams 0, prefills 1 -> streams 0, prefills 1, cached 0, 17.0 s
+   hit: not a reading | 0 of 110534 tokens cached: nothing after the cached tokens to compare | 9.5 s
+BI-PROBE prod-before-44d1: NO READING | decode: py: decoders 0/3, prefill 0/1, both no reading | split: shared no, hit no reading | 180 s
+== wrote /root/qwen38fn/runs/nd/trial-44d1-20261214/bi-before/prod-before-44d1.json
+2026-12-14T14:09:18Z rc=2

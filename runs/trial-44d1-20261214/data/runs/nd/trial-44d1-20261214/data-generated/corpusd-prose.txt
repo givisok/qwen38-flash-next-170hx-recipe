@@ -1,0 +1,10 @@
+nextbase-20261214T153021Z -> trial-new-20261214T160730Z prose.bin: positions 68092 of 68093; signed mean d -0.01272 nat/token; top-1 57.80% -> 57.76% (-0.04 points); flips 9.28%; mean old -2.0340, new -2.0467
+  the worst 1 % of positions: mean d -2.1931 (sum -1491 nats); the best 1 %: mean d +1.9725 (sum +1341 nats); the whole: -866 nats
+  moved: up 34184 (mean +0.1834), down 33871 (mean -0.2107), equal 37
+  bands of 5000 with |mean d| > 0.010:
+    @   5000-10000    n=5000   mean d -0.0163 (sum -81 nats) top-1 53.6% -> 53.6%
+    @  10000-15000    n=5000   mean d -0.0624 (sum -312 nats) top-1 47.1% -> 46.9%
+    @  15000-20000    n=5000   mean d -0.0317 (sum -158 nats) top-1 56.4% -> 56.1%
+    @  25000-30000    n=5000   mean d -0.0193 (sum -96 nats) top-1 52.6% -> 52.7%
+    @  35000-40000    n=5000   mean d -0.0294 (sum -147 nats) top-1 59.6% -> 59.1%
+    @  50000-55000    n=5000   mean d -0.0133 (sum -66 nats) top-1 60.8% -> 60.2%

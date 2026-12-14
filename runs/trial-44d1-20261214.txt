@@ -1,0 +1,261 @@
+# The server-down trial of 2026-12-14: the nightly 44d15cc43d + the hand port of the fork, the gated config - against production (main f8d35134 + fork a2184930ac, A1)
+
+## The word, the clock
+
+- The word: «да затягивай новое проанализируй и погнали. сервер можно трогать» - in reply to the 12:30 tick's report (its last line asked whether the server could be used for the port's 1.5 h beside production and the reading of `bi_probe.py`). Read as: the preparation on the rig, the measurement set on production, the server-down trial with its kept window. A switch of production to the new base is not in it: that is a word after the numbers.
+- The session reached the word at 16:34 MSK (I wrote "12:36" in the first status line of this run: wrong by four hours - the clock was not read before it was written). 16:34:49 the preparation started (`runs/nd/watch/20261214.status`); its preconditions held at 16:36:50: health 200, production on its image and tree, launcher and yml as expected, PLE 47.68/47.68 GiB (100.0 %), anon 11.20 GiB of the guard line 18.52 GiB (side containers capped at 6g), 928 GiB free, the server quiet.
+- The image: fetched from 16:36:50, blob by blob. At 17:00: 2.21 GiB verified of 9.4 after 23 minutes, 5.83 GiB in flight, a done-rate of 2.4 MiB/s, with read timeouts (the 21st attempt on one blob at 3009 of 3962 MiB).
+- Production's container is the one of 12-11, started 12-14 11:25:55 MSK: CT101 was rebooted by hand at 11:25 (a root login on the console at 11:24:37, `sudo` at 11:25:40). The host was not rebooted (its boot is 12-09 18:51), the A100 reads 250 W, `ple-lock` and `ple-autowarm` are active, health 200.
+
+## The criteria, written before the numbers (17:05 MSK)
+
+The rule's six lines, as applied on 12-10 and 12-11, against the baseline arm taken on this boot of production:
+
+1. **Suites:** every file of the fork passes on the candidate tree; a log may fail only where the stock tree fails the same way. A failing log is read before it is called the base's own (which mode it exercises).
+2. **Boot:** HTTP 200; 0 Traceback and 0 ERROR in the boot log; the KV pool within 5 % of production's - read twice (the first boot of a new image is short), and per stage this time (#71176 plans the KV cache config across the pipeline stages).
+3. **Deterministic gates:** the needle 18/18 with the baseline's codes; the tool calls byte-identical; the deep check's gates; the recall probe with no hallucinated code; FIRST/LAST 6/6 on both paths. No sampled gate turns from pass to fail.
+4. **Likelihood:** code, prose and Russian each not under -0.010 nat/token (`corpusd.py` on the two .bin files of a corpus); the top-1 of a corpus not more than 0.5 points down.
+5. **Speed:** solo decode (sd_bench N=1, three lanes) not slower; cold prefill within +-0.5 %; the median TTFT of a turn holds; the battery's acceptance not lower; the N=8 aggregate (the mean of the three lanes' tok/s) not below the baseline's.
+6. **Greedy x2:** byte-identical on the candidate when nothing else runs beside it - a reading with its control on production under the same load (12-11: production under load answers a greedy request another way, 5 of 5 pairs beside six streams).
+
+**Improvement:** at least one material line better than the baseline's - the draft acceptance, the tokens emitted a step, solo decode, the N=8 aggregate, the storms.
+
+**No regression:** the six lines hold, and nothing outside the rule moves against production: the four probes of the kept boot beside production's own readings (the Hermes probe through the parser 84-96 Paris of 120 against 34-36 Rome; Hermes raw 124-126 of 200; the retention branch on the checkpoint; interleave), and the storms of the kept boot beside production's passes of the same day (the before pass and the after pass). A line outside its band is a regression: no switch, whatever the others say - the user overrules or not.
+
+What is already known about the rule on the base of 12-10: the N=8 aggregate was 5.9 % below production's on two trials, and the likelihood of code and prose came under the floor (-0.0119 and -0.0127). Tonight's reading says whether 121 more commits moved either.
+
+## The kit (17:00-17:05 MSK)
+
+The kit of the trial of 12-11 (`runs/offer49-20261211/`, `runs/pyspy-window-20261211/`), re-made for this candidate in `runs/trial-44d1-20261214/` and on the rig in `/root/qwen38fn/runs/nd/trial-44d1-20261214/`:
+
+- `guard44.sh` - the fixed guard (`scripts/trial-guard.sh`, 4c1682a87b01f5ae) started with its environment; its grace is 1500 s: the kept candidate's window.
+- `trial44.sh` - the launcher of `bin/base-trial.sh` (3948c7db6b2cd46e): SKIP_CPU=1 (the CPU suites ran on these trees in the preparation), KEEP_NEW=1; it refuses without a done baseline arm, without the running guard, with another container up, on a dirty tree or a tree not on this base, without the hand-off fix in `pp_utils.py`, while a driver or the preparation runs.
+- `kept44.sh` - the watcher of the KEPT mark (trial49-kept.sh with a directory and an image knob): the storm draws at K = 4, 6, 8 on the kept boot.
+- `probes44.sh` - new: after the draws, the four probes (prod-refs.sh with the candidate's image) and `bi_probe.py`; a step that did not all run is written as FAILED, never as done.
+- `deadline44.sh` - the backstop (trial49-deadline.sh with two lines changed: its directory and its deadline, 00:30 MSK of 12-15; on the rig the default computes to that time).
+- `before44.sh`, `baseline44.sh`, `after.sh`, `post44.sh` - on production: the lanes and one storm before the trial, the baseline arm, the logprobs of the boot after, the references, the lanes, a storm and `bi_probe.py` after.
+
+Checked before anything was started:
+
+- Mock tests: `tests/trial49-kept-mock-test.sh` on kept44.sh 44 ok (the original: 44 ok; without the image knob the copy refuses the stand-in's image); `tests/trial49-deadline-mock-test.sh` on deadline44.sh 31 ok (two knobs added to the test for a copy's own deadline); `tests/trial44-probes-mock-test.sh` 39 ok, and red on three broken variants of the script (no mkdir: 18 failed; no count of files: 2; no end of the wait: 5). The two tests changed only by optional knobs.
+- Two traps met on the way, both from the list of 12-11: an apostrophe inside `${VAR:?word}` broke trial44.sh at `bash -n` (written without one); the mock wrote the watcher's lines before the script's start, and the script - by design - reads only lines newer than its start (the mock now writes them after).
+- Live beside production, 16:58-17:01 MSK: the launcher refuses ("NOT STARTED: set HEAD …") and starts nothing; the backstop with a deadline 20 s ahead leaves with "production serves … nothing to do"; the guard comes on (grace 1500 s), sees production healthy, and leaves by hand ("guard off by hand"). Health 200 throughout.
+
+## bi_probe.py on production: the first reading (17:06-17:09 MSK) and what it changed
+
+The script's first run on the real server (offer 56: written 12-11, mocked 87 checks, never run on the rig).
+
+- The first start (17:02:33) refused the arguments and put no load on the server: I passed `--sets both`, and the value is `decode`, `split` or `decode,split` (the error text read as if "both" were one). The text is unambiguous now, the mock test has that exact case (89 ok). In the same wrapper `rc` was written as 0 after a failing command: `$(date …)` in the same `echo` reset `$?` - taken into a variable first, everywhere in the kit.
+- **The reading** (`bi-before.first-20261214T1406Z.out`, task py, 300 tokens, three requests a company; exit 2: NO READING by the split set's hit arm, below):
+  - control alone: identical, twice (32 of 32 prompt tokens cached on the second ask); after: identical.
+  - beside six decoders: **0 of 3 identical** - the text differs from char 527, 724 and 958 of 1288 bytes; the logprobs of the chosen tokens differ in 297, 288 and 151 of 300 (in the third from token 146 on, where the control's margin was 0.7500). As on 12-11 (five pairs of five).
+  - beside a 200,000-token cold prefill: 0 of 1 identical (first differing logprob at token 0); two more requests differed too, but their company was over before they ended ("NOT beside: its company was not open at both ends"): alone on this rig a prefill of that size is done in under 10 s, shorter than a 300-token request. The default of the company's prompt is 600,000 tokens now.
+  - both: no request beside it (the same reason), all three differed.
+  - the split set: the control, cold and whole, identical over 110,533 positions (two salts). **Cold beside another prefill of twice the length: 110,152 of 110,533 positions differ** - first at 1, mean 0.0052 nat, the largest 7.0824, 204 top-1 flips (the first at 10); 17.0 s against 9.8 s.
+  - **the hit arm could never read:** 0 of 110,534 tokens cached. A request with `prompt_logprobs` reads nothing from the prefix cache: `Request.get_prefix_cache_hit_limit` gives it `prompt_logprob_start or 0`, and no HTTP entry point of this base takes that start. The arm is read through a generation now: two cold generations (its own control), then the whole prompt again without a salt after its first part was asked - `MAX_TOKENS` greedy tokens and their logprobs against the cold one's, with the cached count on the line. A generation control that is not identical, or not read, is NO READING naming it; a hit that does not come is no reading. `tests/bi-probe-mock-test.sh`: 100 ok, 0 failed (the stand-in now answers `prompt_logprobs` with cached 0, as the server does; two modes added: no hit comes; generations of long prompts not reproducible).
+- **I stopped the preparation's suites.** The image was fetched, loaded and built by 17:10 (faster than my 18:45-19:30 estimate: the fetch picked up), both trees made at 17:10:17, the lint and the config check done at 17:11, and the CPU suites under the watchdog from 17:11:02. I read the marks last at 17:00 (still fetching) and started the second form of the reading at 17:25:16 without reading them again: the watchdog saw the load at 17:25:24 ("load 6, 3 requests finished in the last 30 s") and stopped the suites after 14 minutes - `WATCH STOPPED: the suites are stopped after 14 min, not judged`. The reading was terminated at 17:25:35. Production: restarts 0, health 200, PLE 100 % throughout; anon peak 13.04 GiB of the guard line 18.52. The preparation was started again at 17:30:35: the image and both trees are there, the suites go on from where they stopped (`runs/nd/watch/20261214.status`). Two false starts before it, one trap: a `pgrep -f` whose pattern was in its own command line counted this shell as a running follower and refused to start - the follower is asked for by an anchored pattern (`^/bin/bash scripts/upstream-run`), as lesson 68 said of other probes. Nothing more is put on the server until it ends.
+
+## The preparation, as it ended (17:30:35-18:22:09 MSK)
+
+`runs/nd/watch/20261214.status`, the second run of the day (the first was stopped at 17:25 - above). Results brought back to `~/Projects/vllm/upstream-watch/runs/20261214T143023Z/` (not committed, as the watch's results are not).
+
+- Preconditions at 17:32:36: health 200, production on its image and tree, launcher and yml as expected, PLE 100 %, anon 11.33 GiB of the guard line 17.92 GiB (side containers capped at 5g), 885 GiB free, the server quiet.
+- The image and both trees were there: `vllm-jump-test:44d15cc4` (python 3.14.11, torch 2.14.0+cu132, transformers 5.27.1, triton 3.8.0, vllm 0.35.0rc1.dev928+g44d15cc43); stock `/root/src/vllm-jump/watch-20261214-stock` at 44d15cc43d, fork `/root/src/vllm-jump/watch-20261214-fork` on `jump/watch-20261214` at **5b7ad70648** (59 files, +7067/-194); production's tree untouched (a2184930ac, clean).
+- Lint: the image's ruff 0.17.7: 78 findings, 3 files ruff format would rewrite (the fork's own files; 75 with ruff 0.17.2 on the workstation).
+- Config on production's yml: refused, as on 12-10: `prefix_cache_retention_interval (17280) must be 0 or None for Mamba and hybrid Mamba models`.
+- **The CPU suites, 48 minutes, 17:33:22-18:21:45, two taken from the first run: failing ids only on the fork - 0, in every suite and in total.**
+
+| suite | stock | the fork |
+|---|---|---|
+| parser | 1968 passed, 2 errors | 2104 passed, 2 errors |
+| core-cache | 833 passed, 37 errors | 845 passed, 37 errors |
+| sched | 423 passed | 423 passed |
+| spec | 34 failed, 196 passed, 170 skipped | 34 failed, 209 passed, 170 skipped |
+| qwen4exp | 98 passed, 403 skipped | 166 passed, 441 skipped |
+| config | 6 failed, 12 passed, 1 error | 6 failed, 12 passed, 1 error |
+| fork | no tests ran | 277 passed, 129 skipped |
+| fork-interp | no tests ran | 85 passed, 6 skipped |
+
+  The errors and the failures are the base's own, the same count on both trees; `ids-first.txt` (the ids that fail only on the fork) is empty.
+- **The warm check on GPU 1:** `WARMCHECK OK` in 22 s (`warm/qsa-warmcheck-5b7ad70648-fp8.log`: capability (8, 0), head_dim 256, heads 24/2, block_topk 512, cr 4, cache fp8; "the knob VLLM_QWEN4_QSA_FP8_Q is not read in this tree; the boot's own choice only", 10.7 s).
+- Measures: anon start 11.33, peak 14.63, end 11.35 GiB of the line 17.92; PLE 100 % before and after; restarts 0; health 200; the PLE holder took its lock again 0 times; the server quiet and well throughout.
+- `WATCH DONE: PREP AVAILABLE`. The rule's line 1 (the suites) holds before anything was stopped.
+- The two gates beside production, 18:24:16-18:25:42 (`gates44.sh`, GATES_ONLY): the config gate rc=0 ("layer types pass: linear_attention x36, indexed_attention x12"), the model gate rc=0 (`TARGET MODEL BUILT ... 24,754,653,297 stored weight elements on meta; DRAFT MODEL BUILT ... 2,692,599,808`).
+
+## The «до» pass and the baseline arm on production (18:26-19:03 MSK)
+
+- `pre44.sh`, started 18:26:04, one detached chain; nothing else was put on the server until it ended.
+- The before pass, 18:26:05-18:30:21: the step time against N (18:26:05-18:29:49) and one draw at K=6 (18:29:49-18:30:21: the storm's 139,242 tokens with a time to first token of 16.64 s, 8,369 tok/s of prefill; the six decoders beside it 15.4 / 16.8 / 16.8 / 17.3 / 12.5 / 7.8 tok/s, the mean 14.4; no decoder error; health 200 after) - `before done`.
+- The baseline arm `nextbase-20261214T153021Z`, 18:30:21-19:03:27 (33 min 6 s): `ARM done: health 200`; the PLE table 47.68/47.68 GiB (100.0 %) at the end. `PRE DONE` at 19:03:27.
+- The draw's last line reads `errors 1`. The script counts the lines with ERROR or Traceback in the whole log of the container, and production's container carries one: the API server's traceback at its shutdown at 11:25:40 MSK - the stop before the reboot of CT101 (the engine force-killed at 08:25:45Z; the container's own start is 08:25:55Z, 0 restarts). Not a reading of the pass. (Production's draws of 12-11 read `errors 0`.)
+
+## The chain, as started (19:05-19:09 MSK)
+
+- 19:06:35, read before anything was started: health 200; one container (f8d35134, started 11:25:55, 0 restarts); the baseline tag in place; no driver, no guard, no follower; the kit's shas on the rig as tested (guard44.sh 5deb4e66674c1b0f, trial44.sh 61a1eaaba253cb63, kept44.sh 65e61e3dbc684f12, probes44.sh 3d5ff573b42e121d, postwait44.sh 6c5e57ba2c581a02, deadline44.sh 16f11ee44d7a8923, bin/base-trial.sh 3948c7db6b2cd46e, bin2/trial-guard.sh 4c1682a87b01f5ae); the DOCKER chain in the nat table.
+- 19:07:08 the guard on: grace 1500 s, end wait 120 s, poll 20 s; "the image now vllm-jump-test:f8d35134, healthy yes".
+- 19:07:30 the trial started (driver pid 97593: "deadline 300 min, boot timeout 1500s, keep_new=1 dry=0"): the candidate tree 5b7ad70648 (jump/watch-20261214, 59 files, +7067/-194); `PREFLIGHT ok`; PHASE gates.
+- 19:07:57 kept44.sh waits for KEPT; 19:07:58 probes44.sh waits for the draws (at most 9000 s); 19:07:59 postwait44.sh waits for the restore (at most 14400 s); 19:08:01 the backstop armed - the deadline 00:30 MSK of 12-15.
+- 19:09:00 `GATES ok` (the two gates beside the serving stack, again); the baseline arm skipped (reusing nextbase-20261214T153021Z); PHASE stop; 19:09:07 PHASE gpu.
+
+## The trial, as it ran (19:07:30-20:42:30 MSK)
+
+- 19:09:00-19:27:01 the GPU tests on the freed cards, 17 min 54 s, 16 logs. Every file of the fork passes but one: draft-head 9, pp-hop 11, ple 156, worker-utils 78, conv1d 328, hc-ops 93, qsa-tiefix 7, marlin-order 54 - and **`fork-hc-small-m-sm80` 5 failed, 22 passed** (the first finding, below). The stock tree's own, as on 12-11: stock-qsa-ref 26 failed (the same ids as the fork's qsa-ref with the tie-fix on and off: the fp8 indexer mode this hardware cannot run), stock-qsa-prepare 15 failed, stock-topk-topp 7 failed; stock-conv1d 326 and stock-hc-ops 93 passed.
+- 19:27:01 the candidate launched; **19:30:53 `NEW healthy in 232 s`**.
+- The boot log: 0 Traceback, 0 ERROR; the fork's switches in the log (the canonical top-k, the PP int8 handoff on every stage, the FN12 cap at 864 tokens, the W4A16 draft head, `MTP draft head: loaded` x3, the PLE embedding); 6 "Unknown vLLM environment variable" - the same six as production's (the fork's knobs, read from the environment on both bases); **GPU KV cache size 8,278,144 tokens** (production 8,518,855: -2.82 %), the maximum concurrency 7.89x (8.12x).
+- 19:30:53-20:03:45 the arm trial-new-20261214T160730Z: 32 min 52 s, every step rc=0.
+- 20:03:48 `KEPT candidate serving (KEEP_NEW=1)`; the guard saw it at 20:04:03.
+- 20:04:00-20:05:17 the storm draws at K = 4 (no storm), 6, 8; 20:05:19-20:08:20 the four probes; 20:08:20-20:13:20 `bi_probe.py` (rc=0, 300 s). `probes done: health 200`.
+- 20:29:05 the window of 1500 s over: the guard restored production through switch-to.sh - the container started 20:29:07, **`the switch ended rc=0` at 20:32:45**.
+- 20:33:00-20:42:30 the post pass on production (postwait44.sh ran post44.sh): the references (3 min), the logprobs of the boot (131 s), the lane pass, one draw, and bi_probe - which left rc=2 at once (the third finding, below). `POSTWAIT DONE: post44.sh rc=0; health 200`.
+
+Nothing served 19:09:00-19:30:53 (21 min 53 s) and 20:29:05-20:32:45 (3 min 40 s); the candidate served instead of production 19:30:53-20:29:05 (58 min 12 s). The backstop stayed armed to its 00:30 and found production serving.
+
+## What was measured
+
+Baseline nextbase-20261214T153021Z (production, the boot of 11:25, taken 18:30-19:03) -> candidate trial-new-20261214T160730Z. Both stacks reproduced themselves bit-identically (the noise pairs 0.0000 everywhere); production's boot after the restore against the baseline arm: bit-identical on all four corpora (`after.sh`).
+
+The trial's text evidence, as the rig has it, is in `runs/trial-44d1-20261214/data/` (the rig's paths under it): the comparison file, the arms' logs, the driver's log, the kept window's draws and probes, the post pass's references, bi_probe's readings, the GPU log of the small-M test before the adaptation and after it, and the adaptation itself as a patch (`hc-small-m-test-c06ee9e954.diff`). No container log and no raw JSON is in the repository.
+
+### Speed
+
+| measurement | baseline | candidate | movement |
+|---|---|---|---|
+| sd_bench N=1, code / prose / structured | 244.0 / 183.2 / 285.9 | 252.3 / 192.4 / 291.6 | +3.4 / +5.0 / +2.0 % |
+| sd_bench N=4, the three lanes | 550.5 / 458.1 / 885.2 | 674.1 / 458.1 / 704.4 | mean 631.3 -> 612.2, -3.0 % |
+| sd_bench N=8, the three lanes | 1029.8 / 894.7 / 1341.4 | 1031.2 / 880.6 / 1426.1 | +0.1 / -1.6 / +6.3 % |
+| **sd_bench N=8, the mean of the lanes** | 1088.6 | 1112.6 | **+2.2 %** |
+| sd_bench N=8, per-request median | 156.9 / 118.7 / 175.9 | 158.7 / 116.0 / 192.2 | |
+| the battery, decode only: py / rust / edit / sql | 172.1 / 223.2 / 229.4 / 364.2 | 208.5 / 232.6 / 222.7 / 364.7 | +21.2 / +4.2 / -2.9 / +0.1 % |
+| the battery's acceptance at T=0, solo | 64.6 % | 71.0 % | **+6.4 points** |
+| emitted tokens a step, solo | 3.59 | 3.84 | +7.0 % |
+| the battery's N=6 aggregate (6 code tasks of 400 tokens) | 644 | 686 | +6.5 % (wall 3.7 -> 3.5 s) |
+| the battery's acceptance, N=6 / emitted a step | 63.9 % / 3.56 | 67.6 % / 3.70 | +3.7 points |
+| parallel agent turns, N=4: aggregate | 10018 | 9866 | -1.5 % |
+| parallel agent turns, N=4: all-served TTFT | 2.313 s | 2.304 s | -0.4 % |
+| parallel agent turns, N=8: aggregate | 11625 | 12045 | +3.6 % |
+| parallel agent turns, N=8: all-served TTFT | 4.014 s | 3.843 s | -4.3 % |
+| grown-tail TTFT on a cached prefix, tails of 652 to 25,612 tokens | | | -0.5 % to -6.7 % (faster); the intercept 0.550 -> 0.516 s |
+| cold prefill, 8k / 32k / 120k / 256k | | | +1.3 / +1.4 / +0.1 / +0.9 % (faster) |
+| contention: a 500-token decode beside a 200k prefill | 22.95 s | 22.20 s | the decode's longest gap 0.404 -> 0.272 s |
+| contention: the 200k prefill's TTFT | 20.71 s | 19.91 s | -3.9 % |
+| the needle's cold TTFT at 1M | 59.0 s | 58.8 s | |
+| the median TTFT of a turn, turns 2-6 | 0.405 s | 0.490 s | +21 % - **not a reading of the steady state** (the second finding, below) |
+| the deep check by depth: tokens a draft, 64k / 262k / 1.04M | 1.72 / 1.61 / 1.82 | 1.87 / 1.81 / 1.65 | |
+
+The sd_bench, battery and parallel-turn rows are tok/s (at N=1, per request); the rest are seconds.
+
+**The N=8 mean of production is not one number.** Twenty arms with sd_bench 8 are kept on the rig. The eleven on production's own build, boot to boot: 1188.8, 1127.7, 1064.8, 1091.7, 1170.8, 1164.9, 1102.7, 1081.7, 1108.4, **1180.5**, 1088.6 - a spread of 1065 to 1189, carried by the structured lane (1359 to 1656 tok/s). The candidates on the new bases, three boots on two bases: 1112.1, 1110.9, 1112.6. The verdicts of 12-10 and 12-11 on this line (-5.8 % and -5.9 %) were read against 1180.5 - the fastest of production's boots, the only one measured then. Against production's median boot (1108.4) the same candidates read +0.3 %; against tonight's, +2.2 %. One arm on one boot cannot tell five points in this lane.
+
+### Quality by likelihood - 12-11's numbers to the bit
+
+`corpusd.py` on the two .bin files of a corpus:
+
+| corpus | positions | signed mean d | top-1, baseline -> candidate | top-1 flips |
+|---|---|---|---|---|
+| code | 673,265 | **-0.01194 nat/token** | 87.98 % -> 87.55 % (-0.42 points) | 2.74 % |
+| prose | 68,092 | **-0.01272 nat/token** | 57.80 % -> 57.76 % (-0.04 points) | 9.28 % |
+| Russian | 16,306 | -0.00261 nat/token | 64.36 % -> 64.20 % (-0.16 points) | 6.83 % |
+
+- Code: the whole -8,037 nats; 287,032 positions moved up (mean +0.0691), 380,844 down (mean -0.0732); the bands of 50,000 from 50,000 to 150,000 lose -0.0620 and -0.0721 nat/token (top-1 85.9 -> 83.7 and 89.6 -> 87.1); the rest is within -0.0085 and +0.0012. Prose: the whole -866 nats; the first band -0.0166, the second -0.0019.
+- **The candidate's three .bin files (code1, code2, prose) are byte-identical to the candidate of 2026-12-11's (`cmp`).** The 500-odd commits between a7969e711d and 44d15cc43d moved nothing in the teacher-forced logprobs. The loss against production was made between f8d35134 and a7969e711d, and it sits where it sat on 12-10: two bands of the code corpus.
+
+### The deterministic gates and the deep check - hold
+
+- **Needle 1M: 18/18 on both**, the same six codes (ALPHA 969031, BRAVO 091797, CHARLIE 815557, DELTA 150011, ECHO 976679, FOXTROT 044416), the absent-station control negative on both, 1,009,152 tokens cached on the second round on both.
+- **Tool calls at T=0**: pass on every form (auto, stream, required), one call, `get_weather` with Paris and celsius, as the baseline's; the Hermes form parsed 6/6 (Paris 5 of 6 against 4 of 6) and streamed 3/3; the no-tools guard holds (0 calls); the chat form holds.
+- **The n-gram copy**: 80 lines found and in order on both (3.99 -> 3.97 accepted a draft).
+- **Recall-your-own-reply**: codes 36 found, 0 hallucinated, 0 missed, on the resumed and on the cold path, on both. **FIRST/LAST: resume 6/6 and cold 5/6 on both** - production itself missed on the cold path of conversation 0, the candidate on conversation 4's. The same answer from the two paths: codes 6/6 on both.
+- No sampled gate turned from pass to fail.
+
+### The kept boot: four probes, then the same four on production
+
+| probe | production after the restore (20:33-20:36) | candidate (20:05-20:08) |
+|---|---|---|
+| retention-branch: a branch at 19,008 / 17,280 / 34,560 / 25,920 / 20,000 tokens of a 40,000-token fill; tokens cached | 17,280 / 0 / 17,280 / 17,280 / 17,280 | 13,824 / 15,552 / 32,832 / 20,736 / 19,008 (12-10's dense reading) |
+| the fill again (the control) | 39,984 | 39,984 |
+| a 46,658-token conversation after 2 / 4 / 8 other requests of ~50k, a 200k one, an 800k one; tokens cached | 46,656 every time | 46,656 every time |
+| the same; the wall of the turn, s | 0.76 / 0.58 / 0.82 / 0.77 / 0.83 / 0.87 | 0.87 / 0.82 / 0.77 / 0.84 / 0.80 / 0.88 |
+| hermes through the parser, 120 answers: Paris/celsius - Rome/fahrenheit (the previous call) - other | **84 - 36 - 0** | **64 - 42 - 14** (6 with no call at all, 3 Paris/fahrenheit, 3 Paris without a unit, 2 without a name) |
+| hermes raw, 200 samples, no thinking: Paris/celsius - the previous call - a call without a name - other | 126 - 37 - 22 - 15 | 127 - 22 - 36 - 15 |
+
+Production's band for the parser probe is 84-96 Paris of 120 against 34-36 Rome (12-10 to 12-14); the candidate's 64 is 20 to 32 points under it, as 12-10's 57 and 48 were. Raw, the right pair comes as often (127 against 126). The two probes have not pointed the same way on any candidate; the parser probe is the one the criteria of 17:05 named, and it is outside its band.
+
+### The storms
+
+A cold 139,242-token prompt beside K decoders, time to first token: **the candidate K=6 15.31 s** (9,096 tok/s; the six decoders beside it 16.1 tok/s), **K=8 15.37 s** (9,057 tok/s; 16.4); without a storm at K=4 the decoders read 173.1 tok/s. Production the same day, K=6: 16.64 s before the trial (8,369 tok/s; the decoders 14.4), 16.05 s after (8,673 tok/s; 9.8). History: production's passes 14.9-16.7 s, the candidates' 15.05-16.55. Inside the spread on both stacks; tonight's candidate is faster than both of production's passes. No decoder error, `errors 0` on every draw of the candidate.
+
+### Greedy, alone and under load
+
+- The battery's greedy x2: the candidate byte-identical (1136 against 1136 - the same lone answer as on the two boots of 12-11); production 1288 against 1288.
+- `bi_probe.py` on the candidate (rc=0, 300 s): alone identical, before and after. Beside six decoders **0 of 3**; beside a 600k cold prefill **0 of 3** (read at both ends for the first time: 86 s); both 0 of 2. The split set: the control identical over 110,533 positions; cold beside another prefill 110,290 differ (mean 0.0033 nat, 143 top-1 flips); a generation from the half-cached prompt differs from the cold one (from character 368 of 890).
+- `bi_probe.py` on production after (by hand, 20:57:47-21:02:36; rc=2 = no reading by the "both" company - 3 of 3 not beside it, the 600k prefill was over first): alone identical; beside six decoders **0 of 3** (one with the same text, its logprobs differing in 104 of 300); beside the prefill 0 of 3; the split control identical; 110,396 differ (mean 0.0092, 390 flips); the hit arm differs (from character 122).
+- Both stacks: the same bits alone, other bits under the same load.
+
+### Production before and after the trial (two boots)
+
+The step time against N, the pass's medians, before (18:26, the boot of 11:25) -> after (20:38, the boot of 20:29), ms a step: code 17.4 / 20.5 / 22.7 / 34.6 / 33.8 / 35.2 -> 17.3 / 19.9 / 26.4 / 34.8 / 36.2 / 34.7 at N = 1, 2, 3, 4, 6, 8; prose 17.4 / 30.1 / 30.7 -> 17.5 / 26.6 / 29.4 at N = 1, 6, 8; structured 17.7 / 28.7 / 29.0 -> 17.7 / 28.6 / 29.1. Production is itself, within the spread of its passes.
+
+## Three findings around the rule's lines
+
+### 1. The fork's small-M dispatch test is red on the port (5 of 27)
+
+`tests/models/qwen4_exp/test_hc_small_m_sm80.py`, on the candidate tree: `test_dispatch_by_capability_and_m[80-1-True]`, `[80-5-True]`, `[80-16-True]`, `[80-17-False]`, `[80-48-False]` failed at `assert (recorder.warmup is not None) is (capability in (80, 90))`.
+
+The cause is not a kernel. On the bases since 2026-12-10 the SM80 arm of `_up_gate_mix` is upstream's own (#72822): it asks the capability *family*, takes the small-M kernel below 32 tokens, the Triton up projection from 32 tokens on, and warms 32 rows. The fork's increment carries the test of *its* arm (the exact capability, 16 tokens), whose fake platform answers the family with False. On 12-11 the test was adapted for the fix branch (9ce787768d, "the capability family in the fake, tokens below 32, a warmup of 32 rows") and read 27 passed there; the adaptation never went into `jump/develop`, and today's hand port - the increment replayed onto 44d15cc43d - took the original.
+
+Done now, beside production: the adaptation carried onto the candidate tree as one commit of tests only (**c06ee9e954** on top of the measured 5b7ad70648; `git diff HEAD~1 HEAD -- vllm` is empty), and the file run once more in the container of `base-trial.sh`'s `gputest` on GPU 1 beside the serving production (5g, 4 cpus; `gpu-hc-adapted.sh`, 21:06:28-21:07:22): **27 passed in 26.77 s**; health 200 before and after, the PLE table 100 %.
+
+What stays open is the difference itself: production's fork runs its own arm (the small-M kernel to 16 tokens), every candidate since 12-10 runs upstream's (to 31). Timed on 12-10 as a wash at 17-31 tokens (`runs/base-jump-trial-20261210.txt`: 10.04 against 10.08 us at 32); at a switch the fork's arm goes.
+
+### 2. The cached turn: the cache's self-check, not the port
+
+The turn's median TTFT read 0.405 -> 0.490 s, and the time to the headers of a cached turn 15-28 -> 133-150 ms. The prefix tokenization cache (offer 7, `vllm/renderers/prefix_token_cache.py`) is in the candidate tree with its hook, was on from the candidate's first prompt ("Prefix tokenization cache is on: 33 added tokens", 19:27:43), and never turned itself off: no kept container log on the rig carries its "turning itself off" line.
+
+What the candidate's counters say: **every hit of its boot was self-checked** - "5 hits ... self-checks 5", "31 hits ... self-checks 31", "102 hits ... self-checks 102" (20:12). The fork's schedule is `hits <= SELFCHECK_FIRST` (400 in the launcher), then every 500th: a hit below the 400th is tokenized again in full and compared - so a fresh boot pays the full tokenization for each of its first 400 cached turns, at 60k tokens about 110 ms, more at longer contexts. The baseline arm ran on a boot past them (410 hits, self-checks 400 at 15:38 - 4 h 13 min after its start): its hits are no longer checked, 15-28 ms to the headers.
+
+So the two arms were not in the same state, and the line was not read. The same battery on 12-11, both boots fresh: 0.516 -> 0.501 s. Twenty turn runs are kept on the rig: the time to the headers is 15-29 ms in 5 of them and 115-188 ms in 15 - every candidate, every experimental stack, and production's own arm of 12-10 20:30, a boot inside its first 400 hits. The candidate's steady state was not read tonight.
+
+### 3. The post pass ran bi_probe without the key
+
+`post44.sh` called `bi_probe.py` without the env file in its environment (probes44.sh reads it; this one did not): rc=2 at once, "NO READING | decode: not run | split: not run" - under `POSTWAIT DONE: post44.sh rc=0`, which was read as a done pass for ten minutes. The reading was taken again by hand (`bi-after.sh`, 20:57:47-21:02:36). The script now reads the key the way probes44.sh does, says NOT RUN without it, and its exit status carries every step's (`tests/trial44-post-mock-test.sh`: 38 checks; red on three broken variants - without the env file 8 failed, without the counting 10, without the refusal 7). The first run's output is kept as `bi-after.rc2-nokey.*`.
+
+## The verdict by the rule
+
+1. **Suites - holds, with one file re-read.** CPU: 0 fork-only failing ids (the preparation). GPU: as the trial ran, `fork-hc-small-m-sm80` 5 failed of 27 - the fork's test of an arm the candidate does not run; with the adaptation of 12-11 carried onto the tree (tests only), 27 passed. Every other file of the fork passes; the failing logs are the stock tree's own.
+2. **Boot - holds.** HTTP 200 in 232 s; 0 Traceback and 0 ERROR; the KV pool 8,278,144 tokens, -2.82 % - on every stage alike (the blocks 5276 / 5276 / 5167 -> 5125 / 5125 / 5021: -2.86, -2.86, -2.83 %), the new image's own use 1.3 GiB more a card. Read on one boot: the kept window kept the first; the second boot of a new image was not taken.
+3. **Deterministic gates - hold.** The needle 18/18 with the baseline's codes; the tool calls identical; the deep check's gates; the recall probe with no hallucinated code; FIRST/LAST as the baseline's (6/6 resumed, 5/6 cold on both).
+4. **Quality by likelihood - fails, as on 12-11.** Code -0.01194 and prose -0.01272 nat/token against the floor of -0.010; Russian -0.00261 holds; the top-1 of a corpus -0.42, -0.04 and -0.16 points; two bands of 50k in the code corpus -2.2 and -2.5 points. Byte-identical to the candidate of 12-11.
+5. **Speed - holds where it failed before; one line not read.** Solo decode +3.4 / +5.0 / +2.0 %; cold prefill faster (0.1-1.4 %); the battery's acceptance +6.4 points solo, +3.7 at N=6; **the N=8 aggregate +2.2 %** (and production's own boots span 1065-1189). The median TTFT of a turn: +21 % by the letter, the first-400 self-check of a fresh boot against a warm one - not a reading of the steady state.
+6. **Greedy - holds.** Byte-identical alone on the candidate, in the battery and in bi_probe's controls; with the control on production under the same load (0 of 3 beside decoders on both).
+
+**Improvements, and they are real:** the draft acceptance at T=0 +6.4 points (64.6 -> 71.0 %) with 7 % more tokens a step; solo decode +2 to +5 %; the battery's N=6 +6.5 % and the parallel turns at N=8 +3.6 %; the N=8 mean of sd_bench above tonight's production for the first time; the decode beside a 200k prefill with a third less of its longest gap; the storm 15.31 s against 16.05-16.64 s.
+
+**Regressions, and any one is enough under the word:** the likelihood of code and prose under the floor (three candidate boots, two bases); the Hermes probe through the parser at 64 Paris of 120 against production's 84-96.
+
+**The candidate is not switched.** Production stays on main f8d35134 + fork a2184930ac.
+
+What keeps every new base from a switch was made in one span of commits, f8d35134 -> a7969e711d: the likelihood loss (bands 50,000-150,000 of the code corpus) and the parser probe. Nothing after a7969e711d moved either (tonight's files are 12-11's to the bit).
+
+## Lessons
+
+- **74. A candidate's first 400 cached turns are not a reading of its cached turn.** The fork's tokenization cache checks every hit below the 400th of a boot in full tokenization; a trial's candidate is always inside them. Read the turn's TTFT in steady state (warm the cache past its 400th hit first), or say the line is not read. The same for production's own arms: 15 of the 20 kept are "slow" for this reason alone.
+- **75. An adaptation written on a trial branch is lost by the next port until it is in the increment.** The small-M test was adapted on 12-11 for one branch; today's port took the original and the fork's own file went red.
+- **76. A pass's exit status carries every step's.** `POSTWAIT DONE rc=0` stood over a step that had read nothing.
+- **77. A mean of three lanes is computed, never added by hand.** "+5.4 %" went into a status line; the number is +2.2 %.
+- **78. A mean of three lanes is read against more than one boot.** Production's N=8 moved 1065-1189 across its own boots; two verdicts stood on its fastest.
+
+## State (21:15 MSK)
+
+- Production: main f8d35134 + fork a2184930ac, A1; the container started 20:29:07 MSK, 0 restarts, health 200, the yml `jump-1m-fp8-ssmbf16-mtp4-ngram.yml` (sha16 11f6a319fd5d738a), the boot log 0 Traceback / 0 ERROR, the KV pool 8,518,855, the PLE table 47.68/47.68 GiB (100 %), one container.
+- Nothing of the trial alive but the backstop (armed to 00:30; it finds production serving and leaves).
+- The candidate: image `vllm-jump-test:44d15cc4`, the tree `/root/src/vllm-jump/watch-20261214-fork` on `jump/watch-20261214` at c06ee9e954 (5b7ad70648 as measured + one commit of tests).
+- The state file of the watch still says `last_tested` 899943466f; this trial's result is not marked there (nothing committed from the tick's side).
+
+## Offers open from here
+
+- **59** (the other session's: the KV pool's peak in the tripwire line) - open.
+- **60. The adaptation into the increment:** commit 9ce787768d's test file onto `jump/develop` (a commit of tests only on the fork's develop branch, in CT101), so the next port carries it and the fork's own file is not red again. Half a minute; no restart.
+- **61. The tokenization cache's self-check schedule:** `VLLM_PREFIX_TOKENIZE_CACHE_SELFCHECK_FIRST` from 400 to 20 (a launcher line and a restart). Every cached turn of a boot's first 400 now costs a full tokenization: tonight 4 h 13 min after the reboot, +110 ms at 60k tokens and more at longer contexts. The cache has not failed a check on this rig (400 of 400 on every logged boot; the per-tokenizer qualification runs at every start).
+- **62. The likelihood, where it is made:** bisect f8d35134 -> a7969e711d by the teacher-forced corpus - a boot, 131 s of measurement and a restore a step (about 12 min down), 8-9 steps; and on the first boot the two losing bands' 35,000 tokens as a prompt of their own (the content or the place in the context - the question of 12-10). By a word.
+- **63. The kit of the next trial:** warm the candidate's tokenization cache past its 400th hit before the turns section (300 resends, about a minute), and `bi_probe.py --prefill-tokens` above 600,000 for the "both" company (3 of 3 not beside it tonight on production).
+- 58, 57, 56, 55, 52, 51, 47, 53 - as they were.

@@ -1,0 +1,3 @@
+2026-12-14T13:58:44Z armed: the deadline 2026-12-14 16:59:04 MSK; production serves now: yes
+2026-12-14T13:59:04Z the deadline: production serves (health 200, the image vllm-jump-test:f8d35134): nothing to do
+2026-12-14T16:08:01Z armed: the deadline 2026-12-15 00:30:00 MSK; production serves now: yes

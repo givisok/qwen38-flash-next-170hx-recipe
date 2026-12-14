@@ -15,9 +15,13 @@
 # 2; a server that gives no logprobs is compared by text; the sets can be
 # chosen; the raw file carries the verdict and not the key.
 # The server modes: stable, decoders, prefill, both (another answer beside
-# that company), split-shared, split-hit (other prompt logprobs), noisy
-# (every request its own bits), flaky (requests beside streams fail),
-# text-only, text-stable (no logprobs in the answers).
+# that company), split-shared (other prompt logprobs beside another
+# prefill), split-hit (another generation after a prefix-cache hit; a
+# request with prompt_logprobs reads nothing from the cache, as on the
+# rig), no-cache (no hit comes), gen-noisy (generations of long prompts
+# only are not reproducible), noisy (every request its own bits), flaky
+# (requests beside streams fail), text-only, text-stable (no logprobs in
+# the answers).
 # Nothing here touches a server, docker or the rig: the server is a Python
 # stand-in on 127.0.0.1.
 #   usage: tests/bi-probe-mock-test.sh [the script] [the battery's real file]
@@ -46,7 +50,7 @@ import time
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-MODE = sys.argv[1]                # stable | decoders | prefill | both | split-shared | split-hit | noisy | flaky | text-only | text-stable | refuses | decode-down
+MODE = sys.argv[1]                # stable | decoders | prefill | both | split-shared | split-hit (another generation after a prefix-cache hit) | noisy | gen-noisy (only generations of long prompts) | flaky | text-only | text-stable | refuses | decode-down | no-cache
 STREAM_HOLD = float(sys.argv[2])  # seconds a stream lasts
 G_DELAY = float(sys.argv[3])      # seconds before a greedy answer
 LONG_HOLD = float(sys.argv[4])    # seconds before a prompt of the probe's split length is answered
@@ -146,21 +150,16 @@ class H(BaseHTTPRequestHandler):
                 state["prefills"] -= 1
 
     def long_prompt(self, ids, salted):
-        """a prompt with its prompt_logprobs: the first token and the cached tokens give nothing"""
+        """a prompt with its prompt_logprobs: as the engine gives it, such a request reads nothing from the prefix
+        cache (cached 0), whatever was asked before it - on 2026-12-14 production answered so"""
         with lock:
             other = state["prefills"]
-            cached = 0
             if not salted:
-                for prev in seen:
-                    k = 0
-                    while k < min(len(prev), len(ids)) and prev[k] == ids[k]:
-                        k += 1
-                    cached = max(cached, k // 16 * 16)
                 seen.append(list(ids))
         time.sleep(LONG_HOLD)
-        changed = (MODE == "split-shared" and other > 0) or (MODE == "split-hit" and cached > 0)
-        pl = [None] * min(cached, len(ids))
-        for pos in range(min(cached, len(ids)), len(ids)):
+        changed = MODE == "split-shared" and other > 0
+        pl = []
+        for pos in range(len(ids)):
             if pos == 0:
                 pl.append(None)
                 continue
@@ -174,21 +173,34 @@ class H(BaseHTTPRequestHandler):
         self.reply({"id": "r", "object": "text_completion", "created": 0, "model": "qwen3.8",
                     "choices": [{"index": 0, "text": "OK", "logprobs": None, "finish_reason": "length",
                                  "prompt_logprobs": pl}],
-                    "usage": self.usage(ids, 1, cached)})
+                    "usage": self.usage(ids, 1, 0)})
 
     def greedy(self, body, ids):
         with lock:
             state["g"] += 1
             g, s, p = state["g"], state["streams"], state["prefills"]
             key = tuple(ids)
-            cached = len(ids) if key in seen_short else 0
-            seen_short.add(key)
+            long = not isinstance(body.get("prompt"), str)   # a prompt of token ids: the split set's
+            salted = body.get("cache_salt") is not None
+            cached = 0
+            if not salted and MODE != "no-cache":
+                if long:   # the long prompts' prefix cache: whole blocks of 16 of an unsalted prompt asked before
+                    for prev in seen:
+                        k = 0
+                        while k < min(len(prev), len(ids)) and prev[k] == ids[k]:
+                            k += 1
+                        cached = max(cached, k // 16 * 16)
+                    seen.append(list(ids))
+                else:
+                    cached = len(ids) if key in seen_short else 0
+                    seen_short.add(key)
+            hit = long and cached > 0
         time.sleep(G_DELAY)
         if MODE == "flaky" and s > 0:
             return self.reply({"error": {"message": "the stand-in fails this one"}}, 500)
-        own = MODE == "noisy"   # every request its own bits: the control pair differs
+        own = MODE == "noisy" or (MODE == "gen-noisy" and long)   # every request its own bits: the control pair differs
         dep = own or (MODE in ("decoders", "text-only") and s > 0) or (MODE == "prefill" and p > 0) \
-            or (MODE == "both" and s > 0 and p > 0)
+            or (MODE == "both" and s > 0 and p > 0) or (MODE == "split-hit" and hit)
         n = body["max_tokens"]
         toks, lps, tops, words = [], [], [], []
         for i in range(n):
@@ -303,7 +315,8 @@ check "two beside both, all of it open at both ends" [ "$(lines '^   both: reque
 check "each company is summed up" [ "$(lines '^   (decoders|prefill|both): 2 of 2 identical \(2 beside, 0 not beside, 0 not read\) in [0-9]+ s$' "$T/stable.out")" = 3 ]
 check "the split control is identical, both reads cold" grepq '^   control, cold and whole: identical=True \| [0-9]+ positions the same \| [0-9]+ tokens, cached 0/0, ' "$T/stable.out"
 check "cold beside another prefill: that prefill open at both ends, the read cold" grepq '^   shared, cold beside another prefill: identical=True \| [0-9]+ positions the same \| in flight streams 0, prefills 1 -> streams 0, prefills 1, cached 0, ' "$T/stable.out"
-check "the hit: the first part cached, the rest the same" grepq '^   hit, the first part cached: identical=True \| 96 of 208 tokens cached; 112 positions the same \| ' "$T/stable.out"
+check "the hit: read through a generation, the first part cached, the answer the cold one's" grepq '^   hit, the first part cached: identical=True \| 96 of 208 tokens cached; 300 logprobs compared \| ' "$T/stable.out"
+check "the hit's own control: two cold generations, both cold" grepq '^   control of the hit, two cold generations: identical=True \| 300 logprobs compared \| cached 0/0$' "$T/stable.out"
 grepq '^BI-PROBE t1: INVARIANT \| decode: code: decoders 2/2, prefill 2/2, both 2/2 \| split: shared yes, hit yes \| [0-9]+ s$' "$T/stable.out"
 check "the verdict: INVARIANT, every company and both arms named" [ $? = 0 ]
 check "no difference printed" notgrepq 'identical=False' "$T/stable.out"
@@ -353,15 +366,33 @@ check "the hit is the control's" grepq '^   hit, the first part cached: identica
 grepq '^BI-PROBE t1: NOT INVARIANT \| decode: code: decoders 2/2, prefill 2/2, both 2/2 \| split: shared no, hit yes \| ' "$T/split-shared.out"
 check "the verdict: NOT INVARIANT, the shared read named" [ $? = 0 ]
 
-echo "== 6 other prompt logprobs after a prefix-cache hit"
+echo "== 6 another generation after a prefix-cache hit"
 b=$(server split-hit 1.5 0.1 0.5); mk_battery "$T/battery-split-hit.py" "$b"
 rc=$(go "$T/split-hit.out" "$T/battery-split-hit.py")
 check "the exit code is 0" [ "$rc" = 0 ]
 check "the split control is identical" grepq '^   control, cold and whole: identical=True \| ' "$T/split-hit.out"
 check "the shared read is the control's" grepq '^   shared, cold beside another prefill: identical=True \| ' "$T/split-hit.out"
-check "the hit differs after the cached tokens" grepq '^   hit, the first part cached: identical=False \| 96 of 208 tokens cached; [0-9]+ of 112 differ, first at [0-9]+, max 0\.0010, mean 0\.0010, flips [0-9]+ \(first at [0-9]+\) \| ' "$T/split-hit.out"
+check "the hit differs after the cached tokens: the generation against the cold one's" grepq '^   hit, the first part cached: identical=False \| 96 of 208 tokens cached; the text differs from char [0-9]+ of [0-9]+ / [0-9]+ bytes; logprobs differ in 216 of 300, first at token 84; the control.s margin there 0\.0012; 216 tokens differ \| ' "$T/split-hit.out"
 grepq '^BI-PROBE t1: NOT INVARIANT \| decode: code: decoders 2/2, prefill 2/2, both 2/2 \| split: shared yes, hit no \| ' "$T/split-hit.out"
 check "the verdict: NOT INVARIANT, the hit named" [ $? = 0 ]
+
+echo "== 6b no hit comes (a server that caches nothing): the hit arm is no reading - NO READING, the exit code 2"
+b=$(server no-cache 1.5 0.1 0.5); mk_battery "$T/battery-no-cache.py" "$b"
+rc=$(go "$T/no-cache.out" "$T/battery-no-cache.py")
+check "the exit code is 2" [ "$rc" = 2 ]
+check "the hit says that no hit came" grepq '^   hit: not a reading \| 0 of 208 tokens cached: no hit came \| ' "$T/no-cache.out"
+check "the hit's control is identical" grepq '^   control of the hit, two cold generations: identical=True \| ' "$T/no-cache.out"
+grepq '^BI-PROBE t1: NO READING \| decode: code: decoders 2/2, prefill 2/2, both 2/2 \| split: shared yes, hit no reading \| [0-9]+ s$' "$T/no-cache.out"
+check "the verdict: NO READING, the hit without a reading named" [ $? = 0 ]
+
+echo "== 6c the cold generations of a long prompt are not reproducible: the hit has no control - NO READING names it"
+b=$(server gen-noisy 1.5 0.1 0.5); mk_battery "$T/battery-gen-noisy.py" "$b"
+rc=$(go "$T/gen-noisy.out" "$T/battery-gen-noisy.py")
+check "the exit code is 2" [ "$rc" = 2 ]
+check "the hit's control says the logprobs differ" grepq '^   control of the hit, two cold generations: identical=False \| the text is the same; logprobs differ in [0-9]+ of 300, first at token 0; ' "$T/gen-noisy.out"
+check "the decode controls are identical (short prompts are not noisy here)" controls "$T/gen-noisy.out"
+grepq '^BI-PROBE t1: NO READING \| decode: code: decoders 2/2, prefill 2/2, both 2/2 \| split: shared yes, hit no reading \| the hit.s control not identical \| [0-9]+ s$' "$T/gen-noisy.out"
+check "the verdict: NO READING, the hit's control named" [ $? = 0 ]
 
 echo "== 7 a server where nothing is reproducible: the control differs - NO READING, the exit code 2"
 b=$(server noisy 1.5 0.1 0.5); mk_battery "$T/battery-noisy.py" "$b"
@@ -408,7 +439,7 @@ if [ -f "$REAL" ]; then
   check "the exit code is 0" [ "$rc" = 0 ]
   grepq '^BI-PROBE t1: INVARIANT \| decode: py: decoders 2/2, prefill 2/2, both 2/2 \| split: shared yes, hit yes \| ' "$T/real.out"
   check "the verdict: INVARIANT on the real task" [ $? = 0 ]
-  check "the split set ran on the real filler" grepq '^   hit, the first part cached: identical=True \| [0-9]+ of [0-9]+ tokens cached; [0-9]+ positions the same \| ' "$T/real.out"
+  check "the split set ran on the real filler" grepq '^   hit, the first part cached: identical=True \| [0-9]+ of [0-9]+ tokens cached; [0-9]+ logprobs compared \| ' "$T/real.out"
   check "the key of the environment is not in the output" notgrepq 'stand-in' "$T/real.out"
   check "nor in the raw file" notgrepq 'stand-in' "$T/out/t1.json"
 else
@@ -430,7 +461,12 @@ check "split only: the hit is judged, the decode set is not run" [ $? = 0 ]
 EXTRA=(--sets decode,other)
 rc=$(go "$T/sets-bad.out" "$T/battery-sets.py")
 check "an unknown set: the exit code is 2, no verdict line" [ "$rc" = 2 ]
-check "the reason is printed" grepq 'error: --sets: decode, split or both' "$T/sets-bad.out"
+check "the reason is printed" grepq 'error: --sets: decode, split or decode,split' "$T/sets-bad.out"
+check "the prefill of the company is long enough by default (600,000: a 200,000 one is over before the request ends)" grepq 'add_argument\("--prefill-tokens", type=int, default=600000\)' "$S"
+EXTRA=(--sets both)
+rc=$(go "$T/sets-both.out" "$T/battery-sets.py")
+check "'both' is not a value (12-14: it was taken for one on the rig): the exit code is 2" [ "$rc" = 2 ]
+check "the reason names the form" grepq 'error: --sets: decode, split or decode,split' "$T/sets-both.out"
 check "no verdict line" notgrepq '^BI-PROBE ' "$T/sets-bad.out"
 EXTRA=()
 
@@ -462,8 +498,9 @@ b=$(server decode-down 1.5 0.1 0.5); mk_battery "$T/battery-decode-down.py" "$b"
 rc=$(go "$T/decode-down.out" "$T/battery-decode-down.py")
 check "the exit code is 2" [ "$rc" = 2 ]
 check "the decode set says why" grepq '^   nothing could be asked: HTTPError: HTTP Error 503' "$T/decode-down.out"
-check "the split set was read all the same" grepq '^   hit, the first part cached: identical=True \| ' "$T/decode-down.out"
-grepq '^BI-PROBE t1: NO READING \| decode: code: not read \(HTTPError: HTTP Error 503.*\) \| control not identical \| split: shared yes, hit yes \| ' "$T/decode-down.out"
+check "the split set's control and its shared arm were read all the same" grepq '^   shared, cold beside another prefill: identical=True \| ' "$T/decode-down.out"
+check "the hit is read through a generation: it could not be read here, and says so" grepq '^   hit: not read \| the cold generations: HTTPError: HTTP Error 503' "$T/decode-down.out"
+grepq '^BI-PROBE t1: NO READING \| decode: code: not read \(HTTPError: HTTP Error 503.*\) \| control not identical \| split: shared yes, hit no reading \| the hit.s control not read \| ' "$T/decode-down.out"
 check "the verdict: NO READING - a control that could not be read is not a difference" [ $? = 0 ]
 
 echo "mock bi_probe: $ok ok, $bad failed"

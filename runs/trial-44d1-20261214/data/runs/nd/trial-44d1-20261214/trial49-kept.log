@@ -1,0 +1,16 @@
+2026-12-14T16:07:57Z waiting for the trial's KEPT in /root/qwen38fn/runs/jump-next/trial.status (lines newer than /root/qwen38fn/runs/nd/trial-44d1-20261214/guard.on)
+2026-12-14T17:04:00Z the trial: KEPT candidate serving (KEEP_NEW=1); rollback = ./run-qwen38fn-jump.sh
+2026-12-14T17:04:00Z the candidate is kept: the storm draws at K = 4, 6, 8
+2026-12-14T17:04:00Z stack: vllm-jump-test:44d15cc4 started 2026-12-14T16:27:01.527486731Z; py-spy py-spy 0.4.4
+2026-12-14T17:04:00Z VLLM processes: 4 (VLLM::EngineCore x1 VLLM::Worker_PP0 x1 VLLM::Worker_PP1 x1 VLLM::Worker_PP2 x1 )
+2026-12-14T17:04:00Z draw K=4, storm chars 0
+2026-12-14T17:04:16Z draw K=4 rc=0 :: decoders started in 0.60 s; not streaming yet: [];storm: prompt_tokens=19 ttft=0.19 s prefill=100 tok/s error=None;  decoders B_storm: -0.0 -0.0 -0.0 -0.0  mean 0.0 tok/s;  ctl window 10.02 s: drafts +1752 iter +890 iter_tokens +7511;health after: 200 errors 0;
+2026-12-14T17:04:16Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 110354 110355 110356
+2026-12-14T17:04:16Z draw K=6, storm chars 540000
+2026-12-14T17:04:47Z draw K=6 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=139242 ttft=15.31 s prefill=9096 tok/s error=None;  decoders B_storm: 10.2 13.9 25.7 14.9 17.3 14.7  mean 16.1 tok/s;  ctl window 10.02 s: drafts +2093 iter +1046 iter_tokens +9145;health after: 200 errors 0;
+2026-12-14T17:04:47Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 110354 110355 110356
+2026-12-14T17:04:47Z draw K=8, storm chars 540000
+2026-12-14T17:05:17Z draw K=8 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=139242 ttft=15.37 s prefill=9057 tok/s error=None;  decoders B_storm: 15.6 15.0 26.2 16.2 13.3 15.4 14.7 15.0  mean 16.4 tok/s;  ctl window 10.02 s: drafts +2720 iter +1020 iter_tokens +12039;health after: 200 errors 0;
+2026-12-14T17:05:17Z   captures: 6 raw files; workers: pgrep VLLM::Worker_PP: 110354 110355 110356
+2026-12-14T17:05:17Z health after: 200; done
+2026-12-14T17:05:17Z the draws rc=0 :: prompt_tokens=19 ttft=0.19 s;prompt_tokens=139242 ttft=15.31 s;prompt_tokens=139242 ttft=15.37 s;

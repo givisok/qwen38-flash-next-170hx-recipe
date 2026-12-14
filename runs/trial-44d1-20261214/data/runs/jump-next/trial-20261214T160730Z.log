@@ -1,0 +1,337 @@
+2026-12-14T16:07:30Z preflight
+2026-12-14T16:07:30Z serving stack: image vllm-jump-test:f8d35134, started 2026-12-14T08:25:55.977511377Z restarts 0
+2026-12-14T16:07:30Z candidate tree: 5b7ad70648 (jump/watch-20261214), 59 files changed, 7067 insertions(+), 194 deletions(-)
+2026-12-14T16:07:30Z phase 0: the two gates beside the serving stack
+2026-12-14T16:08:17Z gate config rc=0 :: (MainProcess pid=13) WARNING 12-14 16:07:59 [model.py:2986] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None ;layer types      pass: linear_attention x36, indexed_attention x12: every name is one the model's code writes (32 files of models/qwen4_exp/ and nvidia/);
+2026-12-14T16:09:00Z gate model rc=0 :: (MainProcess pid=13) WARNING 12-14 16:08:42 [model.py:2986] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None ;TARGET MODEL BUILT in 1 s: Qwen4ExpForConditionalGeneration, 24,754,653,297 stored weight elements on meta;DRAFT MODEL BUILT in 0 s: Qwen4ExpMTP, 2,692,599,808 stored weight elements on meta;
+2026-12-14T16:09:00Z gates: config rc=0, model rc=0
+2026-12-14T16:09:00Z phase 1 skipped: reusing the baseline arm nextbase-20261214T153021Z
+2026-12-14T16:09:00Z phase 2: stop the serving stack (298 min left)
+2026-12-14T16:09:01Z serving stack stopped
+2026-12-14T16:09:07Z phase 3 skipped (SKIP_CPU=1)
+2026-12-14T16:09:07Z phase 4: GPU tests on the free GPUs
+2026-12-14T16:09:35Z gpu[0] fork-draft-head rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;9 passed in 6.29s;
+2026-12-14T16:10:05Z gpu[0] fork-pp-hop rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;11 passed in 7.25s;
+2026-12-14T16:12:07Z gpu[0] fork-ple rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;156 passed, 3 skipped, 3 warnings in 99.56s (0:01:39);
+2026-12-14T16:12:59Z gpu[0] fork-worker-utils rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;78 passed, 9 warnings in 29.79s;
+2026-12-14T16:14:06Z gpu[2] stock-qsa-ref rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;26 failed, 79 passed, 38 skipped, 104 warnings in 275.53s (0:04:35);
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_hisparse_starts_with_automatic_cache_layout
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_kv_cache_spec_ignores_language_model_only
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_unfused_cache_update_ignores_padded_qk
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-1-2]
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-2-2]
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-3-2]
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-2]
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-33]
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-0-dtype1]
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-1792-dtype1]
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-0-dtype1]
+2026-12-14T16:14:06Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-1792-dtype1]
+2026-12-14T16:14:17Z gpu[1] fork-qsa-ref-tiefix-on rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;26 failed, 79 passed, 38 skipped, 113 warnings in 287.10s (0:04:47);
+2026-12-14T16:14:17Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_hisparse_starts_with_automatic_cache_layout
+2026-12-14T16:14:17Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_kv_cache_spec_ignores_language_model_only
+2026-12-14T16:14:17Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_unfused_cache_update_ignores_padded_qk
+2026-12-14T16:14:17Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-1-2]
+2026-12-14T16:14:17Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-2-2]
+2026-12-14T16:14:17Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-3-2]
+2026-12-14T16:14:17Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-2]
+2026-12-14T16:14:17Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-33]
+2026-12-14T16:14:17Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-0-dtype1]
+2026-12-14T16:14:17Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-1792-dtype1]
+2026-12-14T16:14:17Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-0-dtype1]
+2026-12-14T16:14:17Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-1792-dtype1]
+2026-12-14T16:15:07Z gpu[1] fork-hc-small-m-sm80 rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;5 failed, 22 passed in 27.59s;
+2026-12-14T16:15:07Z   FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_dispatch_by_capability_and_m[80-1-True]
+2026-12-14T16:15:07Z   FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_dispatch_by_capability_and_m[80-5-True]
+2026-12-14T16:15:07Z   FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_dispatch_by_capability_and_m[80-16-True]
+2026-12-14T16:15:07Z   FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_dispatch_by_capability_and_m[80-17-False]
+2026-12-14T16:15:07Z   FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_dispatch_by_capability_and_m[80-48-False]
+2026-12-14T16:15:23Z gpu[2] stock-hc-ops rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;93 passed, 40 skipped, 18 warnings in 54.49s;
+2026-12-14T16:15:37Z gpu[1] fork-qsa-tiefix rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;7 passed, 44 warnings in 8.48s;
+2026-12-14T16:15:44Z gpu[0] fork-conv1d rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;328 passed in 142.46s (0:02:22);
+2026-12-14T16:16:11Z gpu[2] stock-qsa-prepare rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;15 failed, 5 passed, 66 warnings in 25.32s;
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-indexer_dtype1]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-indexer_dtype0]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-indexer_dtype1]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-model-1d-indexer_dtype0]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-model-1d-indexer_dtype1]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-no-position-cache-indexer_dtype1]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-model-1d-no-position-cache-indexer_dtype0]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-model-1d-no-position-cache-indexer_dtype1]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-with-position-cache-indexer_dtype0]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-with-position-cache-indexer_dtype1]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[fresh-indexer_dtype1]
+2026-12-14T16:16:11Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[tiled-indexer_dtype1]
+2026-12-14T16:16:25Z gpu[1] fork-marlin-order rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;54 passed, 30 warnings in 26.35s;
+2026-12-14T16:16:59Z gpu[0] fork-hc-ops rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;93 passed, 40 skipped, 18 warnings in 52.63s;
+2026-12-14T16:20:06Z gpu[2] stock-topk-topp rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;7 failed, 199 passed, 100 skipped, 329 warnings in 212.73s (0:03:32);
+2026-12-14T16:20:06Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[8-None]
+2026-12-14T16:20:06Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[16-None]
+2026-12-14T16:20:06Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[None-0.5]
+2026-12-14T16:20:06Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[None-0.7]
+2026-12-14T16:20:06Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[None-0.99]
+2026-12-14T16:20:06Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[8-0.9]
+2026-12-14T16:20:06Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[4-0.5]
+2026-12-14T16:22:34Z gpu[2] stock-conv1d rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;326 passed in 128.23s (0:02:08);
+2026-12-14T16:27:01Z gpu[2] fork-qsa-ref-tiefix-off rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;26 failed, 79 passed, 38 skipped, 104 warnings in 245.57s (0:04:05);
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_hisparse_starts_with_automatic_cache_layout
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_kv_cache_spec_ignores_language_model_only
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_unfused_cache_update_ignores_padded_qk
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-1-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-2-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-3-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-33]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-0-dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-1792-dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-0-dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-1792-dtype1]
+2026-12-14T16:27:01Z gpu[1] fork-qsa-ref-tiefix-on rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;26 failed, 79 passed, 38 skipped, 113 warnings in 287.10s (0:04:47);
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_hisparse_starts_with_automatic_cache_layout
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_kv_cache_spec_ignores_language_model_only
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_unfused_cache_update_ignores_padded_qk
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-1-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-2-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-3-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-33]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-0-dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-1792-dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-0-dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-1792-dtype1]
+2026-12-14T16:27:01Z gpu[1] fork-hc-small-m-sm80 rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;5 failed, 22 passed in 27.59s;
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_dispatch_by_capability_and_m[80-1-True]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_dispatch_by_capability_and_m[80-5-True]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_dispatch_by_capability_and_m[80-16-True]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_dispatch_by_capability_and_m[80-17-False]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_dispatch_by_capability_and_m[80-48-False]
+2026-12-14T16:27:01Z gpu[1] fork-qsa-tiefix rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;7 passed, 44 warnings in 8.48s;
+2026-12-14T16:27:01Z gpu[1] fork-marlin-order rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;54 passed, 30 warnings in 26.35s;
+2026-12-14T16:27:01Z gpu[0] fork-draft-head rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;9 passed in 6.29s;
+2026-12-14T16:27:01Z gpu[0] fork-pp-hop rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;11 passed in 7.25s;
+2026-12-14T16:27:01Z gpu[0] fork-ple rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;156 passed, 3 skipped, 3 warnings in 99.56s (0:01:39);
+2026-12-14T16:27:01Z gpu[0] fork-worker-utils rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;78 passed, 9 warnings in 29.79s;
+2026-12-14T16:27:01Z gpu[0] fork-conv1d rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;328 passed in 142.46s (0:02:22);
+2026-12-14T16:27:01Z gpu[0] fork-hc-ops rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;93 passed, 40 skipped, 18 warnings in 52.63s;
+2026-12-14T16:27:01Z gpu[2] stock-qsa-ref rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;26 failed, 79 passed, 38 skipped, 104 warnings in 275.53s (0:04:35);
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_hisparse_starts_with_automatic_cache_layout
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_kv_cache_spec_ignores_language_model_only
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_unfused_cache_update_ignores_padded_qk
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-1-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-2-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-3-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-33]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-0-dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-1792-dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-0-dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-1792-dtype1]
+2026-12-14T16:27:01Z gpu[2] stock-hc-ops rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;93 passed, 40 skipped, 18 warnings in 54.49s;
+2026-12-14T16:27:01Z gpu[2] stock-qsa-prepare rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;15 failed, 5 passed, 66 warnings in 25.32s;
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-indexer_dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-indexer_dtype0]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-indexer_dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-model-1d-indexer_dtype0]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-model-1d-indexer_dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-no-position-cache-indexer_dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-model-1d-no-position-cache-indexer_dtype0]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-model-1d-no-position-cache-indexer_dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-with-position-cache-indexer_dtype0]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-with-position-cache-indexer_dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[fresh-indexer_dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[tiled-indexer_dtype1]
+2026-12-14T16:27:01Z gpu[2] stock-topk-topp rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;7 failed, 199 passed, 100 skipped, 329 warnings in 212.73s (0:03:32);
+2026-12-14T16:27:01Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[8-None]
+2026-12-14T16:27:01Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[16-None]
+2026-12-14T16:27:01Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[None-0.5]
+2026-12-14T16:27:01Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[None-0.7]
+2026-12-14T16:27:01Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[None-0.99]
+2026-12-14T16:27:01Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[8-0.9]
+2026-12-14T16:27:01Z   FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[4-0.5]
+2026-12-14T16:27:01Z gpu[2] stock-conv1d rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;326 passed in 128.23s (0:02:08);
+2026-12-14T16:27:01Z gpu[2] fork-qsa-ref-tiefix-off rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;26 failed, 79 passed, 38 skipped, 104 warnings in 245.57s (0:04:05);
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_hisparse_starts_with_automatic_cache_layout
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_kv_cache_spec_ignores_language_model_only
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_unfused_cache_update_ignores_padded_qk
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-1-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-2-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-3-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-2]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-33]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-0-dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-1792-dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-0-dtype1]
+2026-12-14T16:27:01Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-1792-dtype1]
+2026-12-14T16:27:01Z GPU tests done in 17 min
+2026-12-14T16:27:01Z phase 5: boot the candidate (280 min left)
+2026-12-14T16:30:53Z candidate serving after 232 s
+2026-12-14T16:30:53Z   boot log: 1 x /PP int8 handoff ACTIVE/
+2026-12-14T16:30:53Z   boot log: 1 x /router logits: FP32/
+2026-12-14T16:30:53Z   boot log: 3 x /canonical top-k active/
+2026-12-14T16:30:53Z   boot log: 1 x /FN12 mixed-step prefill cap/
+2026-12-14T16:30:53Z   boot log: 1 x /lm_head built as a W4A16/
+2026-12-14T16:30:53Z   boot log: 3 x /MTP draft head: loaded/
+2026-12-14T16:30:53Z   boot log: 1 x /ngram_lookup': True/
+2026-12-14T16:30:53Z   boot log: 3 x /DiskOffload|disk_offload|disk offload/
+2026-12-14T16:30:53Z   boot log: 1 x /kv cache group/
+2026-12-14T16:30:53Z   boot log: 1 x /GPU KV cache size|GPU KV cache/
+2026-12-14T16:30:53Z   boot log: 6 x /Unknown vLLM environment variable/
+2026-12-14T16:30:53Z   boot log: 0 x /JIT compilation during inference/
+2026-12-14T16:30:53Z   boot log: 0 x /Traceback/
+2026-12-14T16:30:53Z   boot log: 0 x /ERROR/
+2026-12-14T16:30:53Z   boot log: (EngineCore pid=272) INFO 12-14 16:30:30 [kv_cache_utils.py:907] kv cache group sizes (1728, 1728, 1728, 1728, 8, 1728)
+2026-12-14T16:30:53Z   boot log: (EngineCore pid=272) INFO 12-14 16:30:30 [kv_cache_utils.py:908] kv lcm block sizes 1728
+2026-12-14T16:30:53Z   boot log: (EngineCore pid=272) INFO 12-14 16:30:45 [kv_cache_utils.py:1200] GPU KV cache size: 8,278,144 tokens, Maximum concurrency for 1,048,576 tokens per request: 7.89x
+2026-12-14T16:30:53Z phase 6: the measurement set on the candidate (276 min left)
+2026-12-14T16:30:53Z   2026-12-14T16:30:53Z arm trial-new-20261214T160730Z on vllm-jump-test:44d15cc4 started 2026-12-14T16:27:01.527486731Z
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z ab_run rc=0 in 9 min
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   176:  wall 3.5s | aggregate 686 tok/s | acceptance 67.6% | emitted/step 3.70
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   178:  run0: TTFT 3.18s | ~prefill 10.06k tok/s (approx tokens/TTFT)
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   179:  run1: TTFT 3.15s | ~prefill 10.15k tok/s (approx tokens/TTFT)
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   184:rc=0
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   186:== battery: sd_bench 1 4
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   188:  N=1: per-req median 252.3 tok/s | aggregate 252.3 tok/s | TTFT 111 ms | passes 3/3
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   189:  N=4: per-req median 216.0 tok/s | aggregate 674.1 tok/s | TTFT 266 ms | passes 3/3
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   191:  N=1: per-req median 192.4 tok/s | aggregate 192.4 tok/s | TTFT 111 ms | passes 3/3
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   192:  N=4: per-req median 120.1 tok/s | aggregate 458.1 tok/s | TTFT 192 ms | passes 3/3
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   194:  N=1: per-req median 291.6 tok/s | aggregate 291.6 tok/s | TTFT 112 ms | passes 3/3
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   195:  N=4: per-req median 183.3 tok/s | aggregate 704.4 tok/s | TTFT 189 ms | passes 3/3
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   196:rc=0
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   198:== battery: needle_1m
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   201:r1 ALPHA@5%: PASS | ptok=1010360 cached=0 | ttft=58.8s total=58.8s comp=7 | '969031'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   202:r1 BRAVO@20%: PASS | ptok=1010361 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '091797'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   203:r1 CHARLIE@40%: PASS | ptok=1010362 cached=1009152 | ttft=2.6s total=2.6s comp=7 | '815557'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   204:r1 DELTA@60%: PASS | ptok=1010361 cached=1009152 | ttft=2.6s total=2.7s comp=7 | '150011'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   205:r1 ECHO@80%: PASS | ptok=1010361 cached=1009152 | ttft=2.4s total=2.5s comp=7 | '976679'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   206:r1 FOXTROT@95%: PASS | ptok=1010362 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '044416'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   207:r2 ALPHA@5%: PASS | ptok=1010354 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '969031'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   208:r2 BRAVO@20%: PASS | ptok=1010355 cached=1009152 | ttft=2.6s total=2.6s comp=7 | '091797'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   209:r2 CHARLIE@40%: PASS | ptok=1010356 cached=1009152 | ttft=2.4s total=2.5s comp=7 | '815557'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   210:r2 DELTA@60%: PASS | ptok=1010355 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '150011'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   211:r2 ECHO@80%: PASS | ptok=1010355 cached=1009152 | ttft=2.4s total=2.5s comp=7 | '976679'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   212:r2 FOXTROT@95%: PASS | ptok=1010356 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '044416'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   213:r3 ALPHA@5%: PASS | ptok=1010359 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '969031'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   214:r3 BRAVO@20%: PASS | ptok=1010360 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '091797'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   215:r3 CHARLIE@40%: PASS | ptok=1010361 cached=1009152 | ttft=2.4s total=2.5s comp=7 | '815557'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   216:r3 DELTA@60%: PASS | ptok=1010360 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '150011'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   217:r3 ECHO@80%: PASS | ptok=1010360 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '976679'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   218:r3 FOXTROT@95%: PASS | ptok=1010361 cached=1009152 | ttft=2.6s total=2.6s comp=7 | '044416'
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   222:ALPHA@5%: ['PASS', 'PASS', 'PASS']
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   223:BRAVO@20%: ['PASS', 'PASS', 'PASS']
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   224:CHARLIE@40%: ['PASS', 'PASS', 'PASS']
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   225:DELTA@60%: ['PASS', 'PASS', 'PASS']
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   226:ECHO@80%: ['PASS', 'PASS', 'PASS']
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   227:FOXTROT@95%: ['PASS', 'PASS', 'PASS']
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   229:needle queries passed: 18/18
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   230:rc=0
+2026-12-14T16:40:16Z   2026-12-14T16:40:16Z   233:PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=72.0 MemAvailable=11.0 Cached
+2026-12-14T16:40:54Z   2026-12-14T16:40:54Z turns rc=0 in 38 s
+2026-12-14T16:40:54Z   2026-12-14T16:40:54Z   == trial-new-20261214T160730Z-turns: first message ~40000 tokens, replies capped at 600
+2026-12-14T16:40:54Z   2026-12-14T16:40:54Z   turn 1: prompt=59248 cached=0 new=59248 (new user msg ~59248 tok) | reply=2 tok finish=stop | ttft=3.455s hdr=0.121s
+2026-12-14T16:40:54Z   2026-12-14T16:40:54Z   turn 2: prompt=60556 cached=59232 new=1324 (new user msg ~1355 tok) | reply=600 tok finish=length | ttft=0.438s hdr=0.136s
+2026-12-14T16:40:54Z   2026-12-14T16:40:54Z   turn 3: prompt=62777 cached=60544 new=2233 (new user msg ~1659 tok) | reply=600 tok finish=length | ttft=0.510s hdr=0.133s
+2026-12-14T16:40:54Z   2026-12-14T16:40:54Z   turn 4: prompt=65189 cached=62768 new=2421 (new user msg ~1850 tok) | reply=487 tok finish=stop | ttft=0.490s hdr=0.137s
+2026-12-14T16:40:54Z   2026-12-14T16:40:54Z   turn 5: prompt=67263 cached=65664 new=1599 (new user msg ~1626 tok) | reply=600 tok finish=length | ttft=0.462s hdr=0.141s
+2026-12-14T16:40:54Z   2026-12-14T16:40:54Z   turn 6: prompt=69453 cached=67392 new=2061 (new user msg ~1629 tok) | reply=472 tok finish=stop | ttft=0.517s hdr=0.150s
+2026-12-14T16:40:54Z   2026-12-14T16:40:54Z   wrote /root/qwen38fn/runs/mnbt-ab/trial-new-20261214T160730Z-turns-turns.json
+2026-12-14T16:48:04Z   2026-12-14T16:48:04Z recall rc=0 in 430 s
+2026-12-14T16:48:04Z   2026-12-14T16:48:04Z   0 |      5272 |   5184/  5452 |          268 |  0.30/ 0.73  |     6 | 6+0+0             | 6+0+0            | True     |     0.44 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+2026-12-14T16:48:04Z   2026-12-14T16:48:04Z   1 |      4815 |   3456/  4996 |         1540 |  0.32/ 0.59  |     6 | 6+0+0             | 6+0+0            | True     |     0.32 | True ,True  | quotes exact res/cold/cold2: 1/1/1 0/0/0 | ovl col
+2026-12-14T16:48:04Z   2026-12-14T16:48:04Z   2 |      5195 |   5184/  5376 |          192 |  0.32/ 0.74  |     6 | 6+0+0             | 6+0+0            | True     |     0.41 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+2026-12-14T16:48:04Z   2026-12-14T16:48:04Z   3 |      5286 |   5184/  5466 |          282 |  0.31/ 0.75  |     6 | 6+0+0             | 6+0+0            | True     |     0.35 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+2026-12-14T16:48:04Z   2026-12-14T16:48:04Z   4 |      5995 |   5184/  6181 |          997 |  0.31/ 0.78  |     6 | 6+0+0             | 6+0+0            | True     |     0.73 | True ,False | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+2026-12-14T16:48:04Z   2026-12-14T16:48:04Z   5 |      4099 |   3456/  4280 |          824 |  0.29/ 0.55  |     6 | 6+0+0             | 6+0+0            | True     |     0.54 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+2026-12-14T16:48:04Z   2026-12-14T16:48:04Z
+2026-12-14T16:48:04Z   2026-12-14T16:48:04Z   SUMMARY trial-new-20261214T160730Z-recall: conversations 6; landed on a block boundary (re-prefilled < 1728 tok): 6
+2026-12-14T16:48:04Z   2026-12-14T16:48:04Z   codes  resume ok/hall/miss (36, 0, 0) | cold (36, 0, 0) | codes in replies 36
+2026-12-14T16:48:04Z   2026-12-14T16:48:04Z   identical answers resume==cold: codes 6/6, summary 0/6; summary word overlap mean 0.465
+2026-12-14T16:48:04Z   2026-12-14T16:48:04Z   FIRST/LAST both correct: resume 6/6, cold 5/6
+2026-12-14T16:48:04Z   2026-12-14T16:48:04Z   exact sentence quotation (resume / cold / cold2): 11 / 11 / 11 of 12
+2026-12-14T16:48:04Z   2026-12-14T16:48:04Z   summary word overlap: resume-cold 0.465, cold-cold2 1.000, resume-cold2 0.465
+2026-12-14T16:48:04Z   2026-12-14T16:48:04Z   ttft codes resume [0.3, 0.32, 0.32, 0.31, 0.31, 0.29] cold [0.73, 0.59, 0.74, 0.75, 0.78, 0.55]
+2026-12-14T16:48:51Z   2026-12-14T16:48:51Z sd_bench 8 rc=0 in 47 s
+2026-12-14T16:48:51Z   2026-12-14T16:48:51Z   == code ==
+2026-12-14T16:48:51Z   2026-12-14T16:48:51Z   N=8: per-req median 158.7 tok/s | aggregate 1031.2 tok/s | TTFT 251 ms | passes 3/3
+2026-12-14T16:48:51Z   2026-12-14T16:48:51Z   == prose ==
+2026-12-14T16:48:51Z   2026-12-14T16:48:51Z   N=8: per-req median 116.0 tok/s | aggregate 880.6 tok/s | TTFT 236 ms | passes 3/3
+2026-12-14T16:48:51Z   2026-12-14T16:48:51Z   == structured ==
+2026-12-14T16:48:51Z   2026-12-14T16:48:51Z   N=8: per-req median 192.2 tok/s | aggregate 1426.1 tok/s | TTFT 292 ms | passes 3/3
+2026-12-14T17:01:34Z   2026-12-14T17:01:34Z deepcheck rc=0 in 12 min
+2026-12-14T17:01:34Z   2026-12-14T17:01:34Z   rc=0 in 130 s
+2026-12-14T17:01:34Z   2026-12-14T17:01:34Z   rc=0 in 8 s
+2026-12-14T17:01:34Z   2026-12-14T17:01:34Z   rc=0 in 213 s
+2026-12-14T17:01:34Z   2026-12-14T17:01:34Z   rc=0 in 74 s
+2026-12-14T17:01:34Z   2026-12-14T17:01:34Z   rc=0 in 80 s
+2026-12-14T17:01:34Z   2026-12-14T17:01:34Z   rc=0 in 82 s
+2026-12-14T17:01:34Z   2026-12-14T17:01:34Z   rc=0 in 33 s
+2026-12-14T17:01:34Z   2026-12-14T17:01:34Z   rc=0 in 85 s
+2026-12-14T17:01:34Z   2026-12-14T17:01:34Z   rc=0 in 58 s
+2026-12-14T17:03:45Z   2026-12-14T17:03:45Z deep logprobs rc=0 in 131 s
+2026-12-14T17:03:45Z   2026-12-14T17:03:45Z   rc=0 in 3 s
+2026-12-14T17:03:45Z   2026-12-14T17:03:45Z   rc=0 in 6 s
+2026-12-14T17:03:45Z   2026-12-14T17:03:45Z   rc=0 in 61 s
+2026-12-14T17:03:45Z   2026-12-14T17:03:45Z   rc=0 in 61 s
+2026-12-14T17:03:45Z   2026-12-14T17:03:45Z ARM done: health 200
+2026-12-14T17:03:45Z phase 7: compare
+2026-12-14T17:03:48Z compare -> /root/qwen38fn/runs/jump-next/trial-compare-20261214T160730Z.txt (302 lines)
+2026-12-14T17:03:48Z   #### ab_compare: nextbase-20261214T153021Z -> trial-new-20261214T160730Z
+2026-12-14T17:03:48Z   base = nextbase-20261214T153021Z (yml max-num-batched-tokens=8192, 2026-12-14T15:30:58Z, wall 293s)   test = trial-new-20261214T160730Z (yml max-num-batched-tokens=8192, 2026-12-14T16:31:31Z, wall 290
+2026-12-14T17:03:48Z   prefix prompt tokens (/tokenize): base=74636 test=74636
+2026-12-14T17:03:48Z   
+2026-12-14T17:03:48Z   == LADDER: grown-tail TTFT on one cached prefix (medians over measured reps) ==
+2026-12-14T17:03:48Z   tail~ |  new tok | TTFT base   test     |  min base   test   | d(med)   | tok/s base  test | reps
+2026-12-14T17:03:48Z   0 |    1/1    |   0.072   0.205    |   0.067   0.204 | +185.8% |  | 5/5 (resend)
+2026-12-14T17:03:48Z   250 |  652/652  |   0.513   0.420    |   0.468   0.409 |  -18.2% |     1271     1553 | 5/5 (grown)
+2026-12-14T17:03:48Z   1728 | 2427/2427 |   0.533   0.531    |   0.520   0.506 |   -0.5% |     4550     4571 | 4/4 (grown)
+2026-12-14T17:03:48Z   3456 | 4435/4435 |   0.810   0.756    |   0.804   0.752 |   -6.7% |     5476     5869 | 5/5 (grown)
+2026-12-14T17:03:48Z   5184 | 6539/6539 |   1.055   1.045    |   1.000   0.991 |   -0.9% |     6200     6259 | 5/5 (grown)
+2026-12-14T17:03:48Z   6912 | 8736/8736 |   1.300   1.236    |   1.270   1.219 |   -4.9% |     6721     7068 | 5/5 (grown)
+2026-12-14T17:03:48Z   8192 | 10276/10276 |   1.326   1.318    |   1.312   1.295 |   -0.6% |     7751     7797 | 5/5 (grown)
+2026-12-14T17:03:48Z   10368 | 13021/13021 |   1.486   1.425    |   1.432   1.365 |   -4.2% |     8761     9140 | 5/5 (grown)
+2026-12-14T17:03:48Z   13824 | 17014/17014 |   1.659   1.651    |   1.624   1.626 |   -0.5% |    10255    10306 | 5/5 (grown)
+2026-12-14T17:03:48Z   20736 | 25612/25612 |   2.131   2.051    |   2.093   2.018 |   -3.7% |    12021    12489 | 5/5 (grown)
+2026-12-14T17:03:48Z   fit base: ttft = 0.550s + 0.066 ms/token  (rms 102 ms, n=44)
+2026-12-14T17:03:48Z   fit test: ttft = 0.516s + 0.065 ms/token  (rms 110 ms, n=44)
+2026-12-14T17:03:48Z   
+2026-12-14T17:03:48Z   == CONC: parallel agent turns (N requests, ~4k tail each) ==
+2026-12-14T17:03:48Z   N | all-served (max TTFT) med: base   test  | agg tok/s med: base  test | per-request TTFT base / test (all reps)
+2026-12-14T17:03:48Z   4 | 2.313 2.304 (  -0.4%) |  10018   9866 (  -1.5%) | ['0.86', '0.88', '0.88', '0.90', '0.94', '1.51', '1.51', '1.52', '1.54', '1.58', '1.84', '1.89', '1.94', '1.94', '2.05', '2.27', '2.30', '2.31',
+2026-12-14T17:03:48Z   8 | 4.014 3.843 (  -4.3%) |  11625  12045 (  +3.6%) | ['0.86', '0.87', '0.89', '0.91', '0.92', '1.52', '1.59', '1.97', '2.03', '2.17', '2.42', '2.49', '2.49', '2.53', '2.59', '2.62', '2.74', '2.79',
+2026-12-14T17:03:48Z   
+2026-12-14T17:03:48Z   == COLD prefill (fresh prompt; tok/s = new tokens / TTFT) ==
+2026-12-14T17:03:48Z   size | TTFT base | TTFT test | tok/s base (each) | tok/s test (each) | d(median)
+2026-12-14T17:03:48Z   8000 | ['1.26', '1.27', '1.25'] | ['1.24', '1.25', '1.25'] | ['10825', '10749', '10945'] | ['10978', '10957', '10969'] |   +1.3%
+2026-12-14T17:03:48Z   32000 | ['3.29', '3.25', '3.36'] | ['3.24', '3.25', '3.26'] | ['16812', '17033', '16476'] | ['17083', '17043', '16987'] |   +1.4%
+2026-12-14T17:03:48Z   120000 | ['11.02', '11.13', '11.04'] | ['11.02', '11.00', '11.13'] | ['18944', '18754', '18902'] | ['18928', '18970', '18747'] |   +0.1%
+2026-12-14T17:03:48Z   256000 | ['24.16'] | ['23.95'] | ['18433'] | ['18598'] |   +0.9%
+2026-12-14T17:03:48Z   
+2026-12-14T17:03:48Z   == CONTENTION: decode A + late cold prefill B ==
+2026-12-14T17:03:48Z   a_completion_tokens        base=500  test=500
+2026-12-14T17:03:48Z   a_total                    base=22.94989037513733  test=22.19711685180664
+2026-12-14T17:03:48Z   a_events_during_b_prefill  base=114  test=108
+2026-12-14T17:03:48Z   a_max_gap                  base=0.4042623043060303  test=0.2718930244445801
+2026-12-14T17:03:48Z   a_stalls_over_1s           base=[]  test=[]
+2026-12-14T17:03:48Z   b_new_tokens               base=200415  test=200415
+2026-12-14T17:03:48Z   b_ttft                     base=20.706982135772705  test=19.9113552570343
+2026-12-14T17:03:48Z   
+2026-12-14T17:03:48Z   == LOGPROB gate: teacher-forced prompt logprobs, same text in both arms ==
+2026-12-14T17:03:48Z   ~24000: positions=29040 | mean logprob(actual) -2.5668 -> -2.5520 | |dlogprob| mean=0.09336 p50=0.02844 p99=1.0988 max=11.0231 | >0.1: 6665  >1.0: 328 | top-1 flips=3913
+2026-12-14T17:03:48Z   ~6000: positions=7469 | mean logprob(actual) -2.9225 -> -2.9160 | |dlogprob| mean=0.22073 p50=0.05018 p99=3.2243 max=12.1228 | >0.1: 2602  >1.0: 360 | top-1 flips=1250
+2026-12-14T17:03:48Z   
+2026-12-14T17:03:48Z   #### turns (baseline, then candidate)
+2026-12-14T17:03:48Z   -- /root/qwen38fn/runs/jump-next/nextbase-20261214T153021Z-turns.out
+2026-12-14T17:03:48Z   == nextbase-20261214T153021Z-turns: first message ~40000 tokens, replies capped at 600
+2026-12-14T17:03:48Z   turn 1: prompt=59248 cached=0 new=59248 (new user msg ~59248 tok) | reply=2 tok finish=stop | ttft=3.461s hdr=0.118s
+2026-12-14T17:03:48Z   turn 2: prompt=60556 cached=59232 new=1324 (new user msg ~1355 tok) | reply=600 tok finish=length | ttft=0.329s hdr=0.028s
+2026-12-14T17:03:48Z   turn 3: prompt=62777 cached=60544 new=2233 (new user msg ~1659 tok) | reply=542 tok finish=stop | ttft=0.405s hdr=0.019s
+2026-12-14T17:03:48Z   turn 4: prompt=65130 cached=62768 new=2362 (new user msg ~1850 tok) | reply=494 tok finish=stop | ttft=0.383s hdr=0.019s
+2026-12-14T17:03:48Z   turn 5: prompt=67211 cached=65120 new=2091 (new user msg ~1626 tok) | reply=562 tok finish=stop | ttft=0.405s hdr=0.015s
+2026-12-14T17:03:48Z   turn 6: prompt=69363 cached=67392 new=1971 (new user msg ~1629 tok) | reply=522 tok finish=stop | ttft=0.415s hdr=0.019s
+2026-12-14T17:03:48Z   wrote /root/qwen38fn/runs/mnbt-ab/nextbase-20261214T153021Z-turns-turns.json
+2026-12-14T17:03:48Z   -- /root/qwen38fn/runs/jump-next/trial-new-20261214T160730Z-turns.out
+2026-12-14T17:03:48Z   == trial-new-20261214T160730Z-turns: first message ~40000 tokens, replies capped at 600
+2026-12-14T17:03:48Z   turn 1: prompt=59248 cached=0 new=59248 (new user msg ~59248 tok) | reply=2 tok finish=stop | ttft=3.455s hdr=0.121s
+2026-12-14T17:03:48Z   turn 2: prompt=60556 cached=59232 new=1324 (new user msg ~1355 tok) | reply=600 tok finish=length | ttft=0.438s hdr=0.136s
+2026-12-14T17:03:48Z   turn 3: prompt=62777 cached=60544 new=2233 (new user msg ~1659 tok) | reply=600 tok finish=length | ttft=0.510s hdr=0.133s
+2026-12-14T17:03:48Z   turn 4: prompt=65189 cached=62768 new=2421 (new user msg ~1850 tok) | reply=487 tok finish=stop | ttft=0.490s hdr=0.137s
+2026-12-14T17:03:48Z KEEP_NEW=1: the candidate stays up; rollback is /root/qwen38fn/run-qwen38fn-jump.sh
