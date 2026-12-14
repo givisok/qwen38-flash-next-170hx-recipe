@@ -1,7 +1,7 @@
 The look of 2026-12-14 - what is new for the rig, and the fork re-ported onto the nightly 44d15cc43d
 =====================================================================================================
 
-On «посмотри есть что то новое для нас» (10:34-10:50 MSK). Production was not
+On «посмотри есть что то новое для нас» (10:34-10:47 MSK). Production was not
 touched: the container of 12-11 09:18:37, restarts 0, health 200 at 10:34.
 Nothing was run on the rig; the port was made on the workstation only.
 
@@ -183,7 +183,7 @@ merge.
 - Sending offer 52's text.
 - Offer 57, when #74025 merges.
 
-## State (10:50 MSK)
+## State (10:47 MSK)
 
 - Production: main f8d35134 + fork a2184930ac, A1; the container of 12-11
   09:18:37, restarts 0; health 200 at 10:34. No reboot of the host since:
