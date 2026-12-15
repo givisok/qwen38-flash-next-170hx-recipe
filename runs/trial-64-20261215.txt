@@ -544,8 +544,12 @@ State (10:25 MSK)
   of `jump/w62-r1` at cf759375f4).
 - With this record: the kit of the trial, the two mock tests, the guard's
   diff, the evidence of the trial (`data/`, 73 files: the 72 of the rig and the reader's output). Not committed:
-  `patches/jump-increment-20261215.diff` (the fork's increment on 44d15cc43d
-  as one diff: 61 files, +7129/-238) - the repository's pre-commit hook reads
+  `patches/trial-64-increment-20261215.diff` (the fork's increment on 44d15cc43d
+  as one diff: 61 files, +7129/-238; named `jump-increment-20261215.diff`
+  until the 12:30 tick of 12-15 stopped on it - the upstream watch takes the
+  newest `patches/jump-increment-*.diff` as the fork's increment onto the
+  production base and applies it there, so that prefix is reserved for it) -
+  the repository's pre-commit hook reads
   the function name `_qwen3_tool_key_body` after `key = ` as a secret, the
   three lines the diffs of 12-05 and 12-06 carry too; the hook was not
   bypassed. The key scan on CT 101 could not run on the first commit's files
