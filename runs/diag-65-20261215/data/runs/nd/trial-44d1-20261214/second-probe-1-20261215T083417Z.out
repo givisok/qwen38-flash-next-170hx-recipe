@@ -1,0 +1,16 @@
+## 2026-12-15T08:37:46Z stack: vllm-jump-test:44d15cc4 started 2026-12-15T08:34:24
+== hermes: 462 prompt tokens, 28 greedy tokens in 53.2 s, finish stop | gap: mean 0.0125, max 0.2011; |gap| > 0.01: 3, > 0.05: 2, > 0.2: 1; argmax flips 0
+   head: '<tool_call>\n{"name": "get_weather", "arguments": {"city": "Paris", "unit": "celsius"}}\n</tool_call>'
+   the last 16 prompt positions read by prefill chunks of 1 to 64 tokens (64 readings, 0 not of the size asked) against the full prefill: moved by more than 0.01 in 32, the largest move 8.2724, argmax flips 6
+   the chunk sizes that moved a position: [1, 2, 8, 11, 12, 14, 15, 17, 18, 22, 24, 27, 28, 29, 30, 31, 33, 34, 38, 40, 43, 44, 45, 46, 49, 50, 54, 59, 60, 61, 62, 63]
+== ru: 37 prompt tokens, 150 greedy tokens in 1.4 s, finish length | gap: mean 0.0252, max 0.3044; |gap| > 0.01: 52, > 0.05: 28, > 0.2: 3; argmax flips 1
+   pos 97: decoded top 10983 -0.743, forced top 158353 -0.747 (chosen 10983 forced -0.997)
+   head: 'Небо кажется голубым из-за **рэлеевского рассеяния**. Молекулы воздуха в атмосфере лучше рассеивают короткие волны света'
+== en: 32 prompt tokens, 114 greedy tokens in 0.9 s, finish stop | gap: mean 0.0025, max 0.0737; |gap| > 0.01: 9, > 0.05: 1, > 0.2: 0; argmax flips 0
+   head: '```python\ndef fibonacci(n: int) -> int:\n    """Return the n-th Fibonacci number iteratively."""\n    if n < 0:\n        ra'
+== think: 75 prompt tokens, 107 greedy tokens in 1.1 s, finish stop | gap: mean 0.0184, max 0.2790; |gap| > 0.01: 38, > 0.05: 13, > 0.2: 1; argmax flips 2
+   pos 13: decoded top 35197 -1.239, forced top 56755 -1.143 (chosen 35197 forced -1.518)
+   pos 102: decoded top 11 -1.059, forced top 7347 -0.912 (chosen 11 forced -1.037)
+   head: 'We need answer in Russian likely. User asks classic riddle: farmer has 17 sheep. All except nine ran away. How many left'
+== written /root/qwen38fn/runs/jump-next/dc-trial64-a.json
+## done 2026-12-15T08:38:43Z

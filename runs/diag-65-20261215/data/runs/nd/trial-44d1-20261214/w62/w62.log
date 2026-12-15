@@ -1,0 +1,84 @@
+2026-12-14T23:27:39Z check: the preconditions hold; PLE table resident 47.68/47.68 GiB (100.0%); free 11 GiB available
+2026-12-14T23:27:39Z the config: jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml, sha16 c7b6ac968cb98213; the tree /root/src/vllm-jump/w62-r1 at 98b875ffae on jump/w62-r1, parent c06ee9e954; the image vllm-jump-test:44d15cc4
+2026-12-14T23:27:39Z the gates: NOT passed on this file and tree (mark: none) - run: w62.sh gates
+2026-12-14T23:27:39Z the post pass on the boot that serves: done
+2026-12-14T23:27:39Z w62.env: FORK62=/root/src/vllm-jump/w62-r1;HEAD62=98b875ffae;BASE62=44d15cc43dd72c1ef9eca8e37ff08704897eb7b8;IMAGE62=vllm-jump-test:44d15cc4;PROBES62=$'bash /root/qwen38fn/runs/nd/trial-44d1-20261214/bin/deep-logprob.sh w62-r1 2\ncd /root/qwen38fn/runs/jump/deep && for c in ru prose code1 code2; do for t in nextbase-20261214T153021Z trial-new-20261214T160730Z;
+2026-12-14T23:27:39Z plan: go = the guard (grace 1800 s) + second-boot.sh: stop, jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml on vllm-jump-test:44d15cc4, the tree 98b875ffae at /root/src/vllm-jump/w62-r1, then the probes:
+2026-12-14T23:27:39Z   bash /root/qwen38fn/runs/nd/trial-44d1-20261214/bin/deep-logprob.sh w62-r1 2
+2026-12-14T23:27:39Z   cd /root/qwen38fn/runs/jump/deep && for c in ru prose code1 code2; do for t in nextbase-20261214T153021Z trial-new-20261214T160730Z; do f=$t-lp-$c.corpus-$c.bin; if [ -f "$f" ] && [ -f w62-r1-lp-$c.corpus-$c.bin ]; then cmp -s "$f" w62-r1-lp-$c.corpus-$c.bin && r=IDENTICAL || r=differs; else r=NO-FILE; fi; echo "## $c against $t: $r"; done; done
+2026-12-14T23:27:39Z the DRY plan of second-boot.sh:
+2026-12-14T23:28:20Z gates on jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml (sha16 c7b6ac968cb98213), image vllm-jump-test:44d15cc4, the tree /root/src/vllm-jump/w62-r1 at 98b875ffae on jump/w62-r1, beside vllm-jump-test:f8d35134
+2026-12-14T23:29:11Z gate config rc=0 :: (MainProcess pid=13) WARNING 12-14 23:28:54 [model.py:2986] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None ;layer types      pass: linear_attention x36, indexed_attention x12: every name is one the model's code writes (32 files of models/qwen4_exp/ and nvidia/);
+2026-12-14T23:29:55Z gate model rc=0 :: (MainProcess pid=13) WARNING 12-14 23:29:37 [model.py:2986] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None ;TARGET MODEL BUILT in 1 s: Qwen4ExpForConditionalGeneration, 24,754,653,297 stored weight elements on meta;DRAFT MODEL BUILT in 0 s: Qwen4ExpMTP, 2,692,599,808 stored weight elements on meta;
+2026-12-14T23:29:55Z gates: config rc=0, model rc=0 - passed on sha16 c7b6ac968cb98213, the tree 98b875ffae
+2026-12-14T23:30:05Z go: the requests running now 0
+2026-12-14T23:30:05Z starting the guard of the window (grace 1800 s)
+2026-12-14T23:30:06Z guard: 2026-12-14T23:30:05Z guard on: grace 1800 s, end wait 120 s, poll 20 s; the image now vllm-jump-test:f8d35134, healthy yes
+2026-12-14T23:30:06Z starting the window: jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml on vllm-jump-test:44d15cc4, the tree at 98b875ffae
+2026-12-14T23:30:06Z started: guard 1, second-boot 1
+2026-12-14T23:54:33Z check: the preconditions hold; PLE table resident 47.68/47.68 GiB (100.0%); free 11 GiB available
+2026-12-14T23:54:33Z the config: jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml, sha16 c7b6ac968cb98213; the tree /root/src/vllm-jump/w62-r1 at 98b875ffae on jump/w62-r1, parent c06ee9e954; the image vllm-jump-test:44d15cc4
+2026-12-14T23:54:33Z the gates: passed on this very file and tree (mark: c7b6ac968cb98213 98b875ffae)
+2026-12-14T23:54:33Z the post pass on the boot that serves: done
+2026-12-14T23:54:33Z w62.env: FORK62=/root/src/vllm-jump/w62-r1;HEAD62=98b875ffae;BASE62=44d15cc43dd72c1ef9eca8e37ff08704897eb7b8;IMAGE62=vllm-jump-test:44d15cc4;PROBES62=$'. /root/.qwen38fn_env; python3 -I /root/qwen38fn/tools/deep_logprob.py w62b-pre1 /root/qwen38fn/tools/corpora/corpus-code-prefix400k.txt --band 50000 --out /root/qwen38fn/runs/jump/deep\nprintf "## metrics A: ;
+2026-12-14T23:54:33Z plan: go = the guard (grace 1800 s) + second-boot.sh: stop, jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml on vllm-jump-test:44d15cc4, the tree 98b875ffae at /root/src/vllm-jump/w62-r1, then the probes:
+2026-12-14T23:54:33Z   . /root/.qwen38fn_env; python3 -I /root/qwen38fn/tools/deep_logprob.py w62b-pre1 /root/qwen38fn/tools/corpora/corpus-code-prefix400k.txt --band 50000 --out /root/qwen38fn/runs/jump/deep
+2026-12-14T23:54:33Z   printf "## metrics A: "; curl -s -m 20 http://127.0.0.1:8080/metrics | grep -vE "^#" | grep -E "^vllm:(num_preemptions_total|iteration_tokens_total_(sum|count)|prompt_tokens_total|prefix_cache_queries_total|prefix_cache_hit_rate)" | sed -E "s/[{][^}]*[}]//" | xargs echo
+2026-12-14T23:54:33Z   echo "## times A: $(cat /root/qwen38fn/runs/jump/deep/w62b-pre1/logprob-summary.txt | xargs echo)".
+2026-12-14T23:54:33Z   . /root/.qwen38fn_env; python3 -I /root/qwen38fn/tools/deep_logprob.py w62b-code1 /root/qwen38fn/tools/corpora/corpus-code.txt --band 50000 --out /root/qwen38fn/runs/jump/deep
+2026-12-14T23:54:33Z   . /root/.qwen38fn_env; python3 -I /root/qwen38fn/tools/deep_logprob.py w62b-code2 /root/qwen38fn/tools/corpora/corpus-code.txt --band 50000 --out /root/qwen38fn/runs/jump/deep
+2026-12-14T23:54:33Z   . /root/.qwen38fn_env; python3 -I /root/qwen38fn/tools/deep_logprob.py w62b-pre2 /root/qwen38fn/tools/corpora/corpus-code-prefix400k.txt --band 50000 --out /root/qwen38fn/runs/jump/deep
+2026-12-14T23:54:33Z   printf "## metrics B: "; curl -s -m 20 http://127.0.0.1:8080/metrics | grep -vE "^#" | grep -E "^vllm:(num_preemptions_total|iteration_tokens_total_(sum|count)|prompt_tokens_total|prefix_cache_queries_total|prefix_cache_hit_rate)" | sed -E "s/[{][^}]*[}]//" | xargs echo
+2026-12-14T23:54:33Z   echo "## times B: pre1 $(grep -E rc= /root/qwen38fn/runs/jump/deep/w62b-pre1/logprob-summary.txt | xargs echo) | code1 $(grep -E rc= /root/qwen38fn/runs/jump/deep/w62b-code1/logprob-summary.txt | xargs echo) | code2 $(grep -E rc= /root/qwen38fn/runs/jump/deep/w62b-code2/logprob-summary.txt | xargs echo) | pre2 $(grep -E rc= /root/qwen38fn/runs/jump/deep/w62b-pre2/logprob-summary.txt | xargs echo)"
+2026-12-14T23:54:33Z   cd /root/qwen38fn/runs/jump/deep && for c in code1 code2; do cmp -s nextbase-20261214T153021Z-lp-code1.corpus-code.bin w62b-$c.corpus-code.bin && r=IDENTICAL || r=differs; echo "## w62b-$c against production: $r"; done; cmp -s w62b-pre1.corpus-code-prefix400k.bin w62b-pre2.corpus-code-prefix400k.bin && r=IDENTICAL || r=differs; echo "## the prefix, first run against second: $r"
+2026-12-14T23:54:33Z the DRY plan of second-boot.sh:
+2026-12-14T23:54:44Z go: the requests running now 0
+2026-12-14T23:54:44Z starting the guard of the window (grace 1800 s)
+2026-12-14T23:54:45Z guard: 2026-12-14T23:54:44Z guard on: grace 1800 s, end wait 120 s, poll 20 s; the image now vllm-jump-test:f8d35134, healthy yes
+2026-12-14T23:54:45Z starting the window: jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml on vllm-jump-test:44d15cc4, the tree at 98b875ffae
+2026-12-14T23:54:45Z started: guard 1, second-boot 1
+2026-12-15T08:11:27Z check: the preconditions hold; PLE table resident 47.68/47.68 GiB (100.0%); free 11 GiB available
+2026-12-15T08:11:27Z the config: jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml, sha16 c7b6ac968cb98213; the tree /root/src/vllm-jump/trial-64 at 8315dd3703 on jump/trial-64, parent 44d15cc43d; the image vllm-jump-test:44d15cc4
+2026-12-15T08:11:27Z the gates: NOT passed on this file and tree (mark: c7b6ac968cb98213 98b875ffae) - run: w62.sh gates
+2026-12-15T08:11:27Z the post pass on the boot that serves: NOT done
+2026-12-15T08:11:27Z w62.env: PROBES62=$'DC_SALT=15110001 bash /root/qwen38fn/runs/jump-next/scripts/probes/decode-consistency.sh trial64-a 150\nDC_SALT=15110101 bash /root/qwen38fn/runs/jump-next/scripts/probes/decode-consistency.sh trial64-b 150\nc;FORK62=/root/src/vllm-jump/trial-64;HEAD62=8315dd3703;BASE62=44d15cc43dd72c1ef9eca8e37ff08704897eb7b8;IMAGE62=vllm-jump-test:44d15cc4;
+2026-12-15T08:11:27Z plan: go = the guard (grace 1800 s) + second-boot.sh: stop, jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml on vllm-jump-test:44d15cc4, the tree 8315dd3703 at /root/src/vllm-jump/trial-64, then the probes:
+2026-12-15T08:11:27Z   DC_SALT=15110001 bash /root/qwen38fn/runs/jump-next/scripts/probes/decode-consistency.sh trial64-a 150
+2026-12-15T08:11:27Z   DC_SALT=15110101 bash /root/qwen38fn/runs/jump-next/scripts/probes/decode-consistency.sh trial64-b 150
+2026-12-15T08:11:27Z   cd /root/qwen38fn/runs/jump-next && python3 -I scripts/probes/decode-consistency.py --compare dc-prod-shape4-20261215T080325Z-a.json dc-trial64-a.json
+2026-12-15T08:11:27Z   bash /root/qwen38fn/runs/jump-next/scripts/probes/hermes-raw.sh trial64 200
+2026-12-15T08:11:27Z   bash /root/qwen38fn/runs/jump-next/scripts/probes/hermes-probe.sh 120 120
+2026-12-15T08:11:27Z the DRY plan of second-boot.sh:
+2026-12-15T08:12:04Z gates on jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml (sha16 c7b6ac968cb98213), image vllm-jump-test:44d15cc4, the tree /root/src/vllm-jump/trial-64 at 8315dd3703 on jump/trial-64, beside vllm-jump-test:f8d35134
+2026-12-15T08:12:50Z gate config rc=0 :: (MainProcess pid=13) WARNING 12-15 08:12:34 [model.py:2986] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None ;layer types      pass: linear_attention x36, indexed_attention x12: every name is one the model's code writes (32 files of models/qwen4_exp/ and nvidia/);
+2026-12-15T08:13:34Z gate model rc=0 :: (MainProcess pid=13) WARNING 12-15 08:13:15 [model.py:2986] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None ;TARGET MODEL BUILT in 1 s: Qwen4ExpForConditionalGeneration, 24,754,653,297 stored weight elements on meta;DRAFT MODEL BUILT in 0 s: Qwen4ExpMTP, 2,692,599,808 stored weight elements on meta;
+2026-12-15T08:13:34Z gates: config rc=0, model rc=0 - passed on sha16 c7b6ac968cb98213, the tree 8315dd3703
+2026-12-15T08:29:54Z check: the preconditions hold; PLE table resident 47.68/47.68 GiB (100.0%); free 10 GiB available
+2026-12-15T08:29:54Z the config: jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml, sha16 c7b6ac968cb98213; the tree /root/src/vllm-jump/trial-64 at 8315dd3703 on jump/trial-64, parent 44d15cc43d; the image vllm-jump-test:44d15cc4
+2026-12-15T08:29:54Z the gates: passed on this very file and tree (mark: c7b6ac968cb98213 8315dd3703)
+2026-12-15T08:29:54Z the post pass on the boot that serves: done
+2026-12-15T08:29:54Z w62.env: PROBES62=$'DC_SALT=15110001 bash /root/qwen38fn/runs/jump-next/scripts/probes/decode-consistency.sh trial64-a 150\nDC_SALT=15110101 bash /root/qwen38fn/runs/jump-next/scripts/probes/decode-consistency.sh trial64-b 150\nc;FORK62=/root/src/vllm-jump/trial-64;HEAD62=8315dd3703;BASE62=44d15cc43dd72c1ef9eca8e37ff08704897eb7b8;IMAGE62=vllm-jump-test:44d15cc4;
+2026-12-15T08:29:54Z plan: go = the guard (grace 1800 s) + second-boot.sh: stop, jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml on vllm-jump-test:44d15cc4, the tree 8315dd3703 at /root/src/vllm-jump/trial-64, then the probes:
+2026-12-15T08:29:54Z   DC_SALT=15110001 bash /root/qwen38fn/runs/jump-next/scripts/probes/decode-consistency.sh trial64-a 150
+2026-12-15T08:29:54Z   DC_SALT=15110101 bash /root/qwen38fn/runs/jump-next/scripts/probes/decode-consistency.sh trial64-b 150
+2026-12-15T08:29:54Z   cd /root/qwen38fn/runs/jump-next && python3 -I scripts/probes/decode-consistency.py --compare dc-prod-shape4-20261215T080325Z-a.json dc-trial64-a.json
+2026-12-15T08:29:54Z   bash /root/qwen38fn/runs/jump-next/scripts/probes/hermes-raw.sh trial64 200
+2026-12-15T08:29:54Z   bash /root/qwen38fn/runs/jump-next/scripts/probes/hermes-probe.sh 120 120
+2026-12-15T08:29:54Z the DRY plan of second-boot.sh:
+2026-12-15T08:34:04Z check: the preconditions hold; PLE table resident 47.68/47.68 GiB (100.0%); free 10 GiB available
+2026-12-15T08:34:04Z the config: jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml, sha16 c7b6ac968cb98213; the tree /root/src/vllm-jump/trial-64 at 8315dd3703 on jump/trial-64, parent 44d15cc43d; the image vllm-jump-test:44d15cc4
+2026-12-15T08:34:04Z the gates: passed on this very file and tree (mark: c7b6ac968cb98213 8315dd3703)
+2026-12-15T08:34:04Z the post pass on the boot that serves: done
+2026-12-15T08:34:04Z w62.env: PROBES62=$'DC_SALT=15110001 bash /root/qwen38fn/runs/jump-next/scripts/probes/decode-consistency.sh trial64-a 150\nDC_SALT=15110101 bash /root/qwen38fn/runs/jump-next/scripts/probes/decode-consistency.sh trial64-b 150\nc;FORK62=/root/src/vllm-jump/trial-64;HEAD62=8315dd3703;BASE62=44d15cc43dd72c1ef9eca8e37ff08704897eb7b8;IMAGE62=vllm-jump-test:44d15cc4;
+2026-12-15T08:34:04Z plan: go = the guard (grace 1800 s) + second-boot.sh: stop, jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml on vllm-jump-test:44d15cc4, the tree 8315dd3703 at /root/src/vllm-jump/trial-64, then the probes:
+2026-12-15T08:34:04Z   DC_SALT=15110001 bash /root/qwen38fn/runs/jump-next/scripts/probes/decode-consistency.sh trial64-a 150
+2026-12-15T08:34:04Z   DC_SALT=15110101 bash /root/qwen38fn/runs/jump-next/scripts/probes/decode-consistency.sh trial64-b 150
+2026-12-15T08:34:04Z   cd /root/qwen38fn/runs/jump-next && python3 -I scripts/probes/decode-consistency.py --compare dc-prod-shape4-20261215T080325Z-a.json dc-trial64-a.json
+2026-12-15T08:34:04Z   bash /root/qwen38fn/runs/jump-next/scripts/probes/hermes-raw.sh trial64 200
+2026-12-15T08:34:04Z   bash /root/qwen38fn/runs/jump-next/scripts/probes/hermes-probe.sh 120 120
+2026-12-15T08:34:04Z the DRY plan of second-boot.sh:
+2026-12-15T08:34:16Z go: the requests running now 0
+2026-12-15T08:34:16Z starting the guard of the window (grace 1800 s)
+2026-12-15T08:34:17Z guard: 2026-12-15T08:34:16Z guard on: grace 1800 s, end wait 120 s, poll 20 s; the image now vllm-jump-test:f8d35134, healthy yes
+2026-12-15T08:34:17Z starting the window: jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml on vllm-jump-test:44d15cc4, the tree at 8315dd3703
+2026-12-15T08:34:17Z started: guard 1, second-boot 1

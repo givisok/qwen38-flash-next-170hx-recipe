@@ -1,0 +1,44 @@
+2026-12-15T08:34:17Z serving stack: image vllm-jump-test:f8d35134, started 2026-12-15T02:52:23.579693412Z restarts 0
+2026-12-15T08:34:17Z candidate tree: 8315dd3703, clean; base 44d15cc43dd72c1ef9eca8e37ff08704897eb7b8
+2026-12-15T08:34:17Z phase 1: stop the serving stack
+2026-12-15T08:34:19Z serving stack stopped
+2026-12-15T08:34:24Z phase 2: the second boot, jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml
+2026-12-15T08:37:46Z   boot log: Traceback 0, ERROR 0; GPU KV cache size: 8,515,558 tokens
+2026-12-15T08:37:46Z the candidate serves after 202 s
+2026-12-15T08:37:46Z phase 3: 5 probes (a budget of 900 s)
+2026-12-15T08:37:46Z probe 1: DC_SALT=15110001 bash /root/qwen38fn/runs/jump-next/scripts/probes/decode-consistency.sh trial64-a 150
+2026-12-15T08:38:43Z probe 1 rc=0 in 57 s -> /root/qwen38fn/runs/nd/trial-44d1-20261214/second-probe-1-20261215T083417Z.out
+2026-12-15T08:38:43Z   ## 2026-12-15T08:37:46Z stack: vllm-jump-test:44d15cc4 started 2026-12-15T08:34:24
+2026-12-15T08:38:43Z   ## done 2026-12-15T08:38:43Z
+2026-12-15T08:38:43Z probe 2: DC_SALT=15110101 bash /root/qwen38fn/runs/jump-next/scripts/probes/decode-consistency.sh trial64-b 150
+2026-12-15T08:39:36Z probe 2 rc=0 in 53 s -> /root/qwen38fn/runs/nd/trial-44d1-20261214/second-probe-2-20261215T083417Z.out
+2026-12-15T08:39:36Z   ## 2026-12-15T08:38:43Z stack: vllm-jump-test:44d15cc4 started 2026-12-15T08:34:24
+2026-12-15T08:39:36Z   ## done 2026-12-15T08:39:36Z
+2026-12-15T08:39:36Z probe 3: cd /root/qwen38fn/runs/jump-next && python3 -I scripts/probes/decode-consistency.py --compare dc-prod-shape4-20261215T080325Z-a.json dc-trial64-a.json
+2026-12-15T08:39:36Z probe 3 rc=0 in 0 s -> /root/qwen38fn/runs/nd/trial-44d1-20261214/second-probe-3-20261215T083417Z.out
+2026-12-15T08:39:36Z   ## a: dc-prod-shape4-20261215T080325Z-a.json: vllm-jump-test:f8d35134 started 2026-12-15T02:52:23
+2026-12-15T08:39:36Z   ## b: dc-trial64-a.json: vllm-jump-test:44d15cc4 started 2026-12-15T08:34:24
+2026-12-15T08:39:36Z probe 4: bash /root/qwen38fn/runs/jump-next/scripts/probes/hermes-raw.sh trial64 200
+2026-12-15T08:39:55Z probe 4 rc=0 in 19 s -> /root/qwen38fn/runs/nd/trial-44d1-20261214/second-probe-4-20261215T083417Z.out
+2026-12-15T08:39:55Z   ## 08:39:36 stack: vllm-jump-test:44d15cc4 started 2026-12-15T08:34:24
+2026-12-15T08:39:55Z   ## done 08:39:55
+2026-12-15T08:39:55Z probe 5: bash /root/qwen38fn/runs/jump-next/scripts/probes/hermes-probe.sh 120 120
+2026-12-15T08:40:54Z probe 5 rc=0 in 59 s -> /root/qwen38fn/runs/nd/trial-44d1-20261214/second-probe-5-20261215T083417Z.out
+2026-12-15T08:40:54Z   ## 08:39:55 stack: vllm-jump-test:44d15cc4 started 2026-12-15T08:34:24
+2026-12-15T08:40:54Z   ## done 08:40:54
+2026-12-15T08:40:54Z restore: back to the serving stack (6 min in)
+2026-12-15T08:44:17Z serving stack back: HTTP 200
+2026-12-15T08:45:19Z PLE warm rc=0: 2026-12-15T08:45:19Z after: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 r
+2026-12-15T08:45:19Z phase 4: the references on production
+2026-12-15T08:45:20Z post: image vllm-jump-test:f8d35134, started 2026-12-15T08:40:56.554375138Z restarts 0; the yml mounted: jump-1m-fp8-ssmbf16-mtp4-ngram.yml sha16 11f6a319fd5d738a; PLE: table resident 47.68/47.68 GiB (100.0%)
+2026-12-15T08:45:20Z 1/4 the references (prod-refs.sh)
+2026-12-15T08:48:19Z prod-refs rc=0
+2026-12-15T08:48:19Z 2/4 the logprobs of this boot against the baseline arm's (after.sh)
+2026-12-15T08:50:33Z after.sh rc=0
+2026-12-15T08:50:33Z 3/4 the step time against N after the window, then one draw
+2026-12-15T08:54:14Z the lane pass rc=0
+2026-12-15T08:54:46Z the draw rc=0
+2026-12-15T08:54:46Z 4/4 bi_probe on this boot
+2026-12-15T08:59:52Z bi_probe rc=0 :: == wrote /root/qwen38fn/runs/nd/trial-44d1-20261214/bi-after/prod-after-44d1.json
+2026-12-15T08:59:52Z post done: health 200; steps failed or not run: 0; == ms a step against before|lane         N                   after|code          1       +0.0 ( +0.0 %)|code          2       -1.1 ( -5.2 %)|code          3       +0.4 ( +1.5 %)|code          4       -2.9 ( -8.2 %)|code          6       -0.4 ( -1.2 %)|code          8       -1.0 ( -2.7 %)|prose         1       +0.1 ( +0.6 %)|prose         6       -0.6 ( -2.0 %)|prose         8       -1.5 ( -5.0 %)|structured    1       +0.0 ( +0.0 %)|structured    6       -1.2 ( -4.1 %)|structured    8       -5.0 (-17.4 %)|
+2026-12-15T08:59:52Z second boot over in 25 min

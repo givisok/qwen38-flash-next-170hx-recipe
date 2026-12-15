@@ -1,0 +1,322 @@
+The diagnostic window of 2026-12-15 - the fix tree's short steps compute
+another function than production's (offer 69)
+================================================================================
+
+On the user's «делай» (11:33 MSK; the question asked was whether to open the
+diagnostic window - about 18 minutes down). The fix tree of the 12-15 trial
+(`jump/trial-64` 8315dd3703 on `vllm-jump-test:44d15cc4`) was booted as it is
+for five probes - the kit `runs/diag-65-20261215/`, the night's wrapper with
+one env file - then production back and its post pass. **The server was down
+11:34:19-11:44:17 (9 min 58 s), warm at 11:45:19, the chain over at 11:59:52.
+Production serves on f8d35134 + fork a2184930ac since 11:40:56; its post pass
+of 11:45:19-11:59:52: 0 steps failed or not run.**
+
+**The verdict, by the rule written before the numbers.** The first branch:
+the target changed with the base, not the speculative step - a chunk after a
+cached prefix is a prefill step, nothing is drafted or verified in it, and
+it is there that the two servers part. Two corrections to the rule's
+wording. (1) It is the target's **short prefill steps** that changed - the
+tail of a prompt whose plan is two steps, a chunk after a cached prefix - not
+the decode step as such: this window does not separate the two (below). (2)
+"The sizes that part name the kernels" did not hold: no size names a kernel.
+What the readings say is simpler:
+
+> **In a step that takes one whole prompt (462, 464, 480 tokens) the two
+> servers compute the same numbers, bit for bit. In a short step (2 to 64
+> tokens) the candidate computes others - wherever the reading is not already
+> certain - by 0.002 at a token that is all but sure, by up to 2.5 in a chunk
+> and 8.05 in a prompt's tail step.**
+
+That is why the teacher-forced gate is blind: it reads whole prompts, and the
+gates' reference prompts are read in one step (offer 74 names the check).
+Generation does not run that way: every later turn of a conversation is a
+short step after a cached prefix. On the candidate the Hermes prompt asked a
+second time - its units cached, the state of every real second turn - answers
+the previous call: `{"get_weather": {"city": "Rome", "unit": "fahrenheit"}}`
+against Paris in celsius asked for, where production answers Paris. The
+candidate is not switchable; the kernel is not yet named.
+
+The window (MSK)
+................
+- 11:34:02, before `go`: health 200 on f8d35134, one container, no driver
+  and no watcher, 0 requests running, PLE 47.68/47.68 GiB, 11 GiB free, the
+  nat chain DOCKER present, A100 250.00 W. `w62.sh check` at 11:29:54: the
+  preconditions hold, the gates passed on this file and tree, the post pass
+  done on the serving boot.
+- 11:34:16 `go`: the requests running now 0; the guard on (grace 1800 s, end
+  wait 120 s, poll 20 s). 11:34:17 phase 1; the candidate's tree 8315dd3703
+  clean. **11:34:19 the serving stack stopped.**
+- 11:34:24 phase 2: 32 fork files of the fix tree over the image. **11:37:46
+  the candidate serves, after 202 s** - boot log: Traceback 0, ERROR 0; GPU
+  KV cache 8,515,558 tokens.
+- 11:37:46-11:40:54 phase 3, five probes, every one rc=0: 57 s, 53 s, 0 s,
+  19 s, 59 s.
+- 11:40:54 restore. **11:44:17 HTTP 200** (RESTORED 200); 11:44:37 the guard
+  leaves. **11:45:19 PLE warm: 47.68/47.68 GiB (100 %).**
+- 11:45:19-11:59:52 phase 4, the post pass on the production that is back:
+  the references rc=0 (11:48:19), the logprobs of the boot rc=0 (11:50:33),
+  the lane pass rc=0 (11:54:14), the draw rc=0 (11:54:46), bi_probe rc=0
+  (11:59:52) - **`post done: health 200; steps failed or not run: 0`**.
+  11:59:52 `trial over in 25 min`.
+- The step time after the window against the pass before it (11:14-11:29):
+  within -17.4 % to +1.5 % a lane - structured N=8 -17.4 %, code N=4 -8.2 %,
+  code N=2 -5.2 %, prose N=8 -5.0 %, structured N=6 -4.1 %, code N=8 -2.7 %,
+  prose N=6 -2.0 %, code N=6 -1.2 %; code N=3 +1.5 %, prose N=1 +0.6 %, code
+  N=1 and structured N=1 +0.0 %. Faster or equal on every lane but two; the
+  same base and tree as before the window.
+
+The five probes
+...............
+"Like for like" below means the same request tokens and the same cache state
+on both servers. The chunk table is like for like by construction: a fresh
+salt per reading, the same salt base on production (11:03, the reference file
+`runs/trial-64-20261215/data/dc-prod-20261215T080325Z.json`) and on the
+candidate (11:37, its boot cache empty), each read by the same requests in
+the same order.
+
+| # | probe | what it read |
+|---|-------|--------------|
+| 1 | `decode-consistency.sh trial64-a 150`, production's salts (15110001) | hermes: 462 prompt tokens, 28 greedy tokens - `{"name": "get_weather", "arguments": {"city": "Paris", "unit": "celsius"}}`, the same 28 tokens as production's; decoded against teacher-forced: mean 0.0125, largest 0.2011, 0 flips. ru 37+150 tokens (finish: length): mean 0.0252, largest 0.3044, 1 flip. en 32+114: mean 0.0025, largest 0.0737, 0 flips. think 75+107: mean 0.0184, largest 0.2790, 2 flips. The chunk table: 64 readings, every one of the size asked; 32 moved by more than 0.01 against the whole-prompt reading, the largest 8.27, 6 argmax flips. |
+| 2 | the same on a fresh base (15110101) - each prompt's units are cached by now | **hermes: 23 greedy tokens - `{"get_weather": {"city": "Rome", "unit": "fahrenheit"}}`**, the path the same as probe 1's for 3 tokens only; mean 0.0819, largest 1.4490, 1 flip (pos 3: the decoded top 447 at -0.256 against the forced top 591 at -0.205). **ru and en: the same rows as probe 1, bit for bit** (150 and 114 tokens). think: 114 tokens, another text - "У фермера 17 овец" in the ask instead of "farmer has 17 sheep" - mean 0.0198, largest 0.3958, 2 flips. Chunk table: 31 moved, the largest 6.25, 8 flips. |
+| 3 | `--compare` the reference against probe 1 | below, reading by reading |
+| 4 | Hermes raw, 200 samples at the server's default sampling | **117 Paris/celsius, 39 Rome/fahrenheit, 36 a call without a name, 8 other text** - production 128/37/21/14 and 126/37/22/15; the fix tree on 12-14: 115/41/39/5. |
+| 5 | Hermes through the parser, 120 answers | **43 Paris/celsius, 74 the previous call, 3 other (2 Paris/fahrenheit, 1 no call)** - production 83/37/0; the fix tree on 12-14: 42/72/6. The gate's floor for Paris is 72 and its ceiling for other answers 5: line 5 fails as on 12-14. Raw text (tool_choice=none): 120 empty. |
+
+The lines of 12-14 are reproduced to within sampling: the Hermes line is a
+property of this tree, not a night's accident.
+
+The comparison, reading by reading
+.................................
+**A. The same prompt in one step and in two - like for like.** The Hermes
+prompt with its 28 greedy tokens behind it is 490 tokens; by the plan rule
+(`scripts/chunk_plan_rule.py`: a lone prompt stops at the last 16-token
+position that is a multiple of 64, the rest runs as a short step) that is
+[480 | 10]. The request that computes every position itself (prompt_logprobs):
+
+| positions | step | production against the candidate |
+|-----------|------|----------------------------------|
+| 462-480 (19 generated tokens) | the step of 480 tokens | **19 of 19 equal to 1e-6** |
+| 481-489 (9 generated tokens) | the tail step of 10 tokens | 6 of 9 differ: 0.00001 to 0.0046 (the one token with a choice, pos 22, by 0.0046) |
+
+The salted prompts of the chunk table, 475 tokens each = [464 | 11], read by
+the same request:
+
+| positions | step | production against the candidate |
+|-----------|------|----------------------------------|
+| up to 464 (24 readings, 20 of them at tokens with a real choice) | the step of 464 tokens | **24 of 24 equal to 1e-4** |
+| 465-474 (40 readings) | the tail step of 11 tokens | 21 equal to 1e-4, 12 differ by more than 0.01, 8 by more than 0.05; **the largest 8.05** |
+
+The 8.05 is an argmax flip: at position 470, with one salt, production reads
+the actual token at -0.58 as the top one; the candidate puts another token
+on top and reads it at -8.63.
+
+**B. A chunk after a cached prefix - like for like, and no speculation in
+such a step.** 64 readings, a chunk of 1 to 64 tokens after a cut: 28 equal
+to 1e-4, 34 within 0.01, 30 differ by more than 0.01, 23 by more than 0.05,
+13 by more than 0.2; mean 0.198, the largest 2.50; 3 argmax disagreements.
+
+| position (token) | production's top logprob, whole prompt | the chunk: largest difference, a against b | the tail step: largest difference |
+|------------------|----------------------------------------|--------------------------------------------|----------------------------------|
+| 446-450 (the last words of the ask) | -0.12 to -1.38 | 0.07 to 2.50 - all four sizes part at each | 0.000 |
+| 451 (" celsius") | -0.005 | 0.002 | 0.000 |
+| 452 (".") | -0.21 | 0.46 (sizes 17, 49; 1 and 33 equal) | 0.48 |
+| 453 (`<|im_end|>`) | -0.05 | 0.12 (size 18) | 0.06 |
+| 454-456, 458, 460-461 (the template's fixed tokens) | 0.000 to -0.002 | 0.000 to 0.002 | 0.000 to 0.002 |
+| 457 ("\n" after "assistant") | -0.16 | 2.16 (sizes 22, 38, 54) | 8.05 |
+| 459 ("\n" after `<think>`) | -0.13 | 0.70 - all four sizes part | 0.23 |
+
+Two things follow. The difference is not one size's kernel: at the same
+position and salt a 2-token step agrees (position 453) and the 11-token tail
+step parts by 0.06; at position 459 the 40-token chunk parts by 0.53 and the
+tail step agrees. And it is not visible where the token is fixed: at the
+seven positions where production's top token is within 0.005 of certain no
+size parts by more than 0.002.
+
+**C. The same prompt asked again on the candidate - the state of a real
+second turn.** Probe 1 was each prompt's first ask on that boot; in probe 2
+the units of each prompt were cached. The plan rule says which asks change:
+a prompt whose plan is one step when cold gets a short step when its units
+are served from the cache, and the other way round.
+
+| prompt | cold (probe 1) | warm (probe 2) |
+|--------|----------------|----------------|
+| hermes, 462 tokens | one step of 462: Paris, 28 tokens | 448 served + a step of 14: **Rome, 23 tokens** - the same path for 3 tokens |
+| think, 75 tokens | one step of 75: "farmer has 17 sheep", 107 tokens | 64 served + a step of 11: another text, 114 tokens |
+| ru, 37 tokens | [32 | 5] | 32 served + the same step of 5: **bit for bit the same** |
+| en, 32 tokens | [16 | 16] | 16 served + the same step of 16: **bit for bit the same** |
+
+Production answers Paris to the warm Hermes prompt (its reference reading of
+11:03 was a warm one: the same prompts had been asked in the earlier runs of
+the morning). Production's cold Hermes answer was not read: the first reading
+of the morning that was kept is the warm one.
+
+**D. What is not like for like in this window.** The decoded rows of the
+Hermes prompt along the common path of 28 tokens: within 0.001 at 25
+positions, 0.006 at pos 3, 0.197 apart at pos 2 (-0.0041 against -0.2015, the
+same top token) and 0.010 at pos 22 - but production's rows come from a warm ask (a 14-token
+step, then decode) and the candidate's from a cold one (a 462-token step, then
+decode): the states the decode starts from are not the same. The
+teacher-forced rows of ru, en and think: 31 of 97, 0 of 21 and 2 of 9
+positions differ by more than 0.01 (the largest 0.39) - but their prompts
+differ behind the point where the greedy paths part, and a step's rows depend
+on the other tokens of that step. On the candidate itself the same prompt with
+two continuations reads its third generated token at -0.00042 and at -0.0196
+(the same 480-token step, other tokens behind it): a step's reading at a
+position depends on what comes after it in that step. Production was not read
+in this form.
+
+**E. Production's own two functions - for scale.** Decoded against
+teacher-forced over the four prompts: production 444 tokens, mean 0.018,
+largest 0.41, 53 positions above 0.05, 5 flips; the candidate's first ask 399
+tokens, mean 0.016, largest 0.30, 44 above 0.05, 3 flips; its second ask 401
+tokens, mean 0.021, largest 1.45, 49 above 0.05, 4 flips. The chunk table
+against the whole-prompt reading on each server: production 34 of 64 moved,
+the largest 4.24, 6 flips; the candidate 32, the largest 8.27, 6 flips.
+Decode is not prefill on either; what the window adds is that the candidate's
+short steps are not production's.
+
+What it means
+.............
+- **Not switchable, and now said of the right thing.** On 12-15 the verdict
+  was "the Hermes line is not the kernel's" (the revert of #72079 restored the
+  likelihood and the line stayed). The window shows where the line lives: in
+  the steps a conversation actually runs. The gates hold because they read
+  one-step prompts; the Hermes probes fail because nearly all of their 200
+  samples are warm asks (eight run at a time; the first fills the units the
+  rest are served).
+- **The speculative step is not needed to explain it** - B has no speculation
+  - and it is not excluded either: D's 0.197 at pos 2 is a candidate's decode
+  reading 0.2 below its own prefill where production's two agree to 0.004,
+  read from two different starting states.
+- **The kernel is not named.** The static reading after the window (next
+  section) found what did not change; what did is still to be read or to be
+  measured kernel by kernel.
+
+The static reading after the window (read-only, 11:54-12:40 MSK)
+...................................................................
+- **The Marlin MoE path is the same code on both trees.**
+  `vllm/model_executor/layers/fused_moe/experts/marlin_moe.py` differs by 25
+  added lines only (an MXFP4 helper); the canonical token order is at the
+  same lines (84, 194-236, 502-511). The launcher passes
+  `VLLM_MARLIN_MOE_CANONICAL_ORDER=$MARLIN_ORDER` and second-boot.sh's
+  default for it is 1 - the candidate ran with the order on, as production.
+  The compiled sources between a2184930ac and 8315dd3703: in
+  `csrc/quantization/marlin/` two headers lost unused constants (`pipe_stages`,
+  two type aliases) - no kernel file changed; `csrc/moe/moe_align_sum_kernels.cu`
+  changed by two upstream commits (#73712, #72887) in the LoRA and the
+  expert-map (EP) variants of the alignment and a rename - the general path's
+  arrival order is as before. Production's engine names at start:
+  `MarlinExperts [w=int4, a=none]`, `Using Triton/FLA GDN prefill kernel
+  (requested=auto, head_k_dim=128)`, `GDN spec decode kernel: cuda`.
+- **The kernel directories differ by 135 files, +8527/-2448.** Read: the GDN
+  layer (`qwen_gdn_linear_attn.py`, 471 lines changed) - its FlashInfer prefill
+  now reads and writes the recurrent state in place in the cache pool and its
+  checkpoint buffer is in the cache's dtype instead of float32 (bfloat16
+  here), a new rule for the context-parallel route, ReplaySSM verify; of these
+  ReplaySSM and the batch-invariance branches (`VLLM_BATCH_INVARIANT`) are
+  off at our config, and production's GDN prefill is Triton/FLA, not
+  FlashInfer. The MoE layer: routing-replay capture and partial expert
+  execution, gated by expert substitution - not ours. `gdn_attn.py`: a
+  batch-invariance flag and a ROCm backend - off.
+- **Not read:** `vllm/_custom_ops.py` (101 lines), `flash_attn.py` (98
+  lines), `mamba_mixer2.py` (261),
+  `mamba_utils.py` (181), `mamba/abstract.py` (85), the FLA operations, the
+  hyper-connection files, the model runner (padding and CUDA-graph sizes).
+  One change of those read sits on the very path that parts - the checkpoint
+  buffer's dtype, which the tail step of a prompt and a chunk after a cached
+  prefix both start from - but a single rounding at the kernel against a
+  rounding at export gives the same stored state, so it is a suspect, not a
+  finding.
+- **Not read either: the candidate's own engine lines.** The container goes
+  with the restore (`docker rm -f`), and its log named nothing that was kept -
+  so whether the candidate resolved the same GDN prefill backend is not
+  known. Offer 73.
+
+The reader and its test
+.......................
+- `runs/diag-65-20261215/read65.sh`: the window's marks, its phases, the five
+  probes' outputs in full, the post pass's last line; `collect` packs the
+  evidence (18 files here; never a container's log, never a config). Its
+  first run printed an empty probes section and packed 17 files: it was
+  written the day before against an imagined log line (`^probe N: `) while
+  the real one (`2026-12-15T08:38:43Z probe 1 rc=0 in 57 s -> <file>`) sat in
+  the waiter's output, and it looked for `w62-go.out` one directory too high.
+  Rewritten against the real files; `tests/read65-mock-test.sh` feeds exactly
+  the lines of this window: 31 ok.
+- The evidence: `runs/diag-65-20261215/data/` - the status, the logs of the
+  window and its guard, the five probes' outputs, the candidate's two reading
+  files (`dc-trial64-{a,b}.json`, sha16 05a228675d8db445 and ef887961f9d03096),
+  packed on the rig by `read65.sh collect` and scanned there before the pull
+  (keyscan rc=0).
+- The numbers of this record were read from the three JSON files (the
+  reference and the candidate's two) with throw-away scripts on the
+  workstation; the per-position tables are reproducible from them.
+
+Lessons
+.......
+- **92. A reader is written against the real file, and its mock is fed the
+  real lines before the first use.** The formats were in hand - the waiter
+  had printed the window's log - and the reader was still written from
+  memory. A second slip of the same kind: the reader was called a second
+  time without `collect` and the first pack (17 files) was pulled again as if
+  new; the pack's count line is to be compared with the expected number
+  before a pull.
+- **93. What is to be read from a candidate's engine is copied before the
+  restore.** The lines that name its backends die with its container; a
+  window without them cannot say which kernels it ran.
+
+State (12:40 MSK)
+.................
+- **Production: up, on f8d35134 + fork a2184930ac since 11:40:56**, health
+  200, one container, PLE 100 %, no driver, no watcher, A100 250.00 W, 9 GiB
+  free at 12:03. **Post pass of 11:45:19-11:59:52: 0 steps failed or not
+  run**; the step time within -17.4 % to +1.5 % of the pass before the
+  window.
+- The window is over; the kit stays for the next one (`w62.sh check` will
+  ask for a new post pass and new gates first: the marks belong to the boot
+  that served before it).
+- The candidate's tree (`/root/src/vllm-jump/trial-64`, 8315dd3703) and the
+  image (`vllm-jump-test:44d15cc4`) stay on the rig for the kernel hunt.
+- In the repository: this record, the evidence (18 files), the reader and
+  its mock test, the trial record's pointer; the diff files read for the
+  static section were not kept (two trees on the rig, `git diff a2184930ac
+  8315dd3703 -- <paths>` gives them again).
+
+Offers open from here
+---------------------
+- **73. The candidate's engine lines, kept in every window.** Before the
+  restore removes the container, `second-boot.sh` copies the lines of
+  `docker logs` that name a backend, a kernel or a warning (`gdn`, `mamba`,
+  `marlin`, `backend`, `WARNING`) into the window's directory - filtered on
+  the rig, packed with the rest. This window lost them; the next one should
+  not.
+- **74. The kernel of the short steps, without a window.** Three steps, in
+  this order. (a) The plan of the gates' reference prompts
+  (`chunk_plan_rule.py` on their lengths): if each is read in one step, that
+  is the gate's blind spot by the rule, and one reference prompt whose plan
+  ends in a short step closes it. (b) The rest of the diff where a step's
+  token count picks a kernel - `flash_attn.py`, the GDN decode kernels,
+  `mamba_mixer2.py` and `mamba_utils.py`, the FLA operations, the
+  hyper-connection files, the model runner - read for what is on at our
+  config; the first suspect is the GDN layer's checkpoint buffer, now in the
+  cache's dtype. (c) The kernels measured one by one in a side container
+  (`tree_run.sh`, a memory cap, nothing while a speed pass runs): the same
+  inputs through each layer of production's tree and of the fix tree at 2, 5,
+  11, 14, 16 and 64 tokens - the first layer whose output differs names the
+  kernel. Then one boot with that kernel's switch turned back - a window by
+  word. (a) and (b) are reading; (c) takes the GPU beside production for
+  about half an hour.
+- **75. The probe in the form this window showed it needs.** On every kept
+  boot and on production: the first ask of each prompt against the second
+  (C's table - no reference from another boot needed), the common path's
+  teacher-forced rows split by the step they fall in (A's table), and two
+  salts per position and size so that a size is read apart from its salt.
+  Into the reader with the comparison; offer 72's line in the switch rule.
+- A boot with speculative decoding off is **not** the next window: the rule's
+  second branch was not taken.
+- **72** stands, now with the window behind it: the gates should read the
+  shapes generation runs at.
+- 71, 67, 68, 70, 66, 65, 60, 63, 61, 59, 58, 57, 56, 55, 53, 52, 51, 47 - as
+  they were ([`runs/trial-64-20261215.txt`](trial-64-20261215.txt)); **69 is
+  answered**: the window was taken, the branch is the first, the kernel is
+  offer 74's to name.

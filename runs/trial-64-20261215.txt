@@ -666,17 +666,54 @@ State (11:30 MSK)
   and mock test (37 ok), the kit `runs/diag-65-20261215/` and its mock test
   (85 ok), production's reference reading (`data/dc-prod-20261215T080325Z.json`).
 
+The window taken (11:34-12:00 MSK) - `runs/diag-65-20261215.txt`
+...............................................................
+
+- **On «делай» (11:33).** The kit ran as built: stopped 11:34:19, the
+  candidate serving 11:37:46 (202 s), five probes rc=0 by 11:40:54,
+  production back 11:44:17, PLE warm 11:45:19, the post pass of
+  11:45:19-11:59:52 with 0 steps failed or not run. The server was down
+  9 min 58 s; the step time after it within -17.4 % to +1.5 % a lane.
+- **The first branch of the rule: the target changed with the base, and not
+  the speculative step** - a chunk after a cached prefix is a prefill step,
+  nothing is drafted in it, and it is there that the two servers part. The
+  readings correct the rule's wording: it is the target's **short prefill
+  steps** that changed, and no chunk size names a kernel. In one step of a
+  whole prompt (462, 464, 480 tokens) the two servers are the same bit for
+  bit - 19 of 19 and 24 of 24 readings; in a short step (2 to 64 tokens: a
+  prompt's tail, a chunk after a cached prefix) the candidate computes
+  others wherever the reading is not already certain - 6 of 9 and 12 of 40
+  readings, the largest 8.05 (an argmax flip); of the 64 chunk readings 30
+  differ by more than 0.01, 23 by more than 0.05, the largest 2.50.
+- **The Hermes line as a conversation meets it:** on the candidate the same
+  Hermes prompt asked a second time - its units cached, as every later turn
+  is - answers the previous call,
+  `{"get_weather": {"city": "Rome", "unit": "fahrenheit"}}` (23 tokens),
+  where the first ask answered Paris in celsius (28 tokens, production's
+  answer) and production answers Paris warm. Hermes raw 117/39/36/8 against
+  production's 128/37/21/14; through the parser 43-74-3 against 83-37-0.
+  **Not switchable; the kernel is not yet named** - the Marlin MoE path is
+  the same code on both trees (the static reading after the window is in the
+  record). Offers 73-75; lessons 92-93.
+
 Offers open from here
 ---------------------
 
-- **69. The decode path of the fix tree, in one window - now with its kit.**
-  `runs/diag-65-20261215/`: the fix tree booted as it is for about 18 minutes,
-  the five probes of its env file (the section above). The decoded rows and
-  the chunk readings against production's reference tell whether the target's
-  decode changed with the base or the speculative step did; the second answer
-  leads to a boot with speculative decoding off, the first to the kernels the
-  parting sizes name. The gates are passed on the very config and tree; the
-  post pass on the serving boot is what `go` waits for. A word starts it.
+- **69 is answered** (`runs/diag-65-20261215.txt`): the window was taken
+  11:34-12:00; the branch is the first - the target's short prefill steps,
+  not the speculative step; no size names a kernel, the kernel is offer 74's
+  to name. A boot with speculative decoding off is not the next window.
+- **73. The candidate's engine lines, kept in every window** - copied before
+  the restore removes the container; this window lost them.
+- **74. The kernel of the short steps, without a window:** the plan of the
+  gates' reference prompts (a prompt read in one step is the gate's blind
+  spot), the rest of the diff where a step's token count picks a kernel,
+  then the kernels measured one by one in a side container - the first layer
+  whose output differs names it; one boot with its switch turned back, by
+  word.
+- **75. The probe in the form the window showed it needs:** the first ask
+  against the second on every kept boot, the teacher-forced rows split by
+  their step, two salts per position and size; into the reader.
 - **71. The candidate's speed on a quiet host.** The whole battery, the
   turns, the recall and the sd8 of tonight's arm ran under a kernel build;
   the acceptance at T=0 (+6.6 points) and the storm's prefill (11.1 s
@@ -689,7 +726,8 @@ Offers open from here
   above), so a candidate can equal production on that gate and generate as
   another model. `decode-consistency.py` on every kept boot and on
   production's reference, with the comparison in the reader; the rule of a
-  switch gets a line for it.
+  switch gets a line for it. The window of 11:34-12:00 confirms it: the gate
+  reads prompts in one step, generation runs short steps.
 - **67. `vllm-health.sh busy` should know a trial chain.** The host's
   reboot-when-quiet check names the battery's processes and not the guard and
   the watchers of a server-down chain; a kept candidate sits about 20 minutes

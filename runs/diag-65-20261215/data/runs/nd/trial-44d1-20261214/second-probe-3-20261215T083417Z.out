@@ -1,0 +1,52 @@
+## a: dc-prod-shape4-20261215T080325Z-a.json: vllm-jump-test:f8d35134 started 2026-12-15T02:52:23
+## b: dc-trial64-a.json: vllm-jump-test:44d15cc4 started 2026-12-15T08:34:24
+== hermes: generated 28 / 28; the same greedy path for 28 positions
+   decode-mode logprob of the chosen token, a against b: mean 0.0077, max 0.1974; count > 0.01: 2, > 0.05: 1
+   prefill-mode (teacher-forced), a against b: mean 0.0002, max 0.0046; count > 0.01: 0
+   each one's own decode-vs-prefill gap: a mean 0.0059, max 0.1210; b mean 0.0125, max 0.2011
+   pos 2: decoded -0.0041 / -0.2015; forced -0.0004 / -0.0004
+   pos 22: decoded -0.0132 / -0.0236; forced -0.0440 / -0.0394
+   pos 3: decoded -0.0415 / -0.0471; forced -0.0437 / -0.0437
+   pos 6: decoded -0.0005 / -0.0014; forced -0.0016 / -0.0016
+   pos 13: decoded -0.0011 / -0.0018; forced -0.0006 / -0.0006
+== hermes: 64 chunk readings of the same position and size on both sides
+   the short-chunk logprob of the actual token, a against b: mean 0.1976, max 2.4983; count > 0.01: 30, > 0.05: 23; argmax disagreements 3
+   the full-prefill logprob, a against b: mean 0.1512, max 8.0462; count > 0.01: 12
+   pos 448 chunk 13: short -9.6252 / -7.1269; full -7.1272 / -7.1272
+   pos 448 chunk 61: short -3.2874 / -5.5353; full -4.0021 / -4.0021
+   pos 457 chunk 22: short -2.1681 / -0.0043; full -0.0671 / -0.0356
+   pos 448 chunk 45: short -6.0102 / -5.1594; full -3.5264 / -3.5264
+   pos 459 chunk 24: short -2.3502 / -3.0486; full -2.6949 / -2.4639
+   pos 459 chunk 40: short -1.2235 / -0.6932; full -1.9103 / -1.9102
+   pos 457 chunk 54: short -0.8283 / -0.3528; full -0.5790 / -8.6252
+   pos 452 chunk 17: short -0.6033 / -0.1402; full -0.2373 / -0.2133
+== ru: generated 150 / 150; the same greedy path for 97 positions
+   decode-mode logprob of the chosen token, a against b: mean 0.0145, max 0.2001; count > 0.01: 20, > 0.05: 9
+   prefill-mode (teacher-forced), a against b: mean 0.0216, max 0.3868; count > 0.01: 31
+   each one's own decode-vs-prefill gap: a mean 0.0175, max 0.1965; b mean 0.0205, max 0.3044
+   pos 52: decoded -1.0343 / -0.8342; forced -1.0021 / -1.1385
+   pos 72: decoded -0.7951 / -0.6146; forced -0.7259 / -0.6672
+   pos 53: decoded -1.3784 / -1.2033; forced -1.5749 / -1.1881
+   pos 62: decoded -0.3989 / -0.5395; forced -0.3557 / -0.4284
+   pos 21: decoded -1.0810 / -1.0067; forced -0.9997 / -1.0721
+== ru: no chunk reading of the same positions on both sides
+== en: generated 116 / 114; the same greedy path for 21 positions
+   decode-mode logprob of the chosen token, a against b: mean 0.0034, max 0.0665; count > 0.01: 1, > 0.05: 1
+   prefill-mode (teacher-forced), a against b: mean 0.0003, max 0.0049; count > 0.01: 0
+   each one's own decode-vs-prefill gap: a mean 0.0018, max 0.0331; b mean 0.0019, max 0.0382
+   pos 4: decoded -0.3211 / -0.2546; forced -0.2880 / -0.2928
+   pos 15: decoded -0.0111 / -0.0079; forced -0.0073 / -0.0074
+   pos 6: decoded -0.0052 / -0.0041; forced -0.0053 / -0.0053
+   pos 0: decoded -0.0015 / -0.0020; forced -0.0021 / -0.0026
+   pos 5: decoded -0.0014 / -0.0013; forced -0.0013 / -0.0014
+== en: no chunk reading of the same positions on both sides
+== think: generated 150 / 107; the same greedy path for 9 positions
+   decode-mode logprob of the chosen token, a against b: mean 0.0242, max 0.1731; count > 0.01: 3, > 0.05: 1
+   prefill-mode (teacher-forced), a against b: mean 0.0153, max 0.0957; count > 0.01: 2
+   each one's own decode-vs-prefill gap: a mean 0.0121, max 0.0724; b mean 0.0067, max 0.0167
+   pos 8: decoded -0.3942 / -0.5673; forced -0.4666 / -0.5623
+   pos 5: decoded -0.1076 / -0.1271; forced -0.1038 / -0.1127
+   pos 3: decoded -0.1883 / -0.1764; forced -0.1740 / -0.1665
+   pos 0: decoded -0.1570 / -0.1481; forced -0.1493 / -0.1493
+   pos 7: decoded -0.0625 / -0.0650; forced -0.0614 / -0.0769
+== think: no chunk reading of the same positions on both sides
