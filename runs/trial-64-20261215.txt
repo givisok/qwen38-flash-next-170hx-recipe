@@ -706,8 +706,9 @@ Offers open from here
 - **73. The candidate's engine lines, kept in every window** - copied before
   the restore removes the container; this window lost them.
 - **74. The kernel of the short steps, without a window:** the plan of the
-  gates' reference prompts (a prompt read in one step is the gate's blind
-  spot), the rest of the diff where a step's token count picks a kernel,
+  gates' own readings against the plan rule (their long requests end in
+  tail steps too, yet they matched byte for byte - to be explained), the rest
+  of the diff where a step's token count picks a kernel,
   then the kernels measured one by one in a side container - the first layer
   whose output differs names it; one boot with its switch turned back, by
   word.
@@ -726,8 +727,9 @@ Offers open from here
   above), so a candidate can equal production on that gate and generate as
   another model. `decode-consistency.py` on every kept boot and on
   production's reference, with the comparison in the reader; the rule of a
-  switch gets a line for it. The window of 11:34-12:00 confirms it: the gate
-  reads prompts in one step, generation runs short steps.
+  switch gets a line for it. The window of 11:34-12:00 sharpens it:
+  generation runs short steps after cached prefixes, where the fix tree
+  computes another function; why the gates did not see it is still open.
 - **67. `vllm-health.sh busy` should know a trial chain.** The host's
   reboot-when-quiet check names the battery's processes and not the guard and
   the watchers of a server-down chain; a kept candidate sits about 20 minutes

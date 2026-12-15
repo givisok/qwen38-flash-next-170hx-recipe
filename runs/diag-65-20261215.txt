@@ -27,10 +27,16 @@ What the readings say is simpler:
 > certain - by 0.002 at a token that is all but sure, by up to 2.5 in a chunk
 > and 8.05 in a prompt's tail step.**
 
-That is why the teacher-forced gate is blind: it reads whole prompts, and the
-gates' reference prompts are read in one step (offer 74 names the check).
-Generation does not run that way: every later turn of a conversation is a
-short step after a cached prefix. On the candidate the Hermes prompt asked a
+Why the teacher-forced gate is blind is **not yet explained**. The first
+answer - it reads whole prompts, which run in one step - does not hold as it
+stands: by the same plan rule the likelihood arm's long requests are cut into
+steps and end in a tail (6,912 tokens = [5,184 | 1,712 | 16]; 14,843 =
+[6,912 | 6,912 | 1,008 | 11]), and on this very tree they matched production
+byte for byte at every position on 12-15. What differs between those tails
+and the one that parted here is the first thing to read (offer 74a). What the
+window does say: generation runs short steps after a cached prefix - every
+later turn of a conversation is one - and there the candidate computes
+another function. On the candidate the Hermes prompt asked a
 second time - its units cached, the state of every real second turn - answers
 the previous call: `{"get_weather": {"city": "Rome", "unit": "fahrenheit"}}`
 against Paris in celsius asked for, where production answers Paris. The
@@ -180,10 +186,11 @@ What it means
 - **Not switchable, and now said of the right thing.** On 12-15 the verdict
   was "the Hermes line is not the kernel's" (the revert of #72079 restored the
   likelihood and the line stayed). The window shows where the line lives: in
-  the steps a conversation actually runs. The gates hold because they read
-  one-step prompts; the Hermes probes fail because nearly all of their 200
-  samples are warm asks (eight run at a time; the first fills the units the
-  rest are served).
+  the steps a conversation actually runs. The gates held on 12-15 and hold
+  on it for a reason not yet explained (their own long requests end in tail
+  steps and matched byte for byte - above); the Hermes probes fail because
+  nearly all of their 200 samples are warm asks (eight run at a time; the
+  first fills the units the rest are served).
 - **The speculative step is not needed to explain it** - B has no speculation
   - and it is not excluded either: D's 0.197 at pos 2 is a candidate's decode
   reading 0.2 below its own prefill where production's two agree to 0.004,
@@ -302,10 +309,13 @@ Offers open from here
   the rig, packed with the rest. This window lost them; the next one should
   not.
 - **74. The kernel of the short steps, without a window.** Three steps, in
-  this order. (a) The plan of the gates' reference prompts
-  (`chunk_plan_rule.py` on their lengths): if each is read in one step, that
-  is the gate's blind spot by the rule, and one reference prompt whose plan
-  ends in a short step closes it. (b) The rest of the diff where a step's
+  this order. (a) The gates against this rule: by `chunk_plan_rule.py` the
+  likelihood arm's requests end in tail steps of 1-16 tokens, yet on this
+  tree they matched production byte for byte - read `deep-logprob.sh`'s
+  request shape and what the comparison covers, and say what differs between
+  those tails and the tail that parted here (the prefix length, the request's
+  shape, the comparison's reach); until then the gate's blind spot is open.
+  (b) The rest of the diff where a step's
   token count picks a kernel - `flash_attn.py`, the GDN decode kernels,
   `mamba_mixer2.py` and `mamba_utils.py`, the FLA operations, the
   hyper-connection files, the model runner - read for what is on at our
