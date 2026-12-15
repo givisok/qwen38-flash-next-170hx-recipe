@@ -18,6 +18,11 @@ exactly that nightly. Two ways to make one, both ending in a record
         a tree a hand settled (the nightly plus the increment, the conflicts
         resolved by hand) is made the nightly's child and recorded.
 
+The same two steps - the three-way merge and the record - are the check's
+(merge_port, port_record): when a new nightly has no port of its own, the tick
+carries the newest hand's port onto it by itself while that merge is clean
+(upstream-check.py, auto_carry; UPSTREAM_AUTO_CARRY=0 turns it off).
+
 Either way the paths the port changes against the nightly are listed in the
 record, and every one of them outside the fork's increment (the newest
 patches/jump-increment-*.diff) must be named in --extra p1,p2 - the record is
@@ -78,42 +83,16 @@ def carry(repo, old, diff_path, new):
         tree = uc.out(uc.git(repo, "write-tree", env=idx))
     theirs = uc.out(uc.git(repo, "commit-tree", tree, "-p", old,
                            "-m", f"the port on {old[:8]} ({diff_path.name}), to carry", env=uc.WHO))
-    r = uc.git(repo, "merge-tree", "--write-tree", f"--merge-base={old}", new, theirs, check=False, env=uc.WHO)
-    if r.returncode not in (0, 1):
-        sys.exit(f"git merge-tree failed ({r.returncode}):\n{r.stderr.decode(errors='replace')[-1200:]}")
-    mtree, paths, msgs = uc.parse_merge_tree(r.stdout.decode(errors="replace"))
-    return mtree, paths, msgs
+    return uc.merge_port(repo, old, theirs, new)   # the same merge the tick's auto_carry makes
 
 
 def record(repo, new, tree, extra, note, **how):
-    """The nightly's child over <tree>, and the record of it. Refused when a
-    path outside the increment is not in --extra, or --extra names a path the
-    port does not change."""
-    inc = set(uc.fork_files(uc.fork_patch()))
-    names = sorted(n for n in uc.git(repo, "diff", "--name-only", "-z", new, tree).stdout.decode(errors="replace").split("\0") if n)
-    if not names:
-        sys.exit("upstream-handport: refused - the tree is the nightly itself, nothing to record")
-    outside = sorted(set(names) - inc)
-    extra = [p for p in extra if p]
-    unknown = sorted(set(extra) - set(names))
-    lacking = sorted(set(outside) - set(extra))
-    if unknown or lacking:
-        sys.exit("upstream-handport: refused - " + "; ".join(x for x in (
-            f"--extra names path(s) the port does not change: {unknown}" if unknown else "",
-            f"path(s) outside the increment not in --extra: {lacking}" if lacking else "") if x))
-    commit = uc.out(uc.git(repo, "commit-tree", tree, "-p", new,
-                           "-m", f"hand port: the fork's increment on {new[:8]}", env=uc.WHO))
-    now = dt.datetime.now(dt.UTC)
-    rec = {"target": new, "commit": commit, "tree": tree, "files": names, "extra": outside,
-           "made": now.isoformat(timespec="seconds"), **how, "note": note}
-    why = uc.check_hand_port(repo, rec, new, inc)
-    if why:
-        sys.exit(f"upstream-handport: refused - the record would not hold: {why}")
-    d = uc.WATCH_DIR / "ports"
-    d.mkdir(parents=True, exist_ok=True)
-    path = d / f"hand-{new[:8]}-{now.strftime('%Y%m%dT%H%M%SZ')}.json"
-    path.write_text(json.dumps(rec, indent=1) + "\n")
-    return rec, path
+    """The nightly's child over <tree>, and the record of it (uc.port_record:
+    the one implementation, the tick's auto_carry uses it too)."""
+    try:
+        return uc.port_record(repo, new, tree, set(uc.fork_files(uc.fork_patch())), extra, note, **how)
+    except uc.PortRefused as e:
+        sys.exit(f"upstream-handport: refused - {e}")
 
 
 def check_all(repo):

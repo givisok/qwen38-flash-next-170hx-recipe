@@ -337,7 +337,7 @@ class HandPort(HandPortBase):
         self.assertFalse(d["clean"])
         self.assertFalse(d["known_kind"])
         self.assertFalse(d["hand_port"])
-        self.assertEqual(d["hand_why"], "no hand port recorded for this nightly")
+        self.assertEqual(d["hand_why"], "no hand port recorded for this nightly; no hand port to carry from")
         self.assertEqual(uc.decide("n1", d, [72080], None, "p", "2026-12-15")[0], "port-by-hand")
 
     def test_a_record_settles_it_and_the_pull_goes_on(self):
@@ -535,6 +535,117 @@ class HandPortScript(HandPortBase):
         bad = self.hp("--record", "--tree", "0" * 40, "--to", night)
         self.assertEqual(bad.returncode, 1)
         self.assertIn("is not a tree in the clone", bad.stderr)
+
+
+H1_5 = "".join(f"H{i}\n" for i in range(1, 6))
+H7_10 = "".join(f"H{i}\n" for i in range(7, 11))
+FORK_FILES = {
+    "vllm/renderers/hf.py": "".join(f"R{i}\n" for i in range(1, 6)) + "FORK_A\n" + "".join(f"R{i}\n" for i in range(7, 11)),
+    "vllm/renderers/prefix_token_cache.py": "\"a file new to the fork\"\n",
+}
+
+
+class AutoCarry(HandPortBase):
+    """A nightly with no port of its own: the hand's port for an older nightly it
+    descends from is carried onto it by the three-way merge (offer 76)."""
+
+    def setUp(self):
+        super().setUp()
+        self.night = self.fx.c_conflict          # upstream's line where the fork's goes
+        r = self.fx.r
+        run("git", "-C", r, "checkout", "-q", "-B", "hand", self.night)
+        self.fx.put({HC: H1_5 + "UPSTREAM_H\nFORK_H\n" + H7_10, **FORK_FILES})
+        self.hand = self.fx.commit("a hand's port: upstream's line kept, the fork's beside it")
+        _, self.path = uc.port_record(r, self.night, self.hand, INC, [], "settled by hand", **{"from": None, "diff": None})
+        self.new = self.fx.c_plus                # a later nightly: a line elsewhere in the same file
+
+    def clear(self):
+        for p in (self.watch / "ports").glob("*.json"):
+            p.unlink()
+
+    def records(self, sha):
+        return sorted((self.watch / "ports").glob(f"hand-{sha[:8]}-*.json"))
+
+    def test_a_new_nightly_takes_the_hands_port_forward_when_the_merge_is_clean(self):
+        r = self.fx.r
+        d = uc.dry_run(r, self.fx.base, self.fx.patch, self.new)
+        self.assertTrue(d["hand_port"], d)
+        self.assertEqual((d["conflicts"], d["clean"], d["known_kind"]), ([HC], False, False))
+        h = d["hand"]
+        self.assertEqual((h["carried"], h["from"], h["target"], h["root"]), (True, self.night, self.new, self.night))
+        self.assertTrue(h["note"].startswith(f"carried from {self.night[:8]} by the three-way merge at the tick of "), h["note"])
+        # the tree: the new nightly plus the hand's settlement - upstream's later line kept, the files it added kept
+        self.assertEqual(run("git", "-C", r, "show", f"{d['tree']}:{HC}"), "H0\n" + H1_5 + "UPSTREAM_H\nFORK_H\n" + H7_10)
+        self.assertEqual(run("git", "-C", r, "show", f"{d['tree']}:vllm/models/qwen4_exp/ops/hc.py"), '"a file upstream adds"\n')
+        self.assertEqual(uc.changed_paths(r, self.new, d["tree"]), INC)
+        # the record is written once and holds; the next tick reads it and carries nothing
+        self.assertEqual(len(self.records(self.new)), 1)
+        self.assertIsNone(uc.check_hand_port(r, json.loads(self.records(self.new)[0].read_text()), self.new, INC))
+        d2 = uc.dry_run(r, self.fx.base, self.fx.patch, self.new)
+        self.assertEqual((d2["tree"], d2["hand"]["commit"]), (d["tree"], h["commit"]))   # the record read back, nothing carried again
+        self.assertEqual(len(self.records(self.new)), 1)
+        # the verdict, the reason and the pre-flight go on as for a hand's port
+        self.assertEqual(uc.decide("n1", d, [72080], None, "p", "2026-12-16"), ("pull", "watch-list PR(s) merged: #72080"))
+        note = uc.port_note("watch-list PR(s) merged: #72080", d, "pull")
+        self.assertTrue(note.startswith("watch-list PR(s) merged: #72080 (the fork's increment by the hand port of "), note)
+        self.assertTrue(note.endswith(" MSK, carried onto this nightly by the three-way merge)"), note)
+        res = uc.preflight(r, self.fx.base, self.fx.patch, self.new, d, self.watch)
+        self.assertTrue(res["ready"], res)
+        self.assertEqual(res["files"], 3)
+
+    def test_upstream_landing_in_the_ports_lines_again_needs_a_hand(self):
+        # a port recorded for the first nightly only; the new nightly lands upstream's line where the fork's goes
+        self.clear()
+        first = self.fx.c_watch
+        tree = uc.dry_run(self.fx.r, self.fx.base, self.fx.patch, first)["tree"]   # clean there
+        commit_tree(self.fx.r, tree, first)
+        uc.port_record(self.fx.r, first, tree, INC, [], "a hand's port on the first nightly", **{"from": None, "diff": None})
+        d = uc.dry_run(self.fx.r, self.fx.base, self.fx.patch, self.night)
+        self.assertFalse(d["hand_port"])
+        why = d["hand_why"]
+        self.assertTrue(why.startswith(f"no hand port recorded for this nightly; the hand port of {first[:8]} ("), why)
+        self.assertTrue(why.endswith(f" MSK) does not carry onto {self.night[:8]} without a hand: 1 conflicting file(s): {HC}"), why)
+        self.assertEqual(self.records(self.night), [])
+        self.assertEqual(uc.decide("n1", d, [72080], None, "p", "2026-12-16")[0], "port-by-hand")
+
+    def test_nothing_is_carried_from_a_nightly_this_one_does_not_descend_from(self):
+        self.clear()
+        r = self.fx.r
+        run("git", "-C", r, "checkout", "-q", "-B", "side", self.fx.base)
+        self.fx.put({"docs/x.md": "side\n"})
+        side = self.fx.commit("a line main did not take")   # docs only, from the base
+        self.fx.put({HC: H1_5 + "FORK_H\n" + H7_10, **FORK_FILES})
+        uc.port_record(r, side, self.fx.commit("a port on that line"), INC, [], "settled by hand", **{"from": None, "diff": None})
+        d = uc.dry_run(r, self.fx.base, self.fx.patch, self.night)
+        self.assertFalse(d["hand_port"])
+        self.assertEqual(d["hand_why"], "no hand port recorded for this nightly; no hand port to carry from")
+        self.assertEqual(self.records(self.night), [])
+
+    def test_a_record_that_does_not_hold_is_not_carried_from(self):
+        rec = json.loads(self.path.read_text())
+        self.path.write_text(json.dumps({**rec, "files": INC[:2]}))
+        d = uc.dry_run(self.fx.r, self.fx.base, self.fx.patch, self.new)
+        self.assertFalse(d["hand_port"])
+        self.assertEqual(d["hand_why"], "no hand port recorded for this nightly; no hand port to carry from")
+        self.assertEqual(self.records(self.new), [])
+
+    def test_a_spoiled_newest_record_for_this_nightly_stops_the_carry_too(self):
+        # the newest record for this nightly exists but does not hold: not carried past it, a hand looks
+        rec = json.loads(self.path.read_text())
+        (self.watch / "ports" / f"hand-{self.new[:8]}-20261216T090000Z.json").write_text(json.dumps({**rec, "target": self.new}))
+        d = uc.dry_run(self.fx.r, self.fx.base, self.fx.patch, self.new)
+        self.assertFalse(d["hand_port"])
+        self.assertTrue(d["hand_why"].endswith("the commit's parent is not the nightly alone"), d["hand_why"])
+        self.assertNotIn("no hand port to carry from", d["hand_why"])
+        self.assertEqual(len(self.records(self.new)), 1)
+
+    def test_the_carry_can_be_switched_off(self):
+        old, uc.AUTO_CARRY = uc.AUTO_CARRY, False
+        self.addCleanup(setattr, uc, "AUTO_CARRY", old)
+        d = uc.dry_run(self.fx.r, self.fx.base, self.fx.patch, self.new)
+        self.assertFalse(d["hand_port"])
+        self.assertEqual(d["hand_why"], "no hand port recorded for this nightly")
+        self.assertEqual(self.records(self.new), [])
 
 
 if __name__ == "__main__":

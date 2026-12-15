@@ -1,0 +1,175 @@
+The upstream watch: the nightly 5443de9e tested beside production — PREP AVAILABLE; the tick
+carries a hand's port forward by itself (offer 76); the port settled on #72636 for the nightly to come
+=====================================================================================
+
+made 2026-12-16 00:45–02:20 MSK on the workstation and beside production; the server
+was not down at any moment
+
+Production: untouched — the same container (`vllm-jump-test:f8d35134`) since 2026-12-15
+11:40:56 MSK, restarts 0, health 200 at 02:11 MSK.
+
+The word: «да делай все что надо.» — the answer to offer 76 after the tick of 18:31
+MSK, by which both ticks of 12-15 had stopped on traffic and the suites of the
+candidate were not judged. Read as: finish what the watch could not, and let a new
+nightly take the hand's port forward without a hand. A server-down trial was not in
+the word: it is not started.
+
+
+1. The pull by night (01:10–02:11 MSK): WATCH DONE — PREP AVAILABLE
+-------------------------------------------------------------------
+
+Started by hand at 01:10 MSK (`scripts/upstream-run.sh`, no parameters): outside
+02:00–08:00 MSK, and before the UTC day of 12-15 ended at 03:00 MSK, so the prep
+took what the day's earlier starts had made. By the marks of
+`runs/nd/watch/20261215.status` (UTC in the file, MSK here):
+
+| MSK | Mark |
+|---|---|
+| 01:10:40 | WATCH START: 12 scripts in `runs/nd/watch/bin/20261215T221023Z/` (digests equal), `on-main.diff` 360,833 bytes |
+| 01:12:41 | PRECONDITIONS ok after two minutes of waiting: health 200; production on its image and tree; the PLE table 47.68/47.68 GiB; anon 11.91 GiB of the guard line 17.68 (side containers capped at 4g); 840 GiB free; the server quiet |
+| 01:12:45 | IMAGE ok — both images were on the rig already; TREES: the worktrees of the earlier run reused (the stock tree at 5443de9e97, the fork tree at 29319c7f57) |
+| 01:12:48 | LINT: the image's ruff 0.17.7: 80 findings, 4 files would be reformatted |
+| 01:13:28 | CONFIG rc=1: the production yml is refused on this base — `prefix_cache_retention_interval` (17280) must be 0 or None for Mamba and hybrid Mamba models (the refusal of every candidate since 12-07: #72081's retention interval) |
+| 01:13:28 | SUITES: one suite taken from an earlier run of the day (the stock `parser`); only the missing ones run |
+| 02:10:34 | SUITES done in 57 min: failing ids only on the fork: 0 test(s); no suite missing or broken; on the stock tree, as expected, the fork's two suites ran nothing (said, not counted); anon peak 15.27 GiB of the line 17.68 (start 11.91); the guard never reached; the server quiet and well throughout |
+| 02:10:56 | WARM: rc=0 in 22 s on GPU 1: WARMCHECK OK |
+| 02:10:57 | MEASURES: anon 11.91 → 15.27 → 11.92 GiB; the PLE table 100 % → 100 %; 840 GiB free; restarts 0, health 200; the PLE holder relocked 0 times |
+| 02:10:57 | WATCH DONE: PREP AVAILABLE: base 5443de9e97 is on the rig as `vllm-jump-test:5443de9e` with both trees, 57 min of suites, nothing of production touched — a server-down trial needs the user's word. NOTE the production yml is refused on this base |
+
+The suites by side (the day's summaries):
+
+| Suite | The stock tree | The fork tree |
+|---|---|---|
+| parser | 1968 passed, 2 errors (taken from the run of 13:42) | 2104 passed, 2 errors |
+| core-cache | 836 passed, 37 errors | 848 passed, 37 errors |
+| sched | 423 passed | 423 passed |
+| spec | 34 failed, 196 passed, 170 skipped | 34 failed, 209 passed, 170 skipped |
+| qwen4exp | 98 passed, 403 skipped | 166 passed, 432 skipped |
+| config | 6 failed, 12 passed, 1 error | 6 failed, 12 passed, 1 error |
+| fork, fork-interp | no tests ran (said, not counted) | 277 passed, 129 skipped; 85 passed, 6 skipped |
+
+The failures are the nightly's own in a CPU suite container — the same counts on
+both sides, and by id none only on the fork; the second look had nothing to run
+again. The state: `5443de9e97` is the last tested base (`ok`); the results are in
+`~/Projects/vllm/upstream-watch/runs/20261215T221023Z/`.
+
+What the night showed of the watch: on a quiet server the whole remainder — the
+suites of both sides and the warm check — takes 57 minutes, and nothing of it is
+heard on production (anon 2.4 GiB under the guard line at the peak, the PLE table
+resident throughout). The two stops of 13:54 and 18:39 were the rig's traffic, not
+the watch.
+
+
+2. Offer 76 — a new nightly takes the hand's port forward by itself
+-------------------------------------------------------------------
+
+Built on a scratch copy while the run was going (the runner calls
+`upstream-check.py` once more at its end), moved into the repository after it.
+
+- `upstream-check.py`: `merge_port` and `port_record` — the two steps of a port
+  (the real three-way merge; the nightly's child over the tree and its record),
+  now the one implementation for the script and the tick — and `auto_carry`: when
+  the nightly has no record of its own and the dry run conflicts, the newest
+  hand's port for an older nightly that this one descends from is carried onto it
+  (base the old nightly, ours the new one, theirs the port's commit). Clean, and
+  changing exactly the paths the hand's port changed: the result is recorded for
+  the new nightly (`carried: true`, `from`: the old nightly, `root`: the nightly
+  the hand worked on) and the verdict goes on by the rule. A conflict, another set
+  of paths, a record that does not hold, a nightly that does not descend from the
+  port's, or nothing to carry from: `port-by-hand`, the line naming what stopped
+  it. The newest record for the nightly itself, when it does not hold, is not
+  carried past — a hand looks. `UPSTREAM_AUTO_CARRY=0` turns it off.
+- `upstream-handport.py`: its `carry` and `record` go through the same two
+  functions; the messages and exit statuses are as they were.
+- `tests/test_upstream_check.py`: 36 tests (6 new): the clean carry with its record
+  written once and read back by the next tick, the pre-flight from the carried
+  tree; upstream landing in the port's lines again needing a hand; a nightly the
+  new one does not descend from; a record that does not hold; a spoiled newest
+  record for the nightly itself; the switch.
+
+Tried on the real clone against main's tip of the moment (a temporary directory
+for the record, the watch's own directory untouched): 71 commits past the nightly,
+six of the port's 61 files touched upstream — and the carry refused, naming two:
+`tests/v1/worker/test_pp_utils.py` and `vllm/v1/worker/gpu/pp_utils.py`. That is
+the next section.
+
+A tick by hand at 02:17 with the new code: `tested` — "this nightly was tested on
+2026-12-15: ok"; nothing carried, the nightly having a record of its own.
+
+
+3. The hand port on #72636 — recorded for main's tip as the nightly's stand-in
+-------------------------------------------------------------------------------
+
+One upstream commit touches both files: **#72636, [PP][MRV2] Manage the PP broadcast
+group through GroupCoordinator** (2026-12-15 16:04 UTC). It rebuilds what the
+port's fix49 rebuilds: the broadcasts go through `get_pp_broadcast_group()`
+(`NcclBroadcast(specs, device)`, no `last_rank`, no `_broadcast_ready`), and
+`receive()` decides by a new `can_defer_recv()` of the broadcast — but still
+defers an NCCL receive to the end of step T+pp_size-1. The port's fix49 posts
+every receive in its own step (measured on the qwen38 rig on 2026-12-11: the
+deferral made the first stage wait for the second stage's post at every step).
+
+The settlement (`git apply --3way` of the port of 5443de9e onto a clean tree of
+`243ad344ad`: 59 files clean, 2 unmerged):
+
+- `vllm/v1/worker/gpu/pp_utils.py`: upstream's structure kept; `receive()` keeps
+  the at-once posting — `self._post_recvs(len(self.queue))`, no `immediate`; the
+  class docstring: upstream's sentence about the broadcast group, then the port's
+  paragraph with the measurement. Our posting is a superset of upstream's
+  immediate cases (a CPU broadcast, the first receive on a device group).
+- `tests/v1/worker/test_pp_utils.py`: `_handler()` as upstream's; upstream's
+  `test_receive_the_broadcast_cannot_defer_is_posted_immediately` (it asserts the
+  deferral) gives way to the port's `test_every_receive_is_posted_at_once`;
+  upstream's `test_receive_is_posted_at_end_of_step_before_consume` to the port's
+  `test_receive_is_posted_at_once_and_consumed_pp_size_steps_later`; upstream's
+  new `test_nccl_receive_is_deferred_only_after_one_on_the_device_group` kept.
+
+The static checks (the workstation, 02:14–02:17 MSK; the tools' digests unchanged):
+
+| Check | On this port |
+|---|---|
+| the paths against the tip | the same 61 as the port of 5443de9e; +7,130/−232 |
+| compile (in memory) | 61 of 61 |
+| names | 147 checked, 0 problems; 1 `VLLM_*` of both sides, 17 own, 0 gone |
+| signatures | 2,461 calls, 184 resolved, 0 suspects; 16 classes, 61 overrides, 0; 10 `super()`, 6 resolved, 0 |
+| changed signatures | 7 changed (as on 12-15), 4 removed — the batch-invariant hc test, upstream's two tests of the deferral, `_single_pass_parse` |
+| the checks' own self-test on a pristine tree of the tip | 31 checks, 0 failed |
+
+Tree `2de08529e2`, commit `32f0d53440`, the record
+`ports/hand-243ad344-20261215T231651Z.json` (61 files, 4 outside the increment as
+before); `upstream-handport.py --check`: both records hold. Evidence:
+`rebase-rc0/243a-static-checks-20261216.txt`; the staged tree
+`rebase-rc0/wt-on-main-243a`.
+
+What it gives: the nightly of 12-16 descends from the tip, so the tick finds this
+record, carries it onto the nightly when the commits between touch none of the
+port's lines, and the pull goes by the rule. Main moves about a hundred commits a
+day: if a later commit lands in a port's file again, the tick says `port-by-hand`
+and names the file. Not proven: that it runs — the suites of that pull, then a
+server-down trial by the word.
+
+One thing seen on the way, not acted on: on a base where the PP transport carries
+the broadcasts, the broadcast's `can_defer_recv()` is false by default (the base
+class), so upstream posts at once there too. Whether fix49 still changes anything
+on the new base is a measurement for the trial of that base, not for the port.
+
+
+4. State (02:20 MSK) and what waits for a word
+----------------------------------------------
+
+Production up, untouched. The watch: `5443de9e` tested (`ok`), on the rig as
+`vllm-jump-test:5443de9e` with both trees; a record for main's tip `243ad344ad`
+waits for the nightly to come; the tick of 12:30 carries it or names what stopped it.
+
+- **The server-down trial of `5443de9e` — by the word.** Not tonight: a chain of
+  about two hours that would run into the host's window of 04:00–08:00 MSK.
+- **Offer 77 — what "a watch-list PR in the nightly" counts.** The rule counts the
+  watch-list PRs between production's base and the nightly, so with #69488,
+  #69899 and #72080 there every nightly until production's base moves says `pull`
+  — each one an image of about 9.5 GiB and an hour of suites beside production.
+  Counting only the PRs new since the last tested nightly would pull when
+  something new of interest merges, or weekly (`EVERY_DAYS`, 7). The rule as it
+  stands was approved on 2026-12-08; this is a question, not a change.
+- Open from before, unchanged: 74a, 74b, 74c, 71, 67, 68, 70, 72, 75; the diff
+  `patches/trial-64-increment-20261215.diff` waits for the word on the hook's
+  false positive.

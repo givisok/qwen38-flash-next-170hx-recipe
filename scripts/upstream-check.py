@@ -28,7 +28,10 @@ A nightly that was tested is not tested again until the fork's increment
 changes. A conflict is "port-by-hand": nothing goes to the rig - unless a
 hand settled exactly this nightly (scripts/upstream-handport.py: a record in
 <watch dir>/ports/ whose commit is the nightly's child; hand_port below):
-the dry run then goes on with that tree.
+the dry run then goes on with that tree. And when the nightly has no port of
+its own, the newest hand's port for an older nightly it descends from is
+carried onto it by the three-way merge while that is clean (auto_carry; a
+conflict is still "port-by-hand").
 
 How it reads: production's base is the default of BASE in
 scripts/run-qwen38fn-jump.sh (checked against docker/jump-test.Dockerfile);
@@ -64,6 +67,7 @@ WATCH_DIR = Path(os.environ.get("UPSTREAM_WATCH_DIR", str(Path.home() / "Project
 HUB = ("https://hub.docker.com/v2/repositories/vllm/vllm-openai/tags"
        "?name=nightly-&ordering=last_updated&page_size=100")
 EVERY_DAYS = int(os.environ.get("UPSTREAM_EVERY_DAYS", "7"))
+AUTO_CARRY = os.environ.get("UPSTREAM_AUTO_CARRY", "1") != "0"   # a hand's port carried onto a new nightly by the tick
 NIGHTLY = re.compile(r"nightly-[0-9a-f]{40}")
 RUFF_DEFAULT = "0.17.2"
 
@@ -296,6 +300,10 @@ def dry_run(repo, base, patch, target):
     if not res["clean"] and not res["known_kind"]:
         # the known kind does not cover it: a hand's port for exactly this nightly
         h = hand_port(repo, patch, target)
+        if not h["ok"] and h.get("none") and AUTO_CARRY:
+            # none for this nightly: the newest hand's port for an older nightly is carried onto it
+            a = auto_carry(repo, target, fork_files(patch))
+            h = a if a["ok"] else {"ok": False, "why": f"{h['why']}; {a['why']}"}
         if h["ok"]:
             res.update(hand_port=True, tree=h["tree"], hand=h["record"], why=None)
         else:
@@ -385,7 +393,7 @@ def hand_port(repo, patch, target, watch_dir=None):
     d = (watch_dir or WATCH_DIR) / "ports"
     recs = sorted(d.glob(f"hand-{target[:8]}-*.json"), reverse=True) if d.is_dir() else []
     if not recs:
-        return {"ok": False, "why": "no hand port recorded for this nightly"}
+        return {"ok": False, "why": "no hand port recorded for this nightly", "none": True}
     p = recs[0]
     try:
         rec = json.loads(p.read_text())
@@ -395,6 +403,102 @@ def hand_port(repo, patch, target, watch_dir=None):
     if why:
         return {"ok": False, "why": f"{p.name}: {why}"}
     return {"ok": True, "tree": rec["tree"], "record": rec, "path": str(p)}
+
+
+class PortRefused(Exception):
+    """A port's record that cannot be made; the message is the reason."""
+
+
+def merge_port(repo, old, port, new):
+    """The real three-way merge of a port made on <old> onto <new>: base <old>,
+    ours <new>, theirs <port> (a commit whose only parent is <old>). Nothing is
+    checked out. -> (tree, conflicted paths, messages)"""
+    r = git(repo, "merge-tree", "--write-tree", f"--merge-base={old}", new, port, check=False, env=WHO)
+    if r.returncode not in (0, 1):
+        sys.exit(f"git merge-tree failed ({r.returncode}):\n{r.stderr.decode(errors='replace')[-1200:]}")
+    return parse_merge_tree(r.stdout.decode(errors="replace"))
+
+
+def changed_paths(repo, a, b):
+    return sorted(n for n in git(repo, "diff", "--name-only", "-z", a, b).stdout.decode(errors="replace").split("\0") if n)
+
+
+def port_record(repo, new, tree, inc, extra, note, watch_dir=None, **how):
+    """The nightly's child over <tree>, and the record of it in the watch's
+    ports/ (what hand_port reads back). inc: the fork's increment's paths;
+    extra: the changed paths outside it, every one named. Refused (PortRefused)
+    when a path outside the increment is not in extra, when extra names a path
+    the port does not change, or when the record would not hold.
+    -> (record, path)"""
+    tree = out(git(repo, "rev-parse", tree + "^{tree}"))
+    names = changed_paths(repo, new, tree)
+    if not names:
+        raise PortRefused("the tree is the nightly itself, nothing to record")
+    outside = sorted(set(names) - set(inc))
+    extra = [p for p in extra if p]
+    unknown = sorted(set(extra) - set(names))
+    lacking = sorted(set(outside) - set(extra))
+    if unknown or lacking:
+        raise PortRefused("; ".join(x for x in (
+            f"--extra names path(s) the port does not change: {unknown}" if unknown else "",
+            f"path(s) outside the increment not in --extra: {lacking}" if lacking else "") if x))
+    now = dt.datetime.now(dt.UTC)
+    rec = {"target": new, "commit": out(git(repo, "commit-tree", tree, "-p", new,
+                                           "-m", f"hand port: the fork's increment on {new[:8]}", env=WHO)),
+           "tree": tree, "files": names, "extra": outside, "made": now.isoformat(timespec="seconds"), **how, "note": note}
+    why = check_hand_port(repo, rec, new, inc)
+    if why:
+        raise PortRefused(f"the record would not hold: {why}")
+    d = (watch_dir or WATCH_DIR) / "ports"
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / f"hand-{new[:8]}-{now.strftime('%Y%m%dT%H%M%SZ')}.json"
+    path.write_text(json.dumps(rec, indent=1) + "\n")
+    return rec, path
+
+
+def auto_carry(repo, target, inc, watch_dir=None):
+    """This nightly has no port of its own and the dry run conflicts: the newest
+    hand's port for an older nightly that this one descends from is carried
+    onto it by the real three-way merge (merge_port). Clean, and changing
+    exactly the paths the hand's port changed: the result is this nightly's
+    port, recorded like a hand's (carried: True, from: the old nightly, root:
+    the nightly the hand worked on). A conflict, another set of paths, a
+    record that does not hold, or nothing to carry from: nothing is written.
+    -> as hand_port"""
+    d = (watch_dir or WATCH_DIR) / "ports"
+    recs = sorted(d.glob("hand-*.json"), reverse=True) if d.is_dir() else []
+    for p in recs:
+        try:
+            rec = json.loads(p.read_text())
+        except (OSError, ValueError):
+            continue
+        old = rec.get("target") if isinstance(rec, dict) else None
+        if not isinstance(old, str) or old == target:
+            continue
+        if check_hand_port(repo, rec, old, inc) is not None:
+            continue   # not carried from: a record that does not hold is for a hand to look at
+        if git(repo, "merge-base", "--is-ancestor", old, target, check=False).returncode:
+            continue   # this nightly does not descend from the port's nightly
+        made = msk(dt.datetime.fromisoformat(rec["made"]))
+        mtree, paths, _ = merge_port(repo, old, rec["commit"], target)
+        if paths:
+            return {"ok": False, "why": (f"the hand port of {old[:8]} ({made} MSK) does not carry onto {target[:8]} without a hand: "
+                                         f"{len(paths)} conflicting file(s): {fmt_list(paths, 6)}")}
+        names = changed_paths(repo, target, mtree)
+        if names != sorted(rec["files"]):
+            other = sorted(set(names) ^ set(rec["files"]))
+            return {"ok": False, "why": (f"the hand port of {old[:8]} carried onto {target[:8]} would change other path(s) "
+                                         f"than it did: {fmt_list(other, 6)}")}
+        now = msk(dt.datetime.now(dt.UTC))
+        try:
+            rec2, path = port_record(repo, target, mtree, inc, rec["extra"],
+                                     f"carried from {old[:8]} by the three-way merge at the tick of {now} MSK, no conflict "
+                                     f"(the hand's port of {made} MSK)", watch_dir,
+                                     **{"from": old, "carried": True, "root": rec.get("root") or old, "diff": rec.get("diff")})
+        except PortRefused as e:
+            return {"ok": False, "why": f"the hand port of {old[:8]} carried onto {target[:8]} is not recorded: {e}"}
+        return {"ok": True, "tree": mtree, "record": rec2, "path": str(path)}
+    return {"ok": False, "why": "no hand port to carry from"}
 
 
 # ------------------------------------------------------------ the pre-flight
@@ -521,9 +625,11 @@ def days_between(a, b):
 def port_note(reason, dry, verdict):
     """A pull's reason with the hand's port named - once: the reason a pending
     pull keeps in the state already carries it."""
-    if not (verdict == "pull" and dry.get("hand_port") and dry.get("hand")):
+    h = dry.get("hand") or {}
+    if not (verdict == "pull" and dry.get("hand_port") and h):
         return reason
-    note = " (the fork's increment by the hand port of " + msk(dt.datetime.fromisoformat(dry["hand"]["made"])) + " MSK)"
+    note = (" (the fork's increment by the hand port of " + msk(dt.datetime.fromisoformat(h["made"])) + " MSK"
+            + (", carried onto this nightly by the three-way merge" if h.get("carried") else "") + ")")
     return reason if note in reason else reason + note
 
 
@@ -666,7 +772,8 @@ def tick(ns):
     res["dry_run"] = {"clean": dry["clean"], "known_kind": dry["known_kind"], "conflicts": dry["conflicts"],
                       "why": dry.get("why"), "messages": len(dry["messages"]), "tree": dry["tree"],
                       "hand_port": dry["hand_port"],
-                      "hand": ({k: dry["hand"].get(k) for k in ("made", "from", "diff", "extra", "note")} if dry["hand"] else None)}
+                      "hand": ({k: dry["hand"].get(k) for k in ("made", "from", "diff", "extra", "note", "carried", "root")}
+                               if dry["hand"] else None)}
     if dry["clean"]:
         how = "CLEAN"
     elif dry["known_kind"]:
@@ -674,7 +781,9 @@ def tick(ns):
                f"upstream's change to it already carried by the fork: {fmt_list(dry['conflicts'], 20)}")
     elif dry["hand_port"]:
         h = dry["hand"]
-        how = (f"{len(dry['conflicts'])} conflict(s) SETTLED BY A HAND PORT of "
+        how = (f"{len(dry['conflicts'])} conflict(s) SETTLED BY A HAND PORT"
+               + (" CARRIED ONTO THIS NIGHTLY BY THE THREE-WAY MERGE" if h.get("carried") else "")
+               + f" of "
                f"{msk(dt.datetime.fromisoformat(h['made']))} MSK - {len(h['files'])} file(s) against the nightly, "
                f"{len(h['extra'])} of them outside the increment"
                + (f", carried from {str(h.get('from'))[:8]}" if h.get("from") else "")
