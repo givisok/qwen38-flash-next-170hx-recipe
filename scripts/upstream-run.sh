@@ -150,7 +150,7 @@ eval "$(grep '^{' "$WD/outgoing/$STAMP.tick" | tail -n 1 | python3 -I -c '
 import json, shlex, sys
 d = json.loads(sys.stdin.read()); dr = d.get("dry_run") or {}
 for k, v in (("VERDICT", d["verdict"]), ("REASON", d["reason"]), ("NEW_BASE", d["nightly"]["sha"]),
-             ("DRY_OK", "yes" if dr.get("clean") or dr.get("known_kind") else "no")):
+             ("DRY_OK", "yes" if dr.get("clean") or dr.get("known_kind") or dr.get("hand_port") else "no")):
     print(f"{k}={shlex.quote(str(v))}")')"
 if [ "$VERDICT" != pull ]; then
   if [ "$mode" != --force ] || [ "$DRY_OK" != yes ]; then echo "nothing to pull: $VERDICT - $REASON"; exit 3; fi

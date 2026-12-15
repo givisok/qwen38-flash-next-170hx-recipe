@@ -1,0 +1,199 @@
+The fork's hand port onto the nightly 5443de9e, recorded for the upstream watch — the tick of
+2026-12-15 12:30 MSK, its repair and its pull beside production
+=====================================================================================
+
+made 2026-12-15 12:48–14:25 MSK: the checks on the workstation, the pull beside
+production; the server was not down at any moment
+
+Production: untouched — the same container (`vllm-jump-test:f8d35134`) since
+11:40:56 MSK, restarts 0, health 200 at 14:18 MSK from inside CT 101 (1 ms)
+and over the LAN; a real generation answered 200 in 0.22 s.
+
+The words, in order: «я не понял нчеиго. Какое сейчас состояние? ты ничего не
+затянул ?», «чини и прогоняй», «Да давай и сразу тик».
+
+
+1. The tick of 12:30 MSK stopped before a verdict — my own file's name
+---------------------------------------------------------------------
+
+`scripts/upstream-check.py` takes the newest-by-digits
+`patches/jump-increment-*.diff` as "the fork's increment ONTO THE PRODUCTION
+BASE f8d35134" and applies it to the base in a temporary index. The newest was
+`jump-increment-20261215.diff`, written at 04:19 for the trial-64 record: that
+diff is the trial tree's increment on the NIGHTLY 44d15cc4, and 10 of its
+files do not apply to the base (it applies cleanly to 44d15cc4; the 12-06
+patch, which is production's fork a2184930ac, applies to the base). The check
+exited rc 1 with no JSON line; nothing was started on the rig.
+
+The repair (12:47–12:48): the file renamed `patches/trial-64-increment-20261215.diff`
+with its references in README.md, README.ru.md, the trial-64 record and
+scripts/README.md — d6c64bf. The rule is written in scripts/README.md: only
+the fork's increment onto the production base goes under the reserved name.
+The diff itself is still untracked: the commit hook takes one line of it for
+an assignment (a false positive) — it waits for the user's word.
+
+
+2. The nightly 5443de9e — six conflicts, none of the known kind
+----------------------------------------------------------------
+
+The check by hand at 12:47: nightly `5443de9e` (10:11 MSK; 741 commits past
+production's base; main `c2ef45c8af` 22 further), 18 of the fork's 58 files
+touched upstream, the watch-list in it: #69488 (batch invariance for the GDN
+layers), #69899 (BlockPool's unmaterialized blocks), #72080 (the HC down+SiLU
+split-K). The dry run — `git merge-tree` of the 12-06 increment onto the
+nightly — conflicts in six files: `vllm/config/speculative.py`, `vllm/envs.py`,
+`vllm/models/qwen4_exp/nvidia/hyperconnection.py`, `nvidia/model.py`,
+`nvidia/mtp.py`, `vllm/renderers/hf.py`. The known kind does not cover them:
+`port-by-hand`, nothing to the rig (report `20261215T094743Z.txt`).
+
+What the six are, by the PRs named in the check's line: #73426, #72383,
+#70829, #72219, #30960 in `speculative.py`; #73256, #73517, #72799, #72649,
+#72401, #71152, #72383, #71402, #64928 in `envs.py`; #73348, #72822, #72080, #71906 in
+`hyperconnection.py`.
+
+
+3. The hand port — the 12-14 port carried onto the new nightly
+---------------------------------------------------------------
+
+On «Да давай и сразу тик» (13:04 MSK). The port of 12-14 — the trial-64 tree's
+increment on 44d15cc4 (`patches/trial-64-increment-20261215.diff`: the fork,
+the revert of #72079, the adapted tests) — carried onto 5443de9e by the real
+three-way merge (`scripts/upstream-handport.py --carry`: base 44d15cc4, ours
+5443de9e, theirs 44d15cc4 + the diff). Clean: no conflict.
+
+- 103 commits between the two nightlies; three of the port's 61 files touched
+  upstream: `vllm/envs.py` (3 lines), `fused_moe/experts/marlin_moe.py` (+4),
+  `vllm/v1/core/sched/scheduler.py` (129); the port's hunks in them are the
+  same to the line (their numstat equal on both nightlies).
+- The result in the blobless clone: commit `81db72a2a9`, tree `a88d2976a4`,
+  the nightly its only parent; 61 files, +7,129/−238; four paths outside the
+  12-06 increment, all named in the record: `tests/models/qwen4_exp/test_hc_ops.py`,
+  `tests/v1/worker/test_pp_utils.py`, `vllm/models/qwen4_exp/nvidia/ops/hc.py`,
+  `vllm/v1/worker/gpu/pp_utils.py`.
+- The record for the check:
+  `~/Projects/vllm/upstream-watch/ports/hand-5443de9e-20261215T100445Z.json`
+  (the nightly, the commit, the tree, the files, the extra paths, the time,
+  where it was carried from, the diff's name and sha256).
+
+How the record is made and what the check believes of it is in
+scripts/README.md ("Upstream watch"). In one line: the check verifies with git
+that the commit's only parent is that nightly, that its tree is the recorded
+one, that the paths it changes against the nightly are exactly the listed
+ones and that none lies outside the increment and the `extra` list; the newest
+record is read and never fallen back from; then the dry run goes on with that
+tree and the verdict is by the rule. Whether the port is right is for the
+rig's suites.
+
+The check with the record (13:05:03): `pull` — pending, the watch-list PRs
+merged, the fork's increment by the hand port.
+
+The static checks of the port (the workstation, 13:20–13:23 MSK; `scripts/port-checks/`,
+their digests unchanged since 12-11):
+
+| Check | On this port | On 12-14 |
+|---|---|---|
+| the diff applied to a pristine tree of the nightly, `write-tree` | `a88d2976a4` — the recorded tree | — |
+| compile (in memory) | 61 of 61 | 59 of 59 |
+| names | 147 checked, 0 problems; 18 `VLLM_*`: 1 of both sides, 17 own, 0 gone | the same |
+| signatures | 2,461 calls, 184 resolved, 0 suspects; 16 classes, 61 overrides, 0; 10 `super()`, 6 resolved, 0 | 2,432 calls; the rest the same |
+| changed signatures | 7 changed, 4 removed | 6 changed, 3 removed |
+| the checks' own self-test on a pristine tree | 31 checks, 0 failed | 31, 0 |
+
+The two lines more than on 12-14 are both in `tests/models/qwen4_exp/test_hc_ops.py`
+— the test half of the revert of #72079 that the trial-64 tree carries
+(`git revert f279912524`: `test_hc_combine_norm` back from a parametrized
+test, `test_hc_combine_norm_batch_invariant` removed with the code it
+tested). The other five changed and three removed are the lines of 12-14;
+upstream's call lines added are the same two (`_propose` three times,
+`tokenize_prompt` once, the cache at its default).
+
+Evidence: `rebase-rc0/5443-static-checks-20261215.txt` in the vLLM projects
+directory (outside this repository); the tree with the port staged:
+`rebase-rc0/wt-on-main-5443`. ruff and the secrets scan were the watch's own
+pre-flight's (before the diff went to the rig).
+
+
+4. The pull beside production (13:06–13:54 MSK) — WATCH STOPPED, not judged
+----------------------------------------------------------------------------
+
+By the marks of `runs/nd/watch/20261215.status` (UTC in the file, MSK here):
+
+| MSK | Mark |
+|---|---|
+| 13:06:41 | WATCH START: 12 scripts in `runs/nd/watch/bin/20261215T100620Z/` (digests equal), `on-main.diff` 360,833 bytes (sha16 `7521fdf3623fadbc`) |
+| 13:08:43 | PRECONDITIONS ok: health 200; production on its image and tree; the PLE table 47.68/47.68 GiB (100.0 %); anon 11.51 GiB of the guard line 18.31 (side containers capped at 5g); 884 GiB free; the server quiet |
+| 13:33:32 | the PLE holder took its lock again: 29.65 GiB of the table read once more, 24.0 s — at the start of `docker load` (the same at every server boot today); the table 100 % after |
+| 13:41:06 | IMAGE: loaded in 453 s; built `vllm-jump-test:5443de9e` in 14 s (37.0 GB): python 3.14.11, torch 2.14.0+cu132, transformers 5.27.1, triton 3.8.0, vllm 0.35.0rc1.dev1031+g5443de9e9; 841 GiB free |
+| 13:41:39 | TREES ok: the stock tree at 5443de9e97, the fork tree on `jump/watch-20261215` at 29319c7f57 (61 files, +7,129/−238); production's tree untouched |
+| 13:41:40 | LINT: the image's ruff 0.17.7: 76 errors, 4 files would be reformatted, 57 formatted |
+| 13:42:25 | CONFIG rc=1: the production yml is refused on this base — `prefix_cache_retention_interval` (17280) must be 0 or None for Mamba and hybrid Mamba models (the refusal of every candidate since 12-07: #72081's retention interval) |
+| 13:42:25 | SUITES: the CPU suites, stock then fork, one container at a time (cap 5g, cpus 10); the watchdog on |
+| 13:46:55 | stock `parser`: rc=1 — 1968 passed, 33 warnings, 2 errors, 384 subtests passed in 251 s |
+| 13:53:59 | the server is in use again (4 requests finished in the last 30 s) — the suites are stopped; `core-cache` on the stock side had begun |
+| 13:54:01 | MEASURES: anon start 11.51, peak 13.24, end 11.53 GiB of the line 18.31; the PLE table 100 % → 100 % (locked); restarts 0, health 200 |
+| 13:54:01 | WATCH STOPPED: the suites are stopped after 11 min, not judged: the server was in use again |
+
+Not a failure: the watchdog did what it is for. No side container is left on
+the rig; the base, the image and both trees of the candidate are in place;
+the evening tick (18:30 MSK) runs only the missing suites — the same image
+and the same trees, said by the day's marker.
+
+The workstation's half: `scripts/upstream-run.sh` followed the marks up to
+PRECONDITIONS and then died — alive at 13:16:56, gone before 13:41 (most
+likely with the session's restart; not proven). The rig's prep is detached
+by design and ran to its own end; the results tarball of this start was not
+pulled back and the state was not marked — for a stop that is the right state
+(`pending`), and the next start pulls the day's directory with its own.
+
+Not read: where the 76 lint findings and the four unformatted files are
+(75 and 3 on the 12-14 port; the port has two files more), and the stock
+side's two parser errors — the suites are not judged yet.
+
+
+5. The user's «че там не доступна модель.. ты что то делаешь ?» (14:16 MSK)
+----------------------------------------------------------------------------
+
+The server at 14:18: the container up since 11:40:56, restarts 0; health 200
+from inside and over the LAN; the engine's last 70 minutes: 1,388 answers
+200 and four 404, no error, warning or abort. The four 404 are one client at
+13:47:47, right after its `/health`: `GET /api/v1/models`, `GET /api/tags`,
+`GET /v1/props`, `GET /props` — Ollama's and llama.cpp's interfaces, which a
+vLLM OpenAI server does not have; the one model served is `qwen3.8`. So
+"the model is not available" was most likely a client looking for the model
+list the Ollama way; the server was answering all along.
+
+Two windows in which the pull could make answers slower, both brief:
+13:33–13:34 (the PLE table read again) and 13:42–13:54 (the suites' ten
+CPUs).
+
+
+6. What was built
+-----------------
+
+- `scripts/upstream-handport.py` — `--carry` (a port made on an older nightly
+  carried onto the new one by the three-way merge), `--record` (a tree a hand
+  settled), `--check` (every record against the clone). A conflicting carry:
+  exit 2, the files named, nothing written; a diff that does not apply to
+  `--from`: exit 1; a path outside the increment not in `--extra`, or an
+  `--extra` naming a path the port does not change: refused.
+- `scripts/upstream-check.py` — `check_hand_port()`, `hand_port()`, the
+  `hand_port` road through `dry_run()`, `decide()`, `tick()` and the
+  pre-flight; a spoiled record is refused, never a crash; a pending pull's
+  reason names the hand's port once.
+- `scripts/upstream-run.sh` — `DRY_OK` accepts a dry run settled by a hand port.
+- `tests/test_upstream_check.py` — 30 tests (`scripts/upstream-check.py --selftest`):
+  the nine new ones are on the hand port, both the check's and the script's.
+
+
+7. State (14:18 MSK) and what is open
+-------------------------------------
+
+Production up, untouched. The watch: `pending` on `5443de9e` — the candidate
+prepared on the rig up to its suites; the 18:30 tick continues. A switch of
+production to this base is in no word.
+
+Open from before, unchanged: 74a (why the teacher-forced gates are blind to
+the short steps), 74b (the reading that names the kernel), 74c (the
+side-container comparison of the layers — the question was never answered),
+71, 67, 68, 70, 72, 75. The diff `patches/trial-64-increment-20261215.diff`
+waits for the word on the hook's false positive.

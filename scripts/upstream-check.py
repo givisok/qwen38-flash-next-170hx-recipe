@@ -25,7 +25,10 @@ the dry run is clean and
   a PR of scripts/upstream-watchlist.txt is merged in the nightly, or
   EVERY_DAYS (7) passed since the last tested base, or nothing was tested yet.
 A nightly that was tested is not tested again until the fork's increment
-changes. A conflict is "port-by-hand": nothing goes to the rig.
+changes. A conflict is "port-by-hand": nothing goes to the rig - unless a
+hand settled exactly this nightly (scripts/upstream-handport.py: a record in
+<watch dir>/ports/ whose commit is the nightly's child; hand_port below):
+the dry run then goes on with that tree.
 
 How it reads: production's base is the default of BASE in
 scripts/run-qwen38fn-jump.sh (checked against docker/jump-test.Dockerfile);
@@ -284,12 +287,19 @@ def dry_run(repo, base, patch, target):
         sys.exit(f"git merge-tree failed ({r.returncode}):\n{r.stderr.decode(errors='replace')[-1200:]}")
     mtree, paths, msgs = parse_merge_tree(r.stdout.decode(errors="replace"))
     res = {"clean": r.returncode == 0, "tree": mtree, "conflicts": paths, "messages": msgs,
-           "fork_commit": fork, "known_kind": False, "why": None}
+           "fork_commit": fork, "known_kind": False, "why": None, "hand_port": False, "hand": None}
     if not res["clean"]:
         k = known_kind(repo, base, target, fork, paths)
         res.update(known_kind=k["ok"], why=k["why"])
         if k["ok"]:
             res["tree"] = k["tree"]
+    if not res["clean"] and not res["known_kind"]:
+        # the known kind does not cover it: a hand's port for exactly this nightly
+        h = hand_port(repo, patch, target)
+        if h["ok"]:
+            res.update(hand_port=True, tree=h["tree"], hand=h["record"], why=None)
+        else:
+            res["hand_why"] = h["why"]
     return res
 
 
@@ -322,6 +332,69 @@ def known_kind(repo, base, target, fork, paths):
                 f"{p}: upstream's change is not carried by the fork "
                 f"({len(lack)} line(s) it added are not in the fork's file, {len(kept)} it removed still are)")}
     return {"ok": True, "tree": tree, "why": None}
+
+
+# ------------------------------------------------------------ a hand's port
+def check_hand_port(repo, rec, target, inc):
+    """Why a hand port's record cannot be used for <target> (None when it can).
+    inc: the fork's increment's paths."""
+    if not isinstance(rec, dict):
+        return "the record is not an object"
+    for k in ("target", "commit", "tree", "made"):
+        if not isinstance(rec.get(k), str):
+            return f"the record's {k!r} is not text"
+    for k in ("files", "extra"):
+        if not isinstance(rec.get(k), list) or not all(isinstance(x, str) for x in rec[k]):
+            return f"the record's {k!r} is not a list of paths"
+    try:
+        dt.datetime.fromisoformat(rec["made"])
+    except ValueError:
+        return "the record's 'made' is not a time"
+    if rec["target"] != target:
+        return "it was made for another nightly"
+    if git(repo, "cat-file", "-e", rec["commit"] + "^{commit}", check=False).returncode:
+        return f"commit {str(rec['commit'])[:10]} is not in the clone"
+    if out(git(repo, "rev-parse", rec["commit"] + "^@")).split() != [target]:
+        return "the commit's parent is not the nightly alone"
+    if out(git(repo, "rev-parse", rec["commit"] + "^{tree}")) != rec["tree"]:
+        return "the commit's tree is not the recorded one"
+    names = [n for n in git(repo, "diff", "--name-only", "-z", target, rec["tree"]).stdout.decode(errors="replace").split("\0") if n]
+    if sorted(names) != sorted(rec["files"]):
+        unlisted = sorted(set(names) - set(rec["files"]))
+        return (f"against the nightly the tree changes {len(names)} path(s), the record lists {len(rec['files'])}"
+                + (": unlisted " + fmt_list(unlisted, 4) if unlisted else ""))
+    outside = sorted(set(names) - set(inc) - set(rec["extra"]))
+    if outside:
+        return "path(s) outside the increment and the extra list: " + fmt_list(outside, 6)
+    return None
+
+
+def hand_port(repo, patch, target, watch_dir=None):
+    """A conflict that a hand settled for exactly this nightly. scripts/upstream-handport.py
+    writes a record into <watch dir>/ports/hand-<sha8>-<stamp>.json: the nightly,
+    a commit whose only parent is the nightly and whose tree is the ported one,
+    the paths the port changes against the nightly, and those of them that lie
+    outside the fork's increment ("extra", named by the hand). The record is
+    trusted only as far as git can check it (check_hand_port): the commit is the
+    nightly's child, its tree is the recorded one, the paths it changes are
+    exactly the listed ones, and none lies outside the increment's files and the
+    extra list - a port cannot carry a change that nobody listed. Whether the
+    port is right is for the rig's suites to say. The newest record is the one
+    read; when it does not hold, an older one is not fallen back to.
+    -> {"ok": True, "tree", "record", "path"} or {"ok": False, "why"}"""
+    d = (watch_dir or WATCH_DIR) / "ports"
+    recs = sorted(d.glob(f"hand-{target[:8]}-*.json"), reverse=True) if d.is_dir() else []
+    if not recs:
+        return {"ok": False, "why": "no hand port recorded for this nightly"}
+    p = recs[0]
+    try:
+        rec = json.loads(p.read_text())
+    except (OSError, ValueError) as e:
+        return {"ok": False, "why": f"{p.name}: not read ({e})"}
+    why = check_hand_port(repo, rec, target, fork_files(patch))
+    if why:
+        return {"ok": False, "why": f"{p.name}: {why}"}
+    return {"ok": True, "tree": rec["tree"], "record": rec, "path": str(p)}
 
 
 # ------------------------------------------------------------ the pre-flight
@@ -445,13 +518,22 @@ def days_between(a, b):
     return (db - da).days
 
 
+def port_note(reason, dry, verdict):
+    """A pull's reason with the hand's port named - once: the reason a pending
+    pull keeps in the state already carries it."""
+    if not (verdict == "pull" and dry.get("hand_port") and dry.get("hand")):
+        return reason
+    note = " (the fork's increment by the hand port of " + msk(dt.datetime.fromisoformat(dry["hand"]["made"])) + " MSK)"
+    return reason if note in reason else reason + note
+
+
 def decide(nightly, dry, watch_hits, last_tested, patch_sha, today, pending=None,
            every_days=EVERY_DAYS, force=False):
     """-> (verdict, reason). The rule, in one place, so that it can be tested."""
     if last_tested and last_tested["sha"] == nightly and last_tested.get("patch_sha256") == patch_sha:
         r = last_tested.get("result", "?")
         return "tested", f"this nightly was tested on {last_tested['date']}: {r}"
-    if not (dry["clean"] or dry.get("known_kind")):
+    if not (dry["clean"] or dry.get("known_kind") or dry.get("hand_port")):
         return "port-by-hand", (f"{len(dry['conflicts'])} conflicting file(s): "
                                 + ", ".join(dry["conflicts"][:6])
                                 + (f" ({dry.get('why')})" if dry.get("why") else ""))
@@ -582,18 +664,29 @@ def tick(ns):
     t0 = time.time()
     dry = dry_run(CLONE, base, patch, nsha)
     res["dry_run"] = {"clean": dry["clean"], "known_kind": dry["known_kind"], "conflicts": dry["conflicts"],
-                      "why": dry.get("why"), "messages": len(dry["messages"]), "tree": dry["tree"]}
+                      "why": dry.get("why"), "messages": len(dry["messages"]), "tree": dry["tree"],
+                      "hand_port": dry["hand_port"],
+                      "hand": ({k: dry["hand"].get(k) for k in ("made", "from", "diff", "extra", "note")} if dry["hand"] else None)}
     if dry["clean"]:
         how = "CLEAN"
     elif dry["known_kind"]:
         how = (f"{len(dry['conflicts'])} conflict(s) OF THE KNOWN KIND - resolved as production's file, "
                f"upstream's change to it already carried by the fork: {fmt_list(dry['conflicts'], 20)}")
+    elif dry["hand_port"]:
+        h = dry["hand"]
+        how = (f"{len(dry['conflicts'])} conflict(s) SETTLED BY A HAND PORT of "
+               f"{msk(dt.datetime.fromisoformat(h['made']))} MSK - {len(h['files'])} file(s) against the nightly, "
+               f"{len(h['extra'])} of them outside the increment"
+               + (f", carried from {str(h.get('from'))[:8]}" if h.get("from") else "")
+               + (f" ({h['note']})" if h.get("note") else "") + f": {fmt_list(dry['conflicts'], 20)}")
     else:
-        how = f"CONFLICTS THAT NEED A HAND: {fmt_list(dry['conflicts'], 20)} ({dry.get('why')})"
+        how = (f"CONFLICTS THAT NEED A HAND: {fmt_list(dry['conflicts'], 20)} ({dry.get('why')}); "
+               f"no hand port to use: {dry.get('hand_why')}")
     lines.append(f"dry run (merge-tree of the fork's increment onto the nightly, {time.time() - t0:.0f} s): " + how
                  + (f"; {len(dry['messages'])} informational message(s)" if dry["messages"] else ""))
 
     verdict, reason = decide(nsha, dry, watch_hits, last, patch_sha, today, state.get("pending"), EVERY_DAYS, ns.force)
+    reason = port_note(reason, dry, verdict)
     if last:
         lines.append(f"last tested: {last['sha'][:10]} on {last['date']} ({last.get('result', '?')})")
     return finish(ns, state, lines, res, verdict, reason, now)
@@ -639,7 +732,8 @@ def finish(ns, state, lines, res, verdict, reason, now):
 
 
 def run_preflight(ns):
-    """--preflight: only what a "pull" asks for, a clean dry run."""
+    """--preflight: only what a "pull" asks for, a dry run that went on (clean,
+    of the known kind, or settled by a hand port)."""
     state = load_state()
     base, _ = prod_base()
     patch = fork_patch()
@@ -648,9 +742,11 @@ def run_preflight(ns):
         sys.exit("upstream-check --preflight: nothing pending; run the tick first")
     target = n["sha"]
     dry = dry_run(CLONE, base, patch, target)
-    if not (dry["clean"] or dry["known_kind"]):
+    if not (dry["clean"] or dry["known_kind"] or dry["hand_port"]):
         sys.exit(f"upstream-check --preflight: the dry run on {target[:10]} conflicts: {dry['conflicts']} ({dry.get('why')})")
     res = preflight(CLONE, base, patch, target, dry, WATCH_DIR)
+    res["hand_port"] = dry["hand_port"]
+    res["hand"] = dry["hand"]
     state["preflight"] = res
     save_state(state)
     print(json.dumps(res, ensure_ascii=False, indent=1))

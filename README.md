@@ -964,7 +964,14 @@ python3 /root/qwen38fn/tools/ple_resident.py                                  # 
   for two quiet minutes, the watchdog stops the whole set the moment the server
   is in use again, and what a start finished is kept for the day, so the next
   one runs only the missing suites. Test ids that fail on the fork tree and
-  not on the stock one are run once more before they count. The first verdict
+  not on the stock one are run once more before they count. A dry run that
+  conflicts is `port-by-hand` — by itself it settles the known kind only —
+  until a hand's port for exactly that nightly is recorded
+  (`scripts/upstream-handport.py`: an older port carried onto the new nightly
+  by the real three-way merge, or a tree a hand settled; the record lives in
+  the watch's `ports/` and is believed only as far as git can verify it). The
+  first: `5443de9e` of 12-15, the 12-14 hand port carried clean, the tick's
+  verdict `pull`. The first verdict
   (12-08, the nightly `899943466f`): four tests of the fork fail on that base
   and not on the stock tree — all #72081's retention interval, which a hybrid
   Mamba model may no longer have. Production is never stopped or switched by
@@ -1599,6 +1606,7 @@ cache) and 8 open — on the user's «Делай все что написал» 
 | 12-15 | **The server-down trial of the fix tree — not switchable: the Hermes line is not the kernel's (04:17–06:11 MSK; the server down 31 minutes)** — on «все делай без вопросов … до 9 утра». With the revert of #72079 the suites, the boot (the KV pool 8,515,558), the likelihood (byte for byte against the baseline arm) and greedy hold; the Hermes probe reads 42 of 120 against production's 83 with production's model function: what differs is in the decode path (offer 69); the speed not read (a kernel build on the host). The guard restored production at 05:56; the rig was unreachable from the workstation 04:57–09:59 while it ran. [`runs/trial-64-20261215.txt`](runs/trial-64-20261215.txt) |
 | 12-15 | **After the verdict: production's decode is not its prefill (10:25–11:40 MSK; the server not touched)** — on «делай дальше время есть». The Hermes prompt is the same on every boot; the new probe `decode-consistency.py` reads on production a decode 0.02 nat from its teacher-forced function on average (the largest 0.41) and 34 of 64 readings by short prefill chunks moved (the largest 4.24): the teacher-forced gate reads one of the server's functions. The diagnostic window prepared (`runs/diag-65-20261215/`, its gates passed; offer 69); offer 72. [`runs/trial-64-20261215.txt`](runs/trial-64-20261215.txt) |
 | 12-15 | **The diagnostic window of the fix tree — its short steps compute another function than production's (11:34–12:00 MSK; the server down 9 min 58 s)** — on «делай». The first branch of the rule written before the numbers: the target changed with the base, not the speculative step — and it is the target's short prefill steps: in one step of a whole prompt the two servers are the same bit for bit, in a short step (2–64 tokens) the candidate computes others (the largest 8.05, an argmax flip; 30 of 64 chunk readings differ). The Hermes line as a conversation meets it: asked a second time with its units cached, the candidate answers the previous call, production Paris; raw 117/39/36/8 against 128/37/21/14. Not switchable; the kernel is not yet named — offers 73–75. [`runs/diag-65-20261215.txt`](runs/diag-65-20261215.txt) |
+| 12-15 | **The upstream watch: the tick's repair, the hand port onto the nightly `5443de9e` recorded, the pull beside production stopped by the watchdog (12:30–14:25 MSK; the server not down)** — on «чини и прогоняй» and «Да давай и сразу тик». The tick of 12:30 had stopped before a verdict on a diff of my own named `jump-increment-*` (renamed, d6c64bf). The nightly `5443de9e` (741 commits past production's base) conflicts in six files; the 12-14 hand port carries onto it clean by the three-way merge and is recorded for the check (`scripts/upstream-handport.py`; the check believes a record as far as git can verify it) — the first use. The static checks of the port equal 12-14's, plus the test half of the revert of #72079. The pull (13:06–13:54): the image and both trees made, lint, the production yml refused as on every candidate (#72081's retention interval), the stock parser suite run (2 errors), the suites stopped by the watchdog at the first traffic — not judged; the 18:30 tick continues. Production untouched. ([`runs/upstream-handport-20261215.txt`](runs/upstream-handport-20261215.txt)) |
 
 Prod tags of this repo (`prod-<lane>-<date>`, annotated) mark what served
 when. The 2026-11-28 production (the rollback stack) has no tag of its own;

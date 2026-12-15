@@ -8,8 +8,10 @@ main after it (a docs commit, a commit in a lane that touches a fork file
 cleanly, a watch-list PR, a commit that lands in the fork's own lines) and a
 fork branch whose diff from the base is the increment.
 """
+import hashlib
 import importlib.util
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -283,6 +285,256 @@ class Secrets(unittest.TestCase):
         self.assertTrue(Path(res["diff"]).exists())
         self.assertEqual(run("git", "-C", fx.r, "worktree", "list").strip().splitlines().__len__(), 1)  # the scratch worktree is gone
         self.assertEqual(json.loads(json.dumps(res))["diff"], res["diff"])
+
+
+INC = ["vllm/models/qwen4_exp/nvidia/hyperconnection.py", "vllm/renderers/hf.py", "vllm/renderers/prefix_token_cache.py"]
+HANDPORT = HERE.parent / "scripts" / "upstream-handport.py"
+
+
+def commit_tree(r, tree, parent, msg="a commit"):
+    return run("git", "-C", r, "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", tree, "-p", parent, "-m", msg).strip()
+
+
+def theirs_tree(r, base, target, fork):
+    """What the merge gives with the fork's side preferred (a conflict settled crudely)."""
+    out = subprocess.run(["git", "-C", str(r), "merge-tree", "--write-tree", f"--merge-base={base}", "-X", "theirs", target, fork],
+                         capture_output=True, check=True).stdout.decode()
+    return out.split("\n", 1)[0].strip()
+
+
+class HandPortBase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.fx = Fixture(self.tmp / "f")
+        self.watch = self.tmp / "watch"
+        self._wd, uc.WATCH_DIR = uc.WATCH_DIR, self.watch   # dry_run reads the records from here
+        self.addCleanup(setattr, uc, "WATCH_DIR", self._wd)
+
+
+class HandPort(HandPortBase):
+    """A conflict a hand settled for exactly one nightly: a record in the watch's
+    ports/ directory; the check believes it as far as git can verify it."""
+
+    def setUp(self):
+        super().setUp()
+        # the nightly: upstream lands in the fork's own lines - a conflict the known kind does not cover
+        self.nightly = self.fx.c_conflict
+        self.tree = theirs_tree(self.fx.r, self.fx.base, self.nightly, self.fx.fork)
+        self.commit = commit_tree(self.fx.r, self.tree, self.nightly, "a hand's port")
+        self.good = {"target": self.nightly, "commit": self.commit, "tree": self.tree, "files": INC, "extra": [],
+                     "made": "2026-12-15T10:04:45+00:00", "from": None, "diff": None, "note": "settled by hand"}
+
+    def write(self, name, **rec):
+        (self.watch / "ports").mkdir(parents=True, exist_ok=True)
+        p = self.watch / "ports" / name
+        p.write_text(json.dumps(rec))
+        return p
+
+    def test_without_a_record_nothing_settles_it(self):
+        d = uc.dry_run(self.fx.r, self.fx.base, self.fx.patch, self.nightly)
+        self.assertFalse(d["clean"])
+        self.assertFalse(d["known_kind"])
+        self.assertFalse(d["hand_port"])
+        self.assertEqual(d["hand_why"], "no hand port recorded for this nightly")
+        self.assertEqual(uc.decide("n1", d, [72080], None, "p", "2026-12-15")[0], "port-by-hand")
+
+    def test_a_record_settles_it_and_the_pull_goes_on(self):
+        self.write(f"hand-{self.nightly[:8]}-20261215T100445Z.json", **self.good)
+        d = uc.dry_run(self.fx.r, self.fx.base, self.fx.patch, self.nightly)
+        self.assertFalse(d["clean"])
+        self.assertFalse(d["known_kind"])
+        self.assertTrue(d["hand_port"], d)
+        self.assertEqual((d["tree"], d["conflicts"], d["why"]), (self.tree, [HC], None))
+        self.assertEqual(d["hand"]["commit"], self.commit)
+        # the dry run of a nightly without a conflict is not touched by a record made for another
+        self.assertFalse(uc.dry_run(self.fx.r, self.fx.base, self.fx.patch, self.fx.c_watch)["hand_port"])
+        # the pre-flight makes the on-main diff from the hand's tree, as from a clean one
+        res = uc.preflight(self.fx.r, self.fx.base, self.fx.patch, self.nightly, d, self.watch)
+        self.assertTrue(res["ready"], res)
+        self.assertEqual(res["files"], 3)
+        self.assertEqual(run("git", "-C", self.fx.r, "status", "--porcelain").strip(), "")
+        self.assertEqual(uc.decide("n1", d, [72080], None, "p", "2026-12-15"), ("pull", "watch-list PR(s) merged: #72080"))
+
+    def test_the_record_is_believed_as_far_as_git_can_check_it(self):
+        chk = lambda rec, inc=INC: uc.check_hand_port(self.fx.r, rec, self.nightly, inc)
+        self.assertIsNone(chk(self.good))
+        other = commit_tree(self.fx.r, self.tree, self.fx.c_watch)
+        self.assertIn("the commit's parent is not the nightly alone", chk({**self.good, "commit": other}))
+        self.assertIn("it was made for another nightly", chk({**self.good, "target": self.fx.c_watch}))
+        self.assertIn("is not in the clone", chk({**self.good, "commit": "1" * 40}))
+        self.assertIn("the commit's tree is not the recorded one", chk({**self.good, "tree": self.fx.fork + "^{tree}"}))
+        short = {**self.good, "files": INC[:2]}
+        why = chk(short)
+        self.assertIn("changes 3 path(s), the record lists 2", why)
+        self.assertIn("unlisted vllm/renderers/prefix_token_cache.py", why)
+        # a path outside the increment must be in the extra list by name
+        why = chk(self.good, INC[:1])
+        self.assertIn("path(s) outside the increment and the extra list: vllm/renderers/hf.py, vllm/renderers/prefix_token_cache.py", why)
+        self.assertIsNone(chk({**self.good, "extra": INC[1:]}, INC[:1]))
+        for lack in ("target", "commit", "tree", "made"):
+            self.assertIn(f"the record's '{lack}' is not text", chk({k: v for k, v in self.good.items() if k != lack}))
+        for lack in ("files", "extra"):
+            self.assertIn(f"the record's '{lack}' is not a list of paths", chk({k: v for k, v in self.good.items() if k != lack}))
+        # a spoiled record is refused, never a crash of the tick
+        self.assertIn("is not an object", chk([]))
+        self.assertIn("'made' is not a time", chk({**self.good, "made": "yesterday"}))
+        self.assertIn("'files' is not a list of paths", chk({**self.good, "files": "vllm/renderers/hf.py"}))
+        self.assertIn("'commit' is not text", chk({**self.good, "commit": None}))
+        # the tree is the nightly itself: nothing a record could stand for
+        night_tree = run("git", "-C", self.fx.r, "rev-parse", self.nightly + "^{tree}").strip()
+        c = commit_tree(self.fx.r, night_tree, self.nightly)
+        self.assertIn("changes 0 path(s), the record lists 3", chk({**self.good, "commit": c, "tree": night_tree}))
+
+    def test_the_reason_names_the_port_once(self):
+        dry = {"hand_port": True, "hand": {"made": "2026-12-15T10:04:45+00:00"}}
+        first = uc.port_note("watch-list PR(s) merged: #72080", dry, "pull")
+        self.assertEqual(first, "watch-list PR(s) merged: #72080 (the fork's increment by the hand port of 2026-12-15 13:04 MSK)")
+        # the reason a pending pull keeps in the state already has it: a retry does not say it twice
+        self.assertEqual(uc.port_note(f"pending since 20261215T100503Z: {first}", dry, "pull"), f"pending since 20261215T100503Z: {first}")
+        tested = "this nightly was tested on 2026-12-16: ok"
+        self.assertEqual(uc.port_note(tested, dry, "tested"), tested)
+        self.assertEqual(uc.port_note("watch-list PR(s) merged: #72080", {"clean": True}, "pull"), "watch-list PR(s) merged: #72080")
+
+    def test_the_newest_record_is_read_and_not_fallen_back_from(self):
+        sha8 = self.nightly[:8]
+        self.write(f"hand-{sha8}-20261215T100000Z.json", **self.good)
+        self.write(f"hand-{sha8}-20261215T110000Z.json", **{**self.good, "files": INC[:1]})
+        d = uc.dry_run(self.fx.r, self.fx.base, self.fx.patch, self.nightly)
+        self.assertFalse(d["hand_port"])
+        self.assertIn("the record lists 1", d["hand_why"])
+        self.assertTrue(d["hand_why"].startswith(f"hand-{sha8}-20261215T110000Z.json: "))
+
+
+class HandPortScript(HandPortBase):
+    """scripts/upstream-handport.py: a port carried onto a newer nightly by the
+    three-way merge - clean, refused, and the extra list."""
+
+    def setUp(self):
+        super().setUp()
+        r = self.fx.r
+        self.env = {**os.environ, "UPSTREAM_CLONE": str(r), "UPSTREAM_WATCH_DIR": str(self.watch)}
+        # a port on the first nightly (the clean merge there), as a diff against it
+        self.first = self.fx.c_watch
+        self.ported = uc.dry_run(r, self.fx.base, self.fx.patch, self.first)["tree"]
+        self.p1 = self.tmp / "p1.diff"
+        self.p1.write_bytes(subprocess.run(["git", "-C", str(r), "diff", "--binary", self.first, self.ported],
+                                           capture_output=True, check=True).stdout)
+        # the new nightly: two commits after the first, in files the port does not touch
+        run("git", "-C", r, "checkout", "-q", "-B", "n2", self.first)
+        self.fx.put({"docs/x.md": "d3\n"})
+        self.fx.commit("docs: again (#70006)")
+        self.fx.put({"vllm/entrypoints/x.py": "E2\n"})
+        self.new = self.fx.commit("[Bugfix] an entrypoint change (#70007)")
+
+    def hp(self, *args, cwd=None):
+        return subprocess.run(["python3", "-I", str(HANDPORT), *args], cwd=cwd, env=self.env, capture_output=True, text=True)
+
+    def records(self, sha):
+        d = self.watch / "ports"
+        return sorted(d.glob(f"hand-{sha[:8]}-*.json")) if d.is_dir() else []
+
+    def test_a_port_carries_onto_a_nightly_that_left_its_lines_alone(self):
+        refs = run("git", "-C", self.fx.r, "for-each-ref").split()
+        heads = run("git", "-C", self.fx.r, "log", "--all", "--format=%H").split()
+        r = self.hp("--carry", "--from", self.first, "--diff", str(self.p1), "--to", self.new)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        rec = json.loads(self.records(self.new)[0].read_text())
+        self.assertEqual((rec["target"], rec["from"], rec["diff"]),
+                         (self.new, self.first, "p1.diff"))
+        self.assertEqual(rec["note"], f"carried from {self.first[:8]} by the three-way merge, no conflict")
+        self.assertEqual(rec["diff_sha256"], hashlib.sha256(self.p1.read_bytes()).hexdigest())
+        self.assertEqual((rec["files"], rec["extra"]), (INC, []))
+        # the commit is the nightly's child; its tree is the nightly plus the port and nothing else
+        self.assertEqual(run("git", "-C", self.fx.r, "rev-parse", rec["commit"] + "^@").split(), [self.new])
+        self.assertEqual(run("git", "-C", self.fx.r, "diff", "--name-only", self.new, rec["tree"]).split(), INC)
+        self.assertEqual(run("git", "-C", self.fx.r, "show", f"{rec['tree']}:{HC}"), run("git", "-C", self.fx.r, "show", f"{self.ported}:{HC}"))
+        self.assertEqual(run("git", "-C", self.fx.r, "show", f"{rec['tree']}:vllm/entrypoints/x.py"), "E2\n")
+        # upstream's lines that came after the first nightly are in: the port did not put an old file back
+        self.assertEqual(run("git", "-C", self.fx.r, "show", f"{rec['tree']}:docs/x.md"), "d3\n")
+        # the clone gains no reference, no reachable commit and no working-tree change; --check holds
+        self.assertEqual(run("git", "-C", self.fx.r, "for-each-ref").split(), refs)
+        self.assertEqual(run("git", "-C", self.fx.r, "log", "--all", "--format=%H").split(), heads)
+        self.assertNotIn(rec["commit"], heads)
+        self.assertEqual(run("git", "-C", self.fx.r, "status", "--porcelain").strip(), "")
+        c = self.hp("--check")
+        self.assertEqual(c.returncode, 0, c.stdout + c.stderr)
+        self.assertIn("holds for " + self.new[:10], c.stdout)
+
+    def test_the_new_nightly_comes_from_the_state_when_to_is_not_given(self):
+        self.watch.mkdir(parents=True)
+        (self.watch / "state.json").write_text(json.dumps({"pending": {"sha": self.new}}))
+        r = self.hp("--carry", "--from", self.first, "--diff", "p1.diff", cwd=self.tmp)   # a relative path, read where the caller stands
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.records(self.new)), 1)
+        r = self.hp("--check")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_port_that_would_land_in_upstreams_new_lines_is_refused(self):
+        # c_conflict comes after the first nightly and lands in the fork's own lines
+        r = self.hp("--carry", "--from", self.first, "--diff", str(self.p1), "--to", self.fx.c_conflict)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("does not carry onto", r.stdout)
+        self.assertIn(HC, r.stdout)
+        self.assertEqual(self.records(self.fx.c_conflict), [])
+        # a diff that does not apply to --from (upstream's line stands where the port's was) is refused, not written
+        r = self.hp("--carry", "--from", self.fx.c_conflict, "--diff", str(self.p1), "--to", self.new)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(f"does not apply to {self.fx.c_conflict[:10]}", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(self.records(self.new), [])
+
+    def test_a_path_outside_the_increment_needs_extra(self):
+        # a second port that also touches a file outside the increment: one upstream added before
+        # the first nightly and left alone since (the script measures "outside" by the repository's
+        # own patches/jump-increment-*.diff, which holds the fixture's other paths)
+        op = "vllm/models/qwen4_exp/ops/hc.py"
+        self.assertNotIn(op, uc.fork_files(uc.fork_patch()))
+        r = self.fx.r
+        run("git", "-C", r, "checkout", "-q", "-B", "p2", self.first)
+        self.fx.put({op: self.fx.r.joinpath(op).read_text() + "PORT_OP\n"})
+        run("git", "-C", r, "add", op)
+        blob = run("git", "-C", r, "rev-parse", f":{op}").strip()   # the changed file's blob, from the index
+        run("git", "-C", r, "read-tree", self.ported)
+        run("git", "-C", r, "update-index", "--cacheinfo", f"100644,{blob},{op}")
+        self.p2 = self.tmp / "p2.diff"
+        self.p2.write_bytes(subprocess.run(["git", "-C", str(r), "diff", "--binary", self.first, run("git", "-C", r, "write-tree").strip()],
+                                           capture_output=True, check=True).stdout)
+        run("git", "-C", r, "read-tree", "HEAD")   # the index back to the branch
+        run("git", "-C", r, "checkout", "-q", "--", ".")
+        base = ["--carry", "--from", self.first, "--diff", str(self.p2), "--to", self.new]
+        r1 = self.hp(*base)
+        self.assertEqual(r1.returncode, 1, r1.stdout + r1.stderr)
+        self.assertIn(f"path(s) outside the increment not in --extra: ['{op}']", r1.stderr)
+        r2 = self.hp(*base, "--extra", f"{op},docs/x.md")
+        self.assertEqual(r2.returncode, 1, r2.stdout + r2.stderr)
+        self.assertIn("--extra names path(s) the port does not change: ['docs/x.md']", r2.stderr)
+        self.assertEqual(self.records(self.new), [])
+        r3 = self.hp(*base, "--extra", op)
+        self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
+        rec = json.loads(self.records(self.new)[0].read_text())
+        self.assertEqual((rec["extra"], rec["files"]), ([op], sorted(INC + [op])))
+        # the record holds for the check: the nightly plus the port, upstream's lines kept
+        self.assertEqual(run("git", "-C", r, "show", f"{rec['tree']}:{op}").splitlines()[-2:], ["\"a file upstream adds\"", "PORT_OP"])
+        c = self.hp("--check")
+        self.assertEqual((c.returncode, c.stdout.count("holds for")), (0, 1))
+
+    def test_record_a_tree_a_hand_settled_then_the_check_uses_it(self):
+        night = self.fx.c_conflict
+        tree = theirs_tree(self.fx.r, self.fx.base, night, self.fx.fork)
+        r = self.hp("--record", "--tree", tree, "--to", night, "--note", "settled by hand")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        rec = json.loads(self.records(night)[0].read_text())
+        self.assertEqual((rec["note"], rec["from"], rec["diff"]), ("settled by hand", None, None))
+        d = uc.dry_run(self.fx.r, self.fx.base, self.fx.patch, night)
+        self.assertTrue(d["hand_port"], d)
+        self.assertEqual((d["tree"], d["hand_port"]), (tree, True))
+        self.assertEqual(uc.decide("n1", d, [], {"sha": "o", "date": "2026-12-14", "patch_sha256": "p"}, "p", "2026-12-15"),
+                         ("wait", "1 day(s) since the last tested base o; no watch-list merge (every 7 days)"))
+        bad = self.hp("--record", "--tree", "0" * 40, "--to", night)
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("is not a tree in the clone", bad.stderr)
 
 
 if __name__ == "__main__":
