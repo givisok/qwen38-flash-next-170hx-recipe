@@ -50,7 +50,9 @@ def plan(n):
             end = cap // KV * KV
         out.append(end - pos)
         pos = end
-    if n > cp:
+    if n > cp and not internal:
+        # The one-step plan (internal) covered the whole prompt above; only a
+        # prompt that stopped at cp has a tail.
         out.append(("graph", n - cp))
     return out
 

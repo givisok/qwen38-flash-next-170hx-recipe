@@ -251,6 +251,12 @@ The reader and its test
 - The numbers of this record were read from the three JSON files (the
   reference and the candidate's two) with throw-away scripts on the
   workstation; the per-position tables are reproducible from them.
+- `scripts/chunk_plan_rule.py` printed a phantom tail after a prompt read in
+  one step (`462 -> [462, ('graph', 14)]`): the eager step covers the whole
+  prompt when the checkpoint position is a multiple of 64, and the tail was
+  appended anyway. Fixed (the guard verdicts never read the tail); its test
+  `tests/chunk-plan-mock-test.sh` (25 checks) holds the plans of this
+  window's prompt lengths.
 
 Lessons
 .......
