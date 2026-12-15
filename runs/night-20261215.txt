@@ -253,9 +253,14 @@ What the night established
    numbers.
 5. The other lines of the 12-14 verdict stand as they were: the suites (27
    passed with the adapted test c06ee9e954, not yet in jump/develop: offer
-   60), the gates, greedy, the speed (+2.2 % at N=8), and the Hermes-parser
-   probe (64 Paris of 120 against production's 84-36) - that one is not this
-   commit's: the parser is untouched by #72079.
+   60), the gates, greedy, the speed (+2.2 % at N=8). The Hermes-parser probe
+   (64 Paris of 120 against production's 84-36) is **not read either way by
+   this night**: the probe samples the model's answers, so the kernel's
+   rounding can be in them as well as in the logprobs - the first form of
+   this point said the probe was "not this commit's" because the parser is
+   untouched, which was no argument. The trial of the same night
+   (`runs/trial-64-20261215.txt`) was to read it on the fix tree and was cut
+   before its kept window.
 6. Production: untouched by the night (the same image, tree, launcher and
    config as before it); down 02:30:08-02:39:25 and 02:54:47-03:04:50 (about
    19 minutes in two windows); its post pass after each window - and on the

@@ -1,0 +1,28 @@
+diff --git a/tests/models/qwen4_exp/test_hc_small_m_sm80.py b/tests/models/qwen4_exp/test_hc_small_m_sm80.py
+index f59660b123..367de4c6ee 100644
+--- a/tests/models/qwen4_exp/test_hc_small_m_sm80.py
++++ b/tests/models/qwen4_exp/test_hc_small_m_sm80.py
+@@ -208,3 +208,23 @@ def test_lora_wrapped_module_keeps_the_unfused_path(dist_init, monkeypatch):
+     )
+     _run(module, 5)
+     assert recorder.calls == []
++
++
++def test_combine_norm_keeps_production_s_kernel():
++    """hc_combine_norm is the tiles of 512 with the two-level sum.
++
++    Upstream's #72079 (f279912524) computes the same norm with one tile per
++    stream - another order of one reduction. On this rig that moved the
++    teacher-forced logprobs of every corpus by -0.012 nat/token and took
++    2.8 % of the KV pool (2026-12-10..15; runs/night-20261215.txt in the
++    recipe repo). The fork reverts it at every port; this keeps the revert
++    from being lost by the next one.
++    """
++    import inspect
++
++    kernel = inspect.getsource(hc_ops._hc_combine_norm_kernel)
++    assert "NUM_TILES: tl.constexpr" in kernel
++    assert "tl.sum(tl.sum(out * out, axis=1), axis=0)" in kernel
++    wrapper = inspect.getsource(hc_ops.hc_combine_norm)
++    assert "BLOCK_SIZE = 512" in wrapper
++    assert "VLLM_BATCH_INVARIANT" not in wrapper
