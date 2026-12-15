@@ -1,0 +1,336 @@
+cp: warning: behavior of -n is non-portable and may change in future; use --update=none instead
+cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free
+/usr/local/lib/python3.14/dist-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+.FFFFF.FFFFF.F.FFF.F                                                     [100%]
+=================================== FAILURES ===================================
+_________ test_qsa_fused_prepare_matches_unfused[mrope-indexer_dtype1] _________
+tests/models/qwen4_exp/test_qsa_prepare.py:374: in test_qsa_fused_prepare_matches_unfused
+    main_q_out, main_gate_out = qsa_prepare(
+vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py:631: in qsa_prepare
+    _qsa_prepare_kernel[(grid_size,)](
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:374: in <lambda>
+    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)
+                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:757: in run
+    kernel = self._do_compile(key, signature, device, constexprs, options, attrs, warmup)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:902: in _do_compile
+    kernel = self.compile(src, target=target, options=options.__dict__)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:307: in compile
+    module = src.make_ir(target, options, codegen_fns, module_map, context)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:80: in make_ir
+    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,
+E   triton.compiler.errors.CompilationError: at 1:0:
+E   def _qsa_prepare_kernel(
+E   ^
+E   ValueError("type fp8e4nv not supported in this architecture. The supported fp8 dtypes are ('fp8e4b15', 'fp8e5')")
+_________ test_qsa_fused_prepare_matches_unfused[text-indexer_dtype0] __________
+tests/models/qwen4_exp/test_qsa_prepare.py:402: in test_qsa_fused_prepare_matches_unfused
+    unfused_query = apply_qsa_rope(rope, positions, unfused_query)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+vllm/models/qwen4_exp/nvidia/qsa_indexer.py:57: in apply_qsa_rope
+    rotated = rotary_emb.apply_rotary_emb.forward_cuda(
+vllm/model_executor/layers/rotary_embedding/common.py:220: in forward_cuda
+    from vllm.vllm_flash_attn.layers.rotary import apply_rotary_emb
+E   ModuleNotFoundError: No module named 'vllm.vllm_flash_attn.layers'
+_________ test_qsa_fused_prepare_matches_unfused[text-indexer_dtype1] __________
+tests/models/qwen4_exp/test_qsa_prepare.py:374: in test_qsa_fused_prepare_matches_unfused
+    main_q_out, main_gate_out = qsa_prepare(
+vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py:631: in qsa_prepare
+    _qsa_prepare_kernel[(grid_size,)](
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:374: in <lambda>
+    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)
+                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:757: in run
+    kernel = self._do_compile(key, signature, device, constexprs, options, attrs, warmup)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:902: in _do_compile
+    kernel = self.compile(src, target=target, options=options.__dict__)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:307: in compile
+    module = src.make_ir(target, options, codegen_fns, module_map, context)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:80: in make_ir
+    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,
+E   triton.compiler.errors.CompilationError: at 1:0:
+E   def _qsa_prepare_kernel(
+E   ^
+E   ValueError("type fp8e4nv not supported in this architecture. The supported fp8 dtypes are ('fp8e4b15', 'fp8e5')")
+____ test_qsa_fused_prepare_matches_unfused[mrope-model-1d-indexer_dtype0] _____
+tests/models/qwen4_exp/test_qsa_prepare.py:402: in test_qsa_fused_prepare_matches_unfused
+    unfused_query = apply_qsa_rope(rope, positions, unfused_query)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+vllm/models/qwen4_exp/nvidia/qsa_indexer.py:57: in apply_qsa_rope
+    rotated = rotary_emb.apply_rotary_emb.forward_cuda(
+vllm/model_executor/layers/rotary_embedding/common.py:220: in forward_cuda
+    from vllm.vllm_flash_attn.layers.rotary import apply_rotary_emb
+E   ModuleNotFoundError: No module named 'vllm.vllm_flash_attn.layers'
+____ test_qsa_fused_prepare_matches_unfused[mrope-model-1d-indexer_dtype1] _____
+tests/models/qwen4_exp/test_qsa_prepare.py:374: in test_qsa_fused_prepare_matches_unfused
+    main_q_out, main_gate_out = qsa_prepare(
+vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py:631: in qsa_prepare
+    _qsa_prepare_kernel[(grid_size,)](
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:374: in <lambda>
+    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)
+                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:757: in run
+    kernel = self._do_compile(key, signature, device, constexprs, options, attrs, warmup)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:902: in _do_compile
+    kernel = self.compile(src, target=target, options=options.__dict__)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:307: in compile
+    module = src.make_ir(target, options, codegen_fns, module_map, context)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:80: in make_ir
+    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,
+E   triton.compiler.errors.CompilationError: at 1:0:
+E   def _qsa_prepare_kernel(
+E   ^
+E   ValueError("type fp8e4nv not supported in this architecture. The supported fp8 dtypes are ('fp8e4b15', 'fp8e5')")
+_ test_qsa_fused_prepare_matches_unfused[mrope-no-position-cache-indexer_dtype1] _
+tests/models/qwen4_exp/test_qsa_prepare.py:374: in test_qsa_fused_prepare_matches_unfused
+    main_q_out, main_gate_out = qsa_prepare(
+vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py:631: in qsa_prepare
+    _qsa_prepare_kernel[(grid_size,)](
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:374: in <lambda>
+    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)
+                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:757: in run
+    kernel = self._do_compile(key, signature, device, constexprs, options, attrs, warmup)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:902: in _do_compile
+    kernel = self.compile(src, target=target, options=options.__dict__)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:307: in compile
+    module = src.make_ir(target, options, codegen_fns, module_map, context)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:80: in make_ir
+    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,
+E   triton.compiler.errors.CompilationError: at 1:0:
+E   def _qsa_prepare_kernel(
+E   ^
+E   ValueError("type fp8e4nv not supported in this architecture. The supported fp8 dtypes are ('fp8e4b15', 'fp8e5')")
+_ test_qsa_fused_prepare_matches_unfused[mrope-model-1d-no-position-cache-indexer_dtype0] _
+tests/models/qwen4_exp/test_qsa_prepare.py:402: in test_qsa_fused_prepare_matches_unfused
+    unfused_query = apply_qsa_rope(rope, positions, unfused_query)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+vllm/models/qwen4_exp/nvidia/qsa_indexer.py:57: in apply_qsa_rope
+    rotated = rotary_emb.apply_rotary_emb.forward_cuda(
+vllm/model_executor/layers/rotary_embedding/common.py:220: in forward_cuda
+    from vllm.vllm_flash_attn.layers.rotary import apply_rotary_emb
+E   ModuleNotFoundError: No module named 'vllm.vllm_flash_attn.layers'
+_ test_qsa_fused_prepare_matches_unfused[mrope-model-1d-no-position-cache-indexer_dtype1] _
+tests/models/qwen4_exp/test_qsa_prepare.py:374: in test_qsa_fused_prepare_matches_unfused
+    main_q_out, main_gate_out = qsa_prepare(
+vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py:631: in qsa_prepare
+    _qsa_prepare_kernel[(grid_size,)](
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:374: in <lambda>
+    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)
+                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:757: in run
+    kernel = self._do_compile(key, signature, device, constexprs, options, attrs, warmup)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:902: in _do_compile
+    kernel = self.compile(src, target=target, options=options.__dict__)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:307: in compile
+    module = src.make_ir(target, options, codegen_fns, module_map, context)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:80: in make_ir
+    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,
+E   triton.compiler.errors.CompilationError: at 1:0:
+E   def _qsa_prepare_kernel(
+E   ^
+E   ValueError("type fp8e4nv not supported in this architecture. The supported fp8 dtypes are ('fp8e4b15', 'fp8e5')")
+_ test_qsa_fused_prepare_matches_unfused[text-with-position-cache-indexer_dtype0] _
+tests/models/qwen4_exp/test_qsa_prepare.py:402: in test_qsa_fused_prepare_matches_unfused
+    unfused_query = apply_qsa_rope(rope, positions, unfused_query)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+vllm/models/qwen4_exp/nvidia/qsa_indexer.py:57: in apply_qsa_rope
+    rotated = rotary_emb.apply_rotary_emb.forward_cuda(
+vllm/model_executor/layers/rotary_embedding/common.py:220: in forward_cuda
+    from vllm.vllm_flash_attn.layers.rotary import apply_rotary_emb
+E   ModuleNotFoundError: No module named 'vllm.vllm_flash_attn.layers'
+_ test_qsa_fused_prepare_matches_unfused[text-with-position-cache-indexer_dtype1] _
+tests/models/qwen4_exp/test_qsa_prepare.py:374: in test_qsa_fused_prepare_matches_unfused
+    main_q_out, main_gate_out = qsa_prepare(
+vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py:631: in qsa_prepare
+    _qsa_prepare_kernel[(grid_size,)](
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:374: in <lambda>
+    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)
+                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:757: in run
+    kernel = self._do_compile(key, signature, device, constexprs, options, attrs, warmup)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:902: in _do_compile
+    kernel = self.compile(src, target=target, options=options.__dict__)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:307: in compile
+    module = src.make_ir(target, options, codegen_fns, module_map, context)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:80: in make_ir
+    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,
+E   triton.compiler.errors.CompilationError: at 1:0:
+E   def _qsa_prepare_kernel(
+E   ^
+E   ValueError("type fp8e4nv not supported in this architecture. The supported fp8 dtypes are ('fp8e4b15', 'fp8e5')")
+_________ test_qsa_fused_prepare_matches_unfused[fresh-indexer_dtype1] _________
+tests/models/qwen4_exp/test_qsa_prepare.py:374: in test_qsa_fused_prepare_matches_unfused
+    main_q_out, main_gate_out = qsa_prepare(
+vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py:631: in qsa_prepare
+    _qsa_prepare_kernel[(grid_size,)](
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:374: in <lambda>
+    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)
+                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:757: in run
+    kernel = self._do_compile(key, signature, device, constexprs, options, attrs, warmup)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:902: in _do_compile
+    kernel = self.compile(src, target=target, options=options.__dict__)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:307: in compile
+    module = src.make_ir(target, options, codegen_fns, module_map, context)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:80: in make_ir
+    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,
+E   triton.compiler.errors.CompilationError: at 1:0:
+E   def _qsa_prepare_kernel(
+E   ^
+E   ValueError("type fp8e4nv not supported in this architecture. The supported fp8 dtypes are ('fp8e4b15', 'fp8e5')")
+_________ test_qsa_fused_prepare_matches_unfused[tiled-indexer_dtype1] _________
+tests/models/qwen4_exp/test_qsa_prepare.py:374: in test_qsa_fused_prepare_matches_unfused
+    main_q_out, main_gate_out = qsa_prepare(
+vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py:631: in qsa_prepare
+    _qsa_prepare_kernel[(grid_size,)](
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:374: in <lambda>
+    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)
+                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:757: in run
+    kernel = self._do_compile(key, signature, device, constexprs, options, attrs, warmup)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:902: in _do_compile
+    kernel = self.compile(src, target=target, options=options.__dict__)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:307: in compile
+    module = src.make_ir(target, options, codegen_fns, module_map, context)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:80: in make_ir
+    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,
+E   triton.compiler.errors.CompilationError: at 1:0:
+E   def _qsa_prepare_kernel(
+E   ^
+E   ValueError("type fp8e4nv not supported in this architecture. The supported fp8 dtypes are ('fp8e4b15', 'fp8e5')")
+______ test_qsa_fused_prepare_matches_unfused[text-nvfp4-indexer_dtype0] _______
+tests/models/qwen4_exp/test_qsa_prepare.py:402: in test_qsa_fused_prepare_matches_unfused
+    unfused_query = apply_qsa_rope(rope, positions, unfused_query)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+vllm/models/qwen4_exp/nvidia/qsa_indexer.py:57: in apply_qsa_rope
+    rotated = rotary_emb.apply_rotary_emb.forward_cuda(
+vllm/model_executor/layers/rotary_embedding/common.py:220: in forward_cuda
+    from vllm.vllm_flash_attn.layers.rotary import apply_rotary_emb
+E   ModuleNotFoundError: No module named 'vllm.vllm_flash_attn.layers'
+______ test_qsa_fused_prepare_matches_unfused[text-nvfp4-indexer_dtype1] _______
+tests/models/qwen4_exp/test_qsa_prepare.py:374: in test_qsa_fused_prepare_matches_unfused
+    main_q_out, main_gate_out = qsa_prepare(
+vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py:631: in qsa_prepare
+    _qsa_prepare_kernel[(grid_size,)](
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:374: in <lambda>
+    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)
+                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:757: in run
+    kernel = self._do_compile(key, signature, device, constexprs, options, attrs, warmup)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:902: in _do_compile
+    kernel = self.compile(src, target=target, options=options.__dict__)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:307: in compile
+    module = src.make_ir(target, options, codegen_fns, module_map, context)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:80: in make_ir
+    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,
+E   triton.compiler.errors.CompilationError: at 1:0:
+E   def _qsa_prepare_kernel(
+E   ^
+E   ValueError("type fp8e4nv not supported in this architecture. The supported fp8 dtypes are ('fp8e4b15', 'fp8e5')")
+______ test_qsa_fused_prepare_matches_unfused[mrope-nvfp4-indexer_dtype1] ______
+tests/models/qwen4_exp/test_qsa_prepare.py:374: in test_qsa_fused_prepare_matches_unfused
+    main_q_out, main_gate_out = qsa_prepare(
+vllm/models/qwen4_exp/nvidia/ops/qsa_prepare.py:631: in qsa_prepare
+    _qsa_prepare_kernel[(grid_size,)](
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:374: in <lambda>
+    return lambda *args, **kwargs: self.run(grid=grid, warmup=False, *args, **kwargs)
+                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:757: in run
+    kernel = self._do_compile(key, signature, device, constexprs, options, attrs, warmup)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/runtime/jit.py:902: in _do_compile
+    kernel = self.compile(src, target=target, options=options.__dict__)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:307: in compile
+    module = src.make_ir(target, options, codegen_fns, module_map, context)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/triton/compiler/compiler.py:80: in make_ir
+    return ast_to_ttir(self.fn, self, context=context, options=options, codegen_fns=codegen_fns,
+E   triton.compiler.errors.CompilationError: at 1:0:
+E   def _qsa_prepare_kernel(
+E   ^
+E   ValueError("type fp8e4nv not supported in this architecture. The supported fp8 dtypes are ('fp8e4b15', 'fp8e5')")
+=============================== warnings summary ===============================
+tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-indexer_dtype0]
+  /usr/local/lib/python3.14/dist-packages/flashinfer/gemm/kernels/cute_dsl/low_latency_blockscaled_gemm.py:120: DeprecationWarning: cutlass.utils.smem_allocator.get_smem_capacity_in_bytes is deprecated; use cutlass.memory.get_smem_capacity_in_bytes instead. It will be removed in a future release.
+    _SMEM_CAPACITY_BYTES = cutlass.utils.get_smem_capacity_in_bytes("sm_100")
+
+tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-indexer_dtype0]
+tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-indexer_dtype0]
+  /usr/local/lib/python3.14/dist-packages/flashinfer/gdn_kernels/blackwell/gated_delta_net_chunked.py:95: DeprecationWarning: cutlass.utils.TensorMapUpdateMode is deprecated; use cutlass.tensor_utils.TensorMapUpdateMode instead. It will be removed in a future release.
+    from cutlass.utils import TensorMapManager, TensorMapUpdateMode
+
+tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-indexer_dtype0]
+  /usr/local/lib/python3.14/dist-packages/flashinfer/gdn_kernels/delta_rule_dsl/collective_store_tma.py:6: DeprecationWarning: cutlass.utils.tensormap_manager.TensorMapUpdateMode is deprecated; use cutlass.tensor_utils.TensorMapUpdateMode instead. It will be removed in a future release.
+    from cutlass.utils.tensormap_manager import TensorMapManager, TensorMapUpdateMode
+
+tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-indexer_dtype0]
+  /usr/local/lib/python3.14/dist-packages/flashinfer/gdn_kernels/delta_rule_dsl/delta_rule_sm120.py:9: DeprecationWarning: cutlass.utils.tensormap_manager.TensorMapUpdateMode is deprecated; use cutlass.tensor_utils.TensorMapUpdateMode instead. It will be removed in a future release.
+    from cutlass.utils.tensormap_manager import TensorMapManager, TensorMapUpdateMode
+
+tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-indexer_dtype0]
+tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-indexer_dtype0]
+  /usr/local/lib/python3.14/dist-packages/flashinfer/gdn_kernels/blackwell/gated_delta_net_cp_prefill.py:55: DeprecationWarning: cutlass.utils.TensorMapUpdateMode is deprecated; use cutlass.tensor_utils.TensorMapUpdateMode instead. It will be removed in a future release.
+    from cutlass.utils import TensorMapManager, TensorMapUpdateMode
+
+tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-indexer_dtype0]
+  /usr/local/lib/python3.14/dist-packages/flashinfer/cute_dsl/availability.py:136: DeprecationWarning: Arch from arch.py is deprecated. Use Arch from enums.py instead.
+    from cutlass.base_dsl.arch import Arch
+
+tests/models/qwen4_exp/test_qsa_prepare.py: 57 warnings
+  /usr/local/lib/python3.14/dist-packages/triton/compiler/code_generator.py:643: DeprecationWarning: AnnAssign.__init__ missing 1 required positional argument: 'simple'. This will become an error in Python 3.15.
+    init_node = ast.AnnAssign(target=st_target, value=default_value, annotation=annotation)
+
+tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-indexer_dtype0]
+  /usr/local/lib/python3.14/dist-packages/flashinfer/norm/kernels/rmsnorm.py:280: DeprecationWarning: cutlass.utils.smem_allocator.SmemAllocator is deprecated; use cutlass.memory.SmemAllocator instead. It will be removed in a future release.
+    smem = cutlass.utils.SmemAllocator()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-indexer_dtype1]
+FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-indexer_dtype0]
+FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-indexer_dtype1]
+FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-model-1d-indexer_dtype0]
+FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-model-1d-indexer_dtype1]
+FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-no-position-cache-indexer_dtype1]
+FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-model-1d-no-position-cache-indexer_dtype0]
+FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-model-1d-no-position-cache-indexer_dtype1]
+FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-with-position-cache-indexer_dtype0]
+FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-with-position-cache-indexer_dtype1]
+FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[fresh-indexer_dtype1]
+FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[tiled-indexer_dtype1]
+FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-nvfp4-indexer_dtype0]
+FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[text-nvfp4-indexer_dtype1]
+FAILED tests/models/qwen4_exp/test_qsa_prepare.py::test_qsa_fused_prepare_matches_unfused[mrope-nvfp4-indexer_dtype1]
+15 failed, 5 passed, 66 warnings in 25.15s

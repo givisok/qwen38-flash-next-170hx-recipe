@@ -1,0 +1,6 @@
+2026-12-15T01:19:16Z gpu[0] fork-draft-head rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;9 passed in 6.27s;
+2026-12-15T01:19:46Z gpu[0] fork-pp-hop rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;11 passed in 7.30s;
+2026-12-15T01:21:51Z gpu[0] fork-ple rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;156 passed, 3 skipped, 3 warnings in 102.24s (0:01:42);
+2026-12-15T01:22:43Z gpu[0] fork-worker-utils rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;78 passed, 9 warnings in 29.67s;
+2026-12-15T01:25:29Z gpu[0] fork-conv1d rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;328 passed in 144.05s (0:02:24);
+2026-12-15T01:26:41Z gpu[0] fork-hc-ops rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;84 passed, 40 skipped, 21 warnings in 49.38s;

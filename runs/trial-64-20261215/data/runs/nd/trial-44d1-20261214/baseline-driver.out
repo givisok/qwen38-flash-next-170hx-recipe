@@ -1,0 +1,90 @@
+2026-12-15T00:36:52Z arm nextbase-20261215T003652Z on vllm-jump-test:f8d35134 started 2026-12-15T00:01:28.697554088Z
+2026-12-15T00:46:18Z ab_run rc=0 in 9 min
+2026-12-15T00:46:18Z   176:  wall 3.3s | aggregate 734 tok/s | acceptance 67.3% | emitted/step 3.69
+2026-12-15T00:46:18Z   178:  run0: TTFT 3.24s | ~prefill 9.87k tok/s (approx tokens/TTFT)
+2026-12-15T00:46:18Z   179:  run1: TTFT 3.19s | ~prefill 10.05k tok/s (approx tokens/TTFT)
+2026-12-15T00:46:18Z   184:rc=0
+2026-12-15T00:46:18Z   186:== battery: sd_bench 1 4
+2026-12-15T00:46:18Z   188:  N=1: per-req median 244.4 tok/s | aggregate 244.4 tok/s | TTFT 116 ms | passes 3/3
+2026-12-15T00:46:18Z   189:  N=4: per-req median 177.1 tok/s | aggregate 505.7 tok/s | TTFT 204 ms | passes 3/3
+2026-12-15T00:46:18Z   191:  N=1: per-req median 182.2 tok/s | aggregate 182.2 tok/s | TTFT 116 ms | passes 3/3
+2026-12-15T00:46:18Z   192:  N=4: per-req median 165.0 tok/s | aggregate 614.7 tok/s | TTFT 277 ms | passes 3/3
+2026-12-15T00:46:18Z   194:  N=1: per-req median 286.7 tok/s | aggregate 286.7 tok/s | TTFT 117 ms | passes 3/3
+2026-12-15T00:46:18Z   195:  N=4: per-req median 178.9 tok/s | aggregate 693.1 tok/s | TTFT 198 ms | passes 3/3
+2026-12-15T00:46:18Z   196:rc=0
+2026-12-15T00:46:18Z   198:== battery: needle_1m
+2026-12-15T00:46:18Z   201:r1 ALPHA@5%: PASS | ptok=1010360 cached=0 | ttft=58.8s total=58.9s comp=7 | '969031'
+2026-12-15T00:46:18Z   202:r1 BRAVO@20%: PASS | ptok=1010361 cached=1009152 | ttft=2.7s total=2.7s comp=7 | '091797'
+2026-12-15T00:46:18Z   203:r1 CHARLIE@40%: PASS | ptok=1010362 cached=1009152 | ttft=2.6s total=2.6s comp=7 | '815557'
+2026-12-15T00:46:18Z   204:r1 DELTA@60%: PASS | ptok=1010361 cached=1009152 | ttft=2.6s total=2.7s comp=7 | '150011'
+2026-12-15T00:46:18Z   205:r1 ECHO@80%: PASS | ptok=1010361 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '976679'
+2026-12-15T00:46:18Z   206:r1 FOXTROT@95%: PASS | ptok=1010362 cached=1009152 | ttft=2.7s total=2.8s comp=7 | '044416'
+2026-12-15T00:46:18Z   207:r2 ALPHA@5%: PASS | ptok=1010354 cached=1009152 | ttft=2.6s total=2.6s comp=7 | '969031'
+2026-12-15T00:46:18Z   208:r2 BRAVO@20%: PASS | ptok=1010355 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '091797'
+2026-12-15T00:46:18Z   209:r2 CHARLIE@40%: PASS | ptok=1010356 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '815557'
+2026-12-15T00:46:18Z   210:r2 DELTA@60%: PASS | ptok=1010355 cached=1009152 | ttft=2.6s total=2.7s comp=7 | '150011'
+2026-12-15T00:46:18Z   211:r2 ECHO@80%: PASS | ptok=1010355 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '976679'
+2026-12-15T00:46:18Z   212:r2 FOXTROT@95%: PASS | ptok=1010356 cached=1009152 | ttft=2.7s total=2.7s comp=7 | '044416'
+2026-12-15T00:46:18Z   213:r3 ALPHA@5%: PASS | ptok=1010359 cached=1009152 | ttft=2.6s total=2.6s comp=7 | '969031'
+2026-12-15T00:46:18Z   214:r3 BRAVO@20%: PASS | ptok=1010360 cached=1009152 | ttft=2.7s total=2.8s comp=7 | '091797'
+2026-12-15T00:46:18Z   215:r3 CHARLIE@40%: PASS | ptok=1010361 cached=1009152 | ttft=2.6s total=2.6s comp=7 | '815557'
+2026-12-15T00:46:18Z   216:r3 DELTA@60%: PASS | ptok=1010360 cached=1009152 | ttft=2.7s total=2.7s comp=7 | '150011'
+2026-12-15T00:46:18Z   217:r3 ECHO@80%: PASS | ptok=1010360 cached=1009152 | ttft=2.5s total=2.5s comp=7 | '976679'
+2026-12-15T00:46:18Z   218:r3 FOXTROT@95%: PASS | ptok=1010361 cached=1009152 | ttft=2.5s total=2.6s comp=7 | '044416'
+2026-12-15T00:46:18Z   222:ALPHA@5%: ['PASS', 'PASS', 'PASS']
+2026-12-15T00:46:18Z   223:BRAVO@20%: ['PASS', 'PASS', 'PASS']
+2026-12-15T00:46:18Z   224:CHARLIE@40%: ['PASS', 'PASS', 'PASS']
+2026-12-15T00:46:18Z   225:DELTA@60%: ['PASS', 'PASS', 'PASS']
+2026-12-15T00:46:18Z   226:ECHO@80%: ['PASS', 'PASS', 'PASS']
+2026-12-15T00:46:18Z   227:FOXTROT@95%: ['PASS', 'PASS', 'PASS']
+2026-12-15T00:46:18Z   229:needle queries passed: 18/18
+2026-12-15T00:46:18Z   230:rc=0
+2026-12-15T00:46:18Z   233:PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | OTHER shards files=56 resident=0.00GiB of 85.2 | MemTotal=72.0 MemAvailable=11.4 Cached
+2026-12-15T00:46:57Z turns rc=0 in 39 s
+2026-12-15T00:46:57Z   == nextbase-20261215T003652Z-turns: first message ~40000 tokens, replies capped at 600
+2026-12-15T00:46:57Z   turn 1: prompt=59248 cached=0 new=59248 (new user msg ~59248 tok) | reply=2 tok finish=stop | ttft=3.466s hdr=0.131s
+2026-12-15T00:46:57Z   turn 2: prompt=60556 cached=59232 new=1324 (new user msg ~1355 tok) | reply=600 tok finish=length | ttft=0.459s hdr=0.162s
+2026-12-15T00:46:57Z   turn 3: prompt=62777 cached=60544 new=2233 (new user msg ~1659 tok) | reply=542 tok finish=stop | ttft=0.562s hdr=0.170s
+2026-12-15T00:46:57Z   turn 4: prompt=65130 cached=62768 new=2362 (new user msg ~1850 tok) | reply=494 tok finish=stop | ttft=0.546s hdr=0.172s
+2026-12-15T00:46:57Z   turn 5: prompt=67211 cached=65120 new=2091 (new user msg ~1626 tok) | reply=562 tok finish=stop | ttft=0.553s hdr=0.172s
+2026-12-15T00:46:57Z   turn 6: prompt=69363 cached=67392 new=1971 (new user msg ~1629 tok) | reply=522 tok finish=stop | ttft=0.554s hdr=0.160s
+2026-12-15T00:46:57Z   wrote /root/qwen38fn/runs/mnbt-ab/nextbase-20261215T003652Z-turns-turns.json
+2026-12-15T00:53:28Z recall rc=0 in 391 s
+2026-12-15T00:53:28Z   0 |      4298 |   3456/  4478 |         1022 |  0.31/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.45 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/0/0 | ovl col
+2026-12-15T00:53:28Z   1 |      4309 |   3456/  4490 |         1034 |  0.29/ 0.62  |     6 | 6+0+0             | 6+0+0            | True     |     0.39 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/0/0 | ovl col
+2026-12-15T00:53:28Z   2 |      4992 |   3456/  5173 |         1717 |  0.36/ 0.73  |     6 | 6+0+0             | 6+0+0            | True     |     0.82 | True ,True  | quotes exact res/cold/cold2: 1/1/1 0/1/1 | ovl col
+2026-12-15T00:53:28Z   3 |      4176 |   3456/  4356 |          900 |  0.31/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.38 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+2026-12-15T00:53:28Z   4 |      4474 |   3456/  4660 |         1204 |  0.31/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.53 | True ,True  | quotes exact res/cold/cold2: 1/1/1 0/0/0 | ovl col
+2026-12-15T00:53:28Z   5 |      4257 |   3456/  4438 |          982 |  0.31/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.69 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+2026-12-15T00:53:28Z   
+2026-12-15T00:53:28Z   SUMMARY nextbase-20261215T003652Z-recall: conversations 6; landed on a block boundary (re-prefilled < 1728 tok): 6
+2026-12-15T00:53:28Z   codes  resume ok/hall/miss (36, 0, 0) | cold (36, 0, 0) | codes in replies 36
+2026-12-15T00:53:28Z   identical answers resume==cold: codes 6/6, summary 0/6; summary word overlap mean 0.544
+2026-12-15T00:53:28Z   FIRST/LAST both correct: resume 6/6, cold 6/6
+2026-12-15T00:53:28Z   exact sentence quotation (resume / cold / cold2): 10 / 9 / 9 of 12
+2026-12-15T00:53:28Z   summary word overlap: resume-cold 0.544, cold-cold2 1.000, resume-cold2 0.544
+2026-12-15T00:53:28Z   ttft codes resume [0.31, 0.29, 0.36, 0.31, 0.31, 0.31] cold [0.57, 0.62, 0.73, 0.57, 0.57, 0.57]
+2026-12-15T00:54:16Z sd_bench 8 rc=0 in 48 s
+2026-12-15T00:54:16Z   == code ==
+2026-12-15T00:54:16Z   N=8: per-req median 158.5 tok/s | aggregate 956.8 tok/s | TTFT 256 ms | passes 3/3
+2026-12-15T00:54:16Z   == prose ==
+2026-12-15T00:54:16Z   N=8: per-req median 109.0 tok/s | aggregate 834.3 tok/s | TTFT 246 ms | passes 3/3
+2026-12-15T00:54:16Z   == structured ==
+2026-12-15T00:54:16Z   N=8: per-req median 180.8 tok/s | aggregate 1376.0 tok/s | TTFT 248 ms | passes 3/3
+2026-12-15T01:07:03Z deepcheck rc=0 in 12 min
+2026-12-15T01:07:03Z   rc=0 in 130 s
+2026-12-15T01:07:03Z   rc=0 in 8 s
+2026-12-15T01:07:03Z   rc=0 in 217 s
+2026-12-15T01:07:03Z   rc=0 in 74 s
+2026-12-15T01:07:03Z   rc=0 in 81 s
+2026-12-15T01:07:03Z   rc=0 in 82 s
+2026-12-15T01:07:03Z   rc=0 in 32 s
+2026-12-15T01:07:03Z   rc=0 in 86 s
+2026-12-15T01:07:03Z   rc=0 in 57 s
+2026-12-15T01:09:15Z deep logprobs rc=0 in 132 s
+2026-12-15T01:09:15Z   rc=0 in 2 s
+2026-12-15T01:09:15Z   rc=0 in 6 s
+2026-12-15T01:09:15Z   rc=0 in 62 s
+2026-12-15T01:09:15Z   rc=0 in 62 s
+2026-12-15T01:09:15Z ARM done: health 200
+2026-12-15T01:09:15Z baseline arm rc=0 tag=nextbase-20261215T003652Z

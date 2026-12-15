@@ -1,0 +1,14 @@
+2026-12-15T01:10:03Z the test on vllm-jump-test:44d15cc4, the tree at 7586e02d64, GPU 1, 5g, 4 cpus
+2026-12-15T01:10:51Z rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 3.0 GiB free;1 failed, 27 passed in 27.02s;
+2026-12-15T01:10:51Z   FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_combine_norm_keeps_production_s_kernel
+2026-12-15T01:10:51Z log: /root/qwen38fn/runs/jump-next/gpu-fork-hc-small-m-sm80-trial64-20261215T011002Z.log; health after: 200
+2026-12-15T01:13:25Z the test on vllm-jump-test:44d15cc4, the tree at cf759375f4 (/root/src/vllm-jump/w62-r1), GPU 1, 5g, 4 cpus; the file: tests/models/qwen4_exp/test_hc_small_m_sm80.py
+2026-12-15T01:14:18Z rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 3.0 GiB free;the kernel object: JITFunction | /work/vllm/models/qwen4_exp/nvidia/ops/hc.py;28 passed in 25.66s;
+2026-12-15T01:14:18Z log: /root/qwen38fn/runs/jump-next/gpu-fork-hc-small-m-sm80-trial64-20261215T011325Z.log; health after: 200
+2026-12-15T01:14:18Z the test on vllm-jump-test:44d15cc4, the tree at c06ee9e954 (/root/src/vllm-jump/watch-20261214-fork), GPU 1, 5g, 4 cpus; the file: /extra/test_hc_norm_form.py (standalone: /root/qwen38fn/runs/nd/trial-44d1-20261214/w62kitb/test_hc_norm_form.py)
+2026-12-15T01:14:37Z rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 3.0 GiB free;the kernel object: JITFunction | /work/vllm/models/qwen4_exp/nvidia/ops/hc.py;1 failed in 4.97s;
+2026-12-15T01:14:37Z   FAILED ../extra/test_hc_norm_form.py::test_combine_norm_keeps_production_s_kernel
+2026-12-15T01:14:37Z log: /root/qwen38fn/runs/jump-next/gpu-fork-hc-small-m-sm80-trial64-20261215T011418Z.log; health after: 200
+2026-12-15T01:16:00Z the test on vllm-jump-test:44d15cc4, the tree at 8315dd3703 (/root/src/vllm-jump/trial-64), GPU 1, 5g, 4 cpus; the file: tests/models/qwen4_exp/test_hc_small_m_sm80.py
+2026-12-15T01:16:53Z rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 3.0 GiB free;the kernel object: JITFunction | /work/vllm/models/qwen4_exp/nvidia/ops/hc.py;28 passed in 26.09s;
+2026-12-15T01:16:53Z log: /root/qwen38fn/runs/jump-next/gpu-fork-hc-small-m-sm80-trial64-20261215T011600Z.log; health after: 200

@@ -1,0 +1,21 @@
+## 02:59:45 stack: vllm-jump-test:f8d35134 started 2026-12-15T02:52:23
+prompt: 462 tokens; tail '"fahrenheit"}}\n</tool_call><|im_end|>\n<|im_start|>user\nThanks. Now the same for Paris, in celsius.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n'
+== raw completions, 200 samples (server default sampling)
+   128 x valid JSON body: name='get_weather' args={"city": "Paris", "unit": "celsius"} finish=stop
+    37 x valid JSON body: name='get_weather' args={"city": "Rome", "unit": "fahrenheit"} finish=stop
+    21 x valid JSON body: name=None args=null finish=stop
+     4 x valid JSON body: name='get_weather' args={"city": "Rome", "unit": "celsius"} finish=stop
+     4 x other text finish=stop: '<tool_call>\n<function=get_weather>\n<parameter=city>\nRome\n</parameter>\n<parameter=unit>\nfahrenheit\n</'
+           e.g. '<tool_call>\n<function=get_weather>\n<parameter=city>\nRome\n</parameter>\n<parameter=unit>\nfahrenheit\n</parameter>\n</function>\n</tool_call>'
+     1 x other text finish=stop: '<tool_call>\n{"get_weather": {"city": "Rome", "unit": "fahrenheit"}}\n</parameter>\n</function>'
+           e.g. '<tool_call>\n{"get_weather": {"city": "Rome", "unit": "fahrenheit"}}\n</parameter>\n</function>'
+     1 x other text finish=stop: '<tool_call>\n{"get_weather>": {"city": "Rome", "unit": "fahrenheit"}}\n</function>'
+           e.g. '<tool_call>\n{"get_weather>": {"city": "Rome", "unit": "fahrenheit"}}\n</function>'
+     1 x tool_call block, JSON does not parse finish=stop
+           e.g. '<tool_call>\n{"name": "get_weather", "arguments": {"city": "Rome", "unit": "fahrenheit"}}\n<tool_call>\n{"name": "get_weather", "arguments": {"city": "Paris", "unit": "celsius"}}\n</tool_call>'
+     1 x other text finish=stop: '<tool_call>\n{"name": "get_weather", "arguments": {"city": "Rome", "unit": "fahrenheit"}\n</parameter>'
+           e.g. '<tool_call>\n{"name": "get_weather", "arguments": {"city": "Rome", "unit": "fahrenheit"}\n</parameter>\n</function>\n</tool_call>'
+     1 x other text finish=stop: '<tool_call>\n{"get_weather>": {"city": "Rome", "unit": "fahrenheit"}}\n</arguments>\n</invoke>'
+           e.g. '<tool_call>\n{"get_weather>": {"city": "Rome", "unit": "fahrenheit"}}\n</arguments>\n</invoke>'
+     1 x valid JSON body: name='get_weather' args={"city": "Paris", "unit": "fahrenheit"} finish=stop
+## done 03:00:04

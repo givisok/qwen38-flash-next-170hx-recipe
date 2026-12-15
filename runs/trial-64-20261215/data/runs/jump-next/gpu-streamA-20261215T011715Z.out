@@ -1,0 +1,16 @@
+2026-12-15T01:24:03Z gpu[1] fork-qsa-ref-tiefix-on rc=1 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;26 failed, 79 passed, 38 skipped, 113 warnings in 291.81s (0:04:51);
+2026-12-15T01:24:03Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_hisparse_starts_with_automatic_cache_layout
+2026-12-15T01:24:03Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_kv_cache_spec_ignores_language_model_only
+2026-12-15T01:24:03Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_unfused_cache_update_ignores_padded_qk
+2026-12-15T01:24:03Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-1-2]
+2026-12-15T01:24:03Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-2-2]
+2026-12-15T01:24:03Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-3-2]
+2026-12-15T01:24:03Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-2]
+2026-12-15T01:24:03Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_decode_selection_correctness[dtype1-4-33]
+2026-12-15T01:24:03Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-0-dtype1]
+2026-12-15T01:24:03Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-False-1792-dtype1]
+2026-12-15T01:24:03Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-0-dtype1]
+2026-12-15T01:24:03Z   FAILED tests/models/qwen4_exp/test_qsa_reference.py::test_qsa_prefill_selection_correctness[small-chunk-True-1792-dtype1]
+2026-12-15T01:24:52Z gpu[1] fork-hc-small-m-sm80 rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;28 passed in 26.90s;
+2026-12-15T01:25:21Z gpu[1] fork-qsa-tiefix rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;7 passed, 44 warnings in 8.38s;
+2026-12-15T01:26:08Z gpu[1] fork-marlin-order rc=0 :: cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free;54 passed, 30 warnings in 25.53s;

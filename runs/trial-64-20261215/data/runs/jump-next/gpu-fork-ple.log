@@ -1,0 +1,26 @@
+cp: warning: behavior of -n is non-portable and may change in future; use --update=none instead
+cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free
+/usr/local/lib/python3.14/dist-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+..........................................................sss........... [ 45%]
+........................................................................ [ 90%]
+...............                                                          [100%]
+=============================== warnings summary ===============================
+vllm/distributed/engram_pool/verbs.py:257
+  /work/vllm/distributed/engram_pool/verbs.py:257: DeprecationWarning: Due to '_pack_', the 'mlx5_wqe_ctrl_seg' Structure will use memory layout compatible with MSVC (Windows). If this is intended, set _layout_ to 'ms'. The implicit default is deprecated and slated to become an error in Python 3.19.
+    class mlx5_wqe_ctrl_seg(Structure):
+
+tests/models/qwen4_exp/test_ple.py::test_ple_metadata_preserves_request_and_token_order[spec-padding-False-cuda]
+  /usr/local/lib/python3.14/dist-packages/torch/cuda/__init__.py:1395: UserWarning: Synchronization debug mode is a prototype feature and does not yet detect all synchronizing operations (Triggered internally at /__w/pytorch/pytorch/torch/csrc/cuda/Module.cpp:1080.)
+    torch._C._cuda_set_sync_debug_mode(debug_mode)
+
+tests/models/qwen4_exp/test_ple.py::test_fused_gate_correctness[1-False]
+  /usr/local/lib/python3.14/dist-packages/triton/compiler/code_generator.py:643: DeprecationWarning: AnnAssign.__init__ missing 1 required positional argument: 'simple'. This will become an error in Python 3.15.
+    init_node = ast.AnnAssign(target=st_target, value=default_value, annotation=annotation)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+SKIPPED [3] tests/models/qwen4_exp/test_ple.py:1405: requires two CUDA GPUs
+156 passed, 3 skipped, 3 warnings in 102.24s (0:01:42)

@@ -1,5 +1,5 @@
-The server-down trial of 2026-12-15: the candidate of 12-14 with the revert of #72079 (offer 64) - the host went away in the arm
-================================================================================================================================
+The server-down trial of 2026-12-15: the candidate of 12-14 with the revert of #72079 (offer 64) - not switchable: the Hermes line is not the kernel's
+======================================================================================================================================================
 
 The word: «все делай без вопросов. У тебя до 9 утра время чтоб сделать все что
 надо» (2026-12-15, about 03:28 MSK), after the night's two windows
@@ -191,8 +191,8 @@ The chain, as started (04:17 MSK)
   (at most 9000 s); 04:17:33 postwait44.sh waits for the restore (at most
   14400 s); 04:17:35 the backstop armed - the deadline 08:00 MSK.
 
-The trial, as it ran (04:17:15-… MSK)
--------------------------------------
+The trial, as it ran (04:17:15-06:11:30 MSK)
+--------------------------------------------
 
 - 04:17:16-04:18:41 the two gates beside the serving stack: the config gate
   rc=0 at 04:17:58 (with the same WARNING about `max_model_len` as on 12-14),
@@ -202,35 +202,33 @@ The trial, as it ran (04:17:15-… MSK)
   the tree's difference since is the revert of f279912524 (two files: the
   kernel and its test) and the small-M test file.
 - 04:18:47-04:37:14 the GPU tests on the freed cards, 18 min 27 s, 16 logs.
-  `fork-hc-small-m-sm80` **28 passed** in 26.90 s (the 27 and the guard);
-  qsa-tiefix 7, marlin-order 54, draft-head 9, pp-hop 11, ple 156 passed and
-  3 skipped, worker-utils 78, conv1d 328, hc-ops 84 passed and 40 skipped -
-  12-14 read 93 there: the nine are #72079's own tests (the one-tile kernel
-  parametrized over two widths and four token counts, and its
+  `fork-hc-small-m-sm80` **28 passed** in 26.90 s (the 27 of the adapted file
+  and the guard); qsa-tiefix 7, marlin-order 54, draft-head 9, pp-hop 11, ple
+  156 passed and 3 skipped, worker-utils 78, conv1d 328, hc-ops 84 passed and
+  40 skipped - 12-14 read 93 there: the nine are #72079's own tests (the
+  one-tile kernel parametrized over two widths and four token counts, and its
   batch-invariant form), gone with the revert. The five logs with failures are
   the stock tree's own, as on 12-14 and 12-11: stock-qsa-ref 26 failed,
   stock-qsa-prepare 15, stock-topk-topp 7, and the fork's qsa-ref with the
   tie-fix on and off (26 failed each - the same ids as stock's: the fp8
   indexer mode this hardware cannot run).
-- **The host's `host-update` took its long path tonight:** the timer fired at
+- **The host's `host-update` took its long path:** the timer fired at
   04:33:32, "kernel 7.0.14-34: building and installing" from 04:34:20, `make
-  deb (30-50 min, nice 15)` from 04:36:11 - the load average of the host 37
-  at 04:39 and 50 at 04:41, the service's memory 12.6 GB at 04:39 and 15.0 GB
-  at 04:46. The last nights it failed within a minute; this is the build of
-  31 minutes and 46 GB. It ran under the candidate's boot and its arm - the
-  speed lines of the arm were not going to be a reading against a baseline
-  taken on a quiet host (lesson 78 the other way: the candidate's speed is
-  read against tonight's boot and production's median boot).
-- The same service reboots the host when the box is quiet (15 minutes
-  without a model request, no process its `vllm-health.sh busy` knows:
+  deb` from 04:36:11 to 05:09:22 ("packages ready (35 min)"; the load average
+  of the host 37 at 04:39 and 50 at 04:41; the service's memory 15 GB at
+  04:46, a 47.5 GB peak in all). The candidate's boot, the whole battery of
+  its arm, the turns, the recall and the sd8 ran under it; the deep check's
+  second half and the kept window ran after it.
+- The same service reboots the host when the box is quiet (15 minutes without
+  a model request, no process its `vllm-health.sh busy` knows:
   `ab_(run|batt|turns|recall|stress)|sd_bench|needle_|std_battery|deep_|
   jump-trial|bench_`) - and the chain's guard and watchers are not among
-  them, while the kept candidate sits about 20 minutes without a request
-  before the guard restores production. At 04:42:14 `bench_hold64.sh` was
-  started in CT 101: a process named for that check, bounded to 07:30 MSK or
-  the file `hold.release`; `vllm-health.sh busy` answered 0 from then on. The
-  host's update was not touched - after the release its reboot goes as
-  designed.
+  them, while a kept candidate sits about 20 minutes without a request before
+  the guard restores production. At 04:42:14 `bench_hold64.sh` was started in
+  CT 101: a process named for that check, bounded to 07:30 MSK or the file
+  `hold.release`; `vllm-health.sh busy` answered 0 from then on. The host's
+  update was not touched. Tonight the hold was not needed: the service's
+  pre-reboot gate failed before any reboot was decided (below).
 - 04:37:14 the candidate launched; **04:45:31 `NEW healthy in 497 s`**
   (12-14: 232 s; under the build's load).
 - The boot log: 0 Traceback, 0 ERROR; the fork's switches present (the PP
@@ -239,47 +237,252 @@ The trial, as it ran (04:17:15-… MSK)
   n-gram lookup, the PLE embedding); 6 "Unknown vLLM environment variable" -
   the same six as production's; **GPU KV cache size 8,515,558 tokens** (the
   night's two windows: 8,515,558; production 8,518,855; the candidate of
-  12-14: 8,278,144), the maximum concurrency 8.12x.
-- 04:45:32 the arm trial-new-20261215T011715Z began on the candidate.
+  12-14: 8,278,144), the maximum concurrency 8.12x. The default sampling
+  parameters are production's (`generation_config.json`: temperature 1.0,
+  top_k 20, top_p 0.95 - the same WARNING in both boot logs); the server
+  args of the two boots differ in two knobs only: the layer types spelled
+  `indexed_attention` for 12 layers where production's yml says
+  `qwen_sparse_attention`, and `prefix_cache_retention_interval` None against
+  production's 17280.
+- 04:45:32-05:22:01 the arm trial-new-20261215T011715Z: 36 min 29 s, every
+  step rc=0 (12-14: 32 min 52 s). The PLE table 100 %.
+- 05:22:04 `KEPT candidate serving (KEEP_NEW=1)`; the guard saw it at
+  05:22:18.
+- 05:22:22-05:23:18 the storm draws at K = 4, 6, 8; 05:22:21-05:25:42 the
+  four probes (retention 7 s, hermes 92 s, interleave 91 s, hermes-raw 18 s);
+  05:25:42-05:30:54 `bi_probe.py` (rc=0, 312 s). `probes done: health 200`.
+- 05:52:21 the window of 1800 s over: the guard restored production through
+  switch-to.sh - the container started 05:52:23, **`the switch ended rc=0`
+  at 05:56:43** (261 s).
+- 05:57:06-06:11:30 the post pass on production (postwait44.sh ran
+  post44.sh): the references rc=0, the logprobs of the boot rc=0, the lane
+  pass rc=0, the draw rc=0, and `bi_probe` rc=2 - "NO READING": in the "both"
+  company 3 of 3 were not beside it (the known limit, offer 63). `post done:
+  health 200; steps failed or not run: 1`.
+- 07:30:15 the hold ended by its own time; 08:00:17 the backstop found
+  production serving and did nothing.
 
-**The host went away during the arm.** The last read that came back is of
-04:46:26 (the arm running, the build running); a waiting connection of
-04:47-04:56 ended with "Read from remote host: Connection timed out"; at
-04:57:21 ssh said "No route to host", and from the workstation the host
-answers neither ping nor ARP while the gateway of the LAN does - the state
-at 05:18, 22 minutes after. Nothing can be read from here about the cause:
-whether the service reached a reboot, or the host hung or went down under the
-build's load, is in its journal when it is back. Nothing of the trial is
-alive if the host rebooted: the driver, the guard, the three watchers, the
-backstop and the hold were processes of CT 101; the container that starts
-again after a reboot is the one that existed last - the candidate's, with the
-gated config of the trial - unless its restart policy says otherwise.
+Nothing served 04:18:42-04:45:31 (26 min 49 s) and 05:52:21-05:56:43 (4 min
+22 s); the candidate served 04:45:31-05:52:21 (67 min). The text evidence is
+in `runs/trial-64-20261215/data/` (the rig's paths under it; no container
+log, no `.bin`, no raw JSON of a battery).
 
-The verdict by the rule, as far as it was read
-----------------------------------------------
+The rig while it could not be reached (04:57-09:59 MSK)
+--------------------------------------------------------
 
-1. **Suites - holds.** In the trial's own GPU phase `fork-hc-small-m-sm80`
-   28 passed (the 27 of the adapted file and the guard); every file of the
-   fork passes (hc-ops with the nine tests of #72079 gone: 84 passed, 40
-   skipped); the five logs with failures are the stock tree's own, the same
-   as on 12-14 and 12-11.
-2. **Boot - holds.** HTTP 200 in 497 s; 0 Traceback and 0 ERROR; **the KV
-   pool 8,515,558 tokens** - the night's two windows' number, production's
-   (8,518,855) to within 0.04 %, against the 12-14 candidate's 8,278,144.
-3. **The gates of the set - not read** (the arm was cut before its turns and
-   recall sections; the two gates of phase 0 passed).
-4. **Likelihood - not read.** The arm's deep logprobs come at its end. What
-   the night's two windows read on this very kernel stands (byte for byte
-   against production, three runs over two boots); the trial's own reading on
-   its boot was not taken.
-5. **The Hermes probe - not read** (the kept window did not come).
-6. **Speed - not read**, and would not have been: the arm ran under the
-   host's kernel build.
-7. **Greedy - not read.**
+The chain above ran unattended to its end; of it nothing could be seen from
+the workstation. The last read that came back is of 04:46:26; a waiting
+connection died with "Read from remote host: Connection timed out"; from
+04:57:21 ssh said "No route to host" - neither ping nor ARP answered, the LAN
+gateway did - until about 09:55. Read on the host at 10:00:
 
-**The candidate is not switched** - and is not cleared either: lines 3-7 wait
-for a trial outside the host's window. Production stays on main f8d35134 +
-fork a2184930ac by every intention; whether it serves is the next section.
+- **The host never went down.** Its uptime runs from 12-14 23:46:58, `last -x`
+  has no boot since, and the kernel is 7.0.14-32-z2p-pve.
+- `host-update` ended rc=1 at 05:11:22: the kernel 7.0.14-34 was built and
+  installed, and its pre-reboot gate failed at 05:11:20 - `sata_inic162x.ko`
+  in the old initrd and not in the new, the failure of 12-11 - so the safety
+  net put GRUB back on 7.0.14-32. No reboot was decided.
+- The onboard NIC lost its link twice under the build: 04:52:19-04:52:24 and
+  04:54:05-04:54:08 (`e1000e … nic0: NIC Link is Down / Up`). Its link stayed
+  up from 04:54:08 on, and nothing in the host's journal marks the return:
+  the five hours belonged to the path between the workstation and the host,
+  not to the host.
+- **My alarm was wrong.** At 06:05 and at 08:57 I wrote that production was
+  down and that the box needed hands. Production was up from 05:56:43: the
+  guard had restored it by itself. I had turned "cannot be reached" into "is
+  down" (lesson 91), and the first form of this record said "Nothing serves".
+
+What was measured
+-----------------
+
+Baseline nextbase-20261215T003652Z (production, the boot of 03:01, taken
+03:36-04:09) -> candidate trial-new-20261215T011715Z (the boot of 04:37, the
+arm 04:45-05:22). The two stacks are the same model function under teacher
+forcing and differ in what they sample; and the candidate's battery ran under
+the host's kernel build.
+
+### Speed - under the kernel build, not a reading
+
+The battery (04:45:32-04:52:34), the turns (to 04:58), the recall (to
+05:06), the sd8 (to 05:07) and the first 132 s of the deep check ran while
+the host built a kernel (04:36:11-05:09:22, the load average 37-50):
+
+| measurement | baseline | candidate | movement |
+|---|---|---|---|
+| sd_bench N=1, code / prose / structured | 244.4 / 182.2 / 286.7 | 152.5 / 110.1 / 166.3 | -38 / -40 / -42 % |
+| sd_bench N=4, the three lanes | 505.7 / 614.7 / 693.1 | 306.9 / 244.6 / 546.6 | -39 / -60 / -21 % |
+| sd_bench N=8, the three lanes | 956.8 / 834.3 / 1376.0 | 948.0 / 860.3 / 1640.1 | the means 1055.7 -> 1149.5 |
+| the battery, decode only: py / rust / edit / sql | 172.1 / 222.8 / 229.7 / 366.2 | 121.7 / 135.4 / 127.6 / 198.9 | -29 / -39 / -44 / -46 % |
+| **the battery's acceptance at T=0, solo** | 64.6 % / 3.59 | **71.2 % / 3.85** | **+6.6 points, +7 % tokens a step** |
+| the battery's N=6 aggregate | 734 tok/s (wall 3.3 s; 67.3 % / 3.69) | 393 (6.1 s; 66.9 % / 3.68) | -46 % |
+| parallel agent turns, N=4: aggregate / all-served TTFT | 9781 / 2.324 s | 6959 / 3.279 s | -29 % / +41 % |
+| parallel agent turns, N=8: aggregate / all-served TTFT | 12248 / 3.765 s | 8415 / 5.447 s | -31 % / +45 % |
+| grown-tail TTFT on a cached prefix, tails of 652 to 25,612 tokens | | | +15 % to +96 %; the intercept 0.539 -> 0.851 s |
+| cold prefill, 8k / 32k / 120k / 256k | | | -5.1 % to -6.6 % |
+| contention: a 500-token decode beside a 200k prefill | 22.75 s; the longest gap 0.266 s | 40.97 s; 0.593 s | |
+| the 200k prefill's TTFT | 20.54 s | 37.08 s | |
+| the needle's cold TTFT at 1M | 58.8 s | 62.8 s | |
+| the median TTFT of a turn, turns 2-6 | 0.546-0.562 s (to the headers 0.16-0.17) | 0.545-0.915 s (0.15-0.34) | turns 5-6 only: the first-400 self-check of a fresh boot (lesson 74) |
+
+The sd_bench rows are tok/s (at N=1 per request); the battery's and the
+turns' rows are tok/s; the rest are seconds. **The acceptance at T=0 is
+the one line in this table that the build does not explain:** with
+production's kernel on both stacks the target is one function, and the
+candidate still accepts 6.6 points more of its drafts (12-14 read 71.0 %
+with upstream's kernel): the drafter changed with the base, not with the
+kernel. After the build the deep check's steps took what they take on
+production (resume_decode 226 against 217 s, stress 65 against 74, sd_bench
+80 against 81, std_battery 33 against 32): the candidate's speed on a quiet
+host was not read tonight (offer 71).
+
+### Quality by likelihood - production's numbers to the bit
+
+| corpus | the candidate against the baseline arm | sha256, first 16 |
+|---|---|---|
+| code, run 1 | byte for byte | f1c0afb57f3dd006 = f1c0afb57f3dd006 |
+| code, run 2 | byte for byte; equal to run 1 | f1c0afb57f3dd006 |
+| Russian | byte for byte | 44bbc745c0863e02 = 44bbc745c0863e02 |
+| prose | mean d 0.0000 and -0.0000 in the two bands, top-1 flips 0.0 % in both | 524cb3f8eaa72146 against 57f2b298cc01bfd1 |
+
+The prose file is the one the night's two windows read (524cb3f8eaa72146):
+the same last bits on three boots. No first-run stall on the candidate's
+boot: its first run of the code corpus was production's file (62 s, its twin
+61 s). Production after the restore, against the same baseline arm: all four
+files byte for byte (44bbc745c0863e02, 57f2b298cc01bfd1, f1c0afb57f3dd006
+twice). **The likelihood loss of every new base was #72079 and nothing
+else.**
+
+### The deterministic gates - hold
+
+- **Needle 1M: 18/18 on both**, the same six codes (ALPHA 969031, BRAVO
+  091797, CHARLIE 815557, DELTA 150011, ECHO 976679, FOXTROT 044416),
+  1,009,152 tokens cached on the second round on both.
+- **Tool calls at T=0** (four plain asks - Berlin in fahrenheit, Tokyo and
+  Lima, Санкт-Петербург, Madrid): the same calls on both arms, every one
+  right; the tools-less guard holds (0 calls); `/v1/messages` holds.
+- **Recall-your-own-reply**: codes 36 found, 0 hallucinated, 0 missed, on
+  the resumed and on the cold path, on both. **FIRST/LAST: resume 5/6 and
+  cold 5/6 on the candidate against 6/6 and 6/6 on tonight's baseline** - the
+  candidate missed FIRST on conversation 5 by the resumed path and LAST on
+  conversation 3 by the cold one; production itself read 5/6 cold on 12-14.
+  The same answer from the two paths: codes 5/6 against 6/6.
+- The LOGPROB gate of the battery (the same text in both arms, 29,040 and
+  7,469 positions): mean logprob -2.5668 -> -2.5668, |d| 0.00000; 2 top-1
+  flips in the short one.
+
+### The sampled forms - where the candidate is not production
+
+- The plain tool asks at the server's default sampling (thinking off): auto
+  and `tool_choice=required` both call `get_weather(Paris, celsius)` as the
+  baseline's; **the stream form sampled `search_docs("current weather
+  conditions")`** on the candidate (the baseline: `get_weather(Paris,
+  celsius)`).
+- **The battery's greedy x2: byte-identical on each stack, 1236 characters
+  on the candidate against 1288 on production** (12-14: 1136 with upstream's
+  kernel). At T=0 the two stacks generate different text - the kernel brought
+  the candidate 100 characters nearer, not to production's answer.
+
+### The kept boot: four probes, then the same four on production
+
+| probe | production after the restore (05:57-06:00) | candidate (05:22-05:25) |
+|---|---|---|
+| retention-branch: a branch at 19,008 / 17,280 / 34,560 / 25,920 / 20,000 tokens of a 40,000-token fill; tokens cached | 17,280 / 0 / 17,280 / 17,280 / 17,280 | 17,280 / 15,552 / 32,832 / 24,192 / 19,008 |
+| the fill again (the control) | 39,984 | 39,984 |
+| a 46,658-token conversation after 2 / 4 / 8 other requests of ~50k, a 200k one, an 800k one; tokens cached | 46,656 every time | 46,656 every time |
+| the same; the wall of the turn, s | 0.58 / 0.81 / 0.77 / 0.83 / 0.87 | 0.81 / 0.80 / 0.65 / 0.79 / 0.88 |
+| **hermes through the parser, 120 answers: Paris/celsius - Rome/fahrenheit (the previous call) - other** | **83 - 37 - 0** | **42 - 72 - 6** (3 with no call, 2 Rome/celsius, 1 Paris/fahrenheit) |
+| hermes raw, 200 samples, no thinking: Paris/celsius - the previous call - a call without a name - other | 128 - 37 - 21 - 14 | 115 - 41 - 39 - 5 |
+
+The retention row is the two configs: with `prefix_cache_retention_interval`
+None the new base caches every full block of a branch (the prompt less its
+last block), with production's 17280 it keeps the first block multiple only.
+The Hermes row is the trial's answer: **with production's kernel, production's
+logprobs byte for byte and production's sampling parameters, the candidate
+answers "the same for Paris, in celsius" with the previous call's city in 72
+of 120 - production in 37.** The deep check said the same smaller: of 6 and
+3 sampled Hermes-form asks, Paris 6 and 3 on the baseline, 2 and 1 on the
+candidate (the others Rome, one empty answer in the stream form). Raw, a call
+without a name comes 39 times against production's 21 (12-14's candidate:
+36 against 22) - on every candidate since 12-10.
+
+### The storms
+
+A cold 139,242-token prompt beside K decoders, time to first token: the
+candidate **K=6 11.12 s** (12,516 tok/s; the six decoders beside it 9.5
+tok/s), **K=8 13.83 s** (10,070 tok/s; 18.8); without a storm at K=4 the four
+decoders read 14.1 / 30.2 / 32.2 / 27.5 tok/s (12-14's candidate: a mean of
+173). Production the same morning: K=6 16.09 s after the restore (8,654
+tok/s; the decoders 13.9). The storm's prefill is faster than any of
+production's passes (14.9-16.7 s) and the decoders are slower than any - a
+kept window eleven minutes after a kernel build's failure; no decoder
+error, 0 preemptions in the engine's lines, the KV usage at most 12 %. Not a
+reading.
+
+### Greedy, alone and under load
+
+- The battery's greedy x2: byte-identical on each stack (above).
+- `bi_probe.py` on the candidate (rc=0, 312 s): alone identical, before and
+  after. Beside six decoders **0 of 3**; beside a 600k cold prefill **0 of
+  3**; both 0 of 3. The split set: the control identical over 110,533
+  positions; cold beside another prefill 110,290 differ (mean 0.0033 nat, 143
+  top-1 flips); a generation from the half-cached prompt differs from the cold
+  one.
+- `bi_probe.py` on production after (rc=2: no reading for the "both"
+  company - 3 of 3 not beside it): alone identical; beside six decoders **0
+  of 3**; beside the prefill 0 of 3; the controls identical.
+- Both stacks: the same bits alone, other bits under the same load.
+
+### Production before and after the trial (two boots)
+
+The step time against N, the pass's medians, before (03:32, the boot of
+03:01) -> after (06:03, the boot of 05:52), ms a step: code +0.0 / -0.9 /
++0.0 / -8.3 / -1.9 / -1.0 at N = 1, 2, 3, 4, 6, 8 (N=4 -23 %); prose +0.1 /
+-0.5 / +0.5 at N = 1, 6, 8; structured +0.0 / -1.1 / -4.7 (N=8 -16 %). Its
+N=8 lanes after the restore: code 1000.3, prose 833.1, structured 1671.5
+tok/s. Production is itself, within the spread of its passes (offers 66 and
+78).
+
+The verdict by the rule
+-----------------------
+
+1. **Suites - holds.** `fork-hc-small-m-sm80` 28 passed in the trial's own
+   GPU phase; every file of the fork passes; the failing logs are the stock
+   tree's own.
+2. **Boot - holds.** HTTP 200 in 497 s; 0 Traceback and 0 ERROR; the KV pool
+   8,515,558 tokens - production's 8,518,855 to within 0.04 %.
+3. **The gates of the set - hold on every deterministic gate** (the needle,
+   the tool calls at T=0, the recall's codes); **by the letter one
+   conversation short on each path of FIRST/LAST** (5/6 and 5/6 against
+   tonight's 6/6 and 6/6; production's own reading of 12-14 was 5/6 cold).
+4. **Likelihood - holds.** Russian and the code corpus byte for byte against
+   the baseline arm; prose with no flip and means equal to four decimals; the
+   candidate's two code runs equal; no longer run among them.
+5. **The Hermes probe through the parser - fails.** Paris/celsius 42 of 120
+   against the floor of 72; the other answers 6 against the ceiling of 5;
+   Hermes raw: a call without a name 39 against production's 21 (within 10
+   wanted).
+6. **Speed - not read.** The arm's speed lines ran under the host's kernel
+   build; the sd8 lanes read equal or better (the means 1055.7 -> 1149.5);
+   the acceptance at T=0 is higher by 6.6 points with the same target.
+7. **Greedy - holds.** Byte-identical alone on the candidate (in the battery
+   and in bi_probe's controls); under load as production's (0 of 3 beside
+   decoders on both). The candidate's lone answer is not production's (1236
+   against 1288 characters).
+
+**The candidate is not switched and is not cleared.** The revert of #72079
+carries lines 2 and 4; line 5 stands as it stood on every candidate since
+12-10, and it is not the kernel's: with production's model function under
+teacher forcing, the candidate samples another model's answers.
+
+What this leaves open is one question with a shape: a stack whose prefill is
+production's bit for bit and whose samples are not. Everything that differs
+lies in the decode path - the speculative step (the drafter changed with the
+base: the acceptance at T=0 +6.6 points) or the verify kernels - and between
+them the spec-decode-off boot of the same tree tells in one window (offer
+69). The commits between the bases that touch it: #71719 (the target input
+embedding kept on the last PP stage for drafters), #72219 (draft temperature
+scaling), the batch-invariance fixes of the sampler's logits (#72565,
+#73249, #68569), #68199, #72602.
 
 Lessons
 -------
@@ -297,76 +500,96 @@ Lessons
 - **89. The host's window is no window for a trial.** I had read the host's
   timers (04:18 the reboot gate, 04:33 `host-update.service`, 04:40
   `pve-daily-update`) and took the last nights' path - a failure within a
-  minute - for tonight's. The service built a kernel instead (from 04:36:11,
-  load 37-50) under the candidate's boot and arm, and its reboot-when-quiet
-  check does not know a trial chain's guard and watchers. A server-down trial
+  minute - for tonight's. The service built a kernel instead (04:36-05:09,
+  the load average 37-50) under the candidate's whole battery, and its
+  reboot-when-quiet check does not know a trial chain. A server-down trial
   does not start between 04:00 and 08:00 MSK: what the timers do there is not
-  under the trial's control, and none of its speed lines is a reading under
-  a kernel build. (The night's work began at 02:03 for exactly that reason;
+  under the trial's control, and none of its speed lines is a reading under a
+  kernel build. (The night's work began at 02:03 for exactly that reason;
   this trial began at 04:17 because the pre-flight and the baseline arm took
   the time the night's windows had left.)
 - **90. A reader's mock caught what a night's lesson had already named:**
   `trial64-read.sh` named the code corpus `corpus-code1` where the tool
   writes `corpus-code` (lesson 82 again) - on the evidence tree of 12-14,
   before the first real reading.
+- **91. Unreachable is not down.** From 04:57 the rig could not be reached
+  from the workstation; I wrote that production was down and that the box
+  needed hands - at 06:05 and again at 08:57 - and the first form of this
+  record said "Nothing serves". The host was up all along, the chain had
+  restored production at 05:56:43, and the NIC had only flapped twice under
+  the kernel build. What cannot be reached is reported as exactly that, with
+  what the chain was built to do by itself and when; "is down" is said only
+  of what was read. The first alarm of 04:57 had it right ("хост
+  недоступен"); the next two reports turned it into a fact nobody had read.
 
-State (05:55 MSK)
+State (11:10 MSK)
 -----------------
 
-- **The rig's host unreachable since about 04:57** - neither ping nor ARP
-  from the workstation, the LAN gateway answering; ssh: "No route to host".
-  The cause is not readable from here. A background watch pinged it from
-  06:04 to 08:55:04 MSK: no answer in four hours; a sweep of its /24 at 06:03
-  found no host with the rig's ssh host key. The box needs hands.
-- **Nothing serves.** Production was stopped at 04:18:42 for the trial's
-  window; the candidate served 04:45:31 until the host went away; whether
-  anything started again after that depends on what the host did.
+- **Production: main f8d35134 + fork a2184930ac, A1** - the container started
+  05:52:23, 0 restarts, health 200; the yml `jump-1m-fp8-ssmbf16-mtp4-ngram.yml`
+  (sha16 11f6a319fd5d738a), the tree `develop-next`; the boot log 0 Traceback
+  / 0 ERROR, the KV pool 8,518,855; the PLE table 47.68 of 47.68 GiB (100 %);
+  the A100 power limit 250 W (no host reboot: it never reset); one container.
+  Its post pass of 06:11: the references, the logprobs of the boot
+  (production's four files byte for byte), the lanes and the storm at 0
+  failed; bi_probe without a reading for its "both" company.
+- Nothing of the trial alive: the driver, the guard, the three watchers, the
+  backstop and the hold are gone with their times.
+- The host: up since 12-14 23:46:58 on 7.0.14-32-z2p-pve; the kernel
+  7.0.14-34 is built, installed and withdrawn by the safety net (its
+  pre-reboot gate fails as 7.0.14-33's did: `sata_inic162x.ko`); nothing
+  staged for a reboot.
+- The candidate: image `vllm-jump-test:44d15cc4`, the tree
+  `/root/src/vllm-jump/trial-64` on `jump/trial-64` at 8315dd3703 (the tree
+  of `jump/w62-r1` at cf759375f4).
 - With this record: the kit of the trial, the two mock tests, the guard's
-  diff. Not committed: `patches/jump-increment-20261215.diff` (the fork's
-  increment on 44d15cc43d as one diff: 61 files, +7129/-238) - the
-  repository's pre-commit hook reads the function name
-  `_qwen3_tool_key_body` after `key = ` as a secret, the three lines the
-  diffs of 12-05 and 12-06 carry too; the hook was not bypassed. The key
-  scan on CT 101 could not run on the last versions of the committed files:
-  the rig is away. What ran instead is in the commit's message.
-
-What the next session does first
---------------------------------
-
-1. Reach the host: `uptime`, `uname -r`, `journalctl -u host-update.service
-   --since 04:30`, `host-update status` - did it reboot, into which kernel,
-   and what does its journal say about 04:46-04:57.
-2. In CT 101: `docker ps -a`, health, and which image, yml and tree the
-   serving container has. The container that starts again after a host
-   reboot is the one that existed last - the candidate's, with the gated yml
-   of the trial.
-3. If the candidate serves: restore production with the hardened switch,
-   never signalled, nothing beside it: `bash
-   runs/jump-next/scripts/switch-to.sh run-qwen38fn-jump.sh
-   runs/nd/dts/run-qwen38fn-jump.a1-back.sh` (after a boot the newest
-   `runs/jump-next/switch-*.status` is read first).
-4. Re-apply the A100 power limit after a host reboot: `nvidia-smi -i
-   0000:09:00.0 -pl 250`.
-5. Production verified - image f8d35134, tree a2184930ac, the A1 launcher,
-   PLE 100 % - then `post44.sh` (the references, the logprobs of the boot
-   against the baseline arm's, the lanes, a storm, bi_probe).
+  diff, the evidence of the trial (`data/`, 72 files). Not committed:
+  `patches/jump-increment-20261215.diff` (the fork's increment on 44d15cc43d
+  as one diff: 61 files, +7129/-238) - the repository's pre-commit hook reads
+  the function name `_qwen3_tool_key_body` after `key = ` as a secret, the
+  three lines the diffs of 12-05 and 12-06 carry too; the hook was not
+  bypassed. The key scan on CT 101 could not run on the first commit's files
+  (the rig was away); it ran on everything of the second (below, in its
+  message).
 
 Offers open from here
 ---------------------
 
-- **64** (as it was): carry production's kernel through the next base move -
-  the trial of it outside the host's window. Lines 1 and 2 hold; 3-7 wait.
+- **69. The decode path of the fix tree, in one window.** The same tree
+  booted with speculative decoding off (the gated yml with the MTP and n-gram
+  sections removed) instead of production for about 15 minutes:
+  the Hermes parser probe, Hermes raw, the battery's greedy answer and the
+  T=0 tool asks. Paris back at 84-96 and the answer of 1288 characters: the
+  target's decode is production's and the speculative step is what differs
+  (#71719, #72219, the sampler's fixes). Paris still at 42: the verify
+  kernels themselves compute another function in decode than in prefill - a
+  bisect of the indexer's and the QSA's commits by this probe. A switch
+  waits for a word either way.
+- **71. The candidate's speed on a quiet host.** The whole battery, the
+  turns, the recall and the sd8 of tonight's arm ran under a kernel build;
+  the acceptance at T=0 (+6.6 points) and the storm's prefill (11.1 s
+  against 14.9-16.7) say the candidate is not slower, and nothing measured
+  it. One window of the arm alone, outside 04:00-08:00 with the host's timers
+  read first.
 - **67. `vllm-health.sh busy` should know a trial chain.** The host's
   reboot-when-quiet check names the battery's processes and not the guard and
   the watchers of a server-down chain; a kept candidate sits about 20 minutes
   without a request before the restore. Tonight a bounded hold was started by
-  hand at 04:42, eighteen minutes after the chain began (`bench_hold64.sh`).
-  The durable form: the kit's `guard44.sh` starts the hold itself and
-  `postwait44.sh` releases it - or the health script's list grows by the
-  chain's names.
-- **68. The host's kernel build under a serving rig.** Tonight's build ran
-  beside a candidate's boot and arm, and the host went away twenty minutes
-  into it. What the build costs a serving stack (CPU, memory: a 46 GB peak
-  beside CT 101's 72 GiB on a host of 125.7 GiB) is measured once,
-  deliberately, or the build waits for a quiet box the way the reboot does.
+  hand at 04:42, eighteen minutes after the chain began (`bench_hold64.sh`),
+  and was not needed only because the kernel's gate failed. The durable form:
+  the kit's `guard44.sh` starts the hold itself and `postwait44.sh` releases
+  it - or the health script's list grows by the chain's names.
+- **68. The kernel build under a serving rig.** Tonight's build (35 minutes,
+  the load average 37-50, a 47.5 GB peak) ran under a candidate's whole
+  battery, cost the onboard NIC two link flaps, and ended in the gate's
+  failure as on 12-11: the same missing module, the same hour. Either the
+  build waits for a quiet box the way the reboot does, or the gate's
+  `sata_inic162x.ko` is answered once and the build stops failing night
+  after night.
+- **64** is answered: carrying production's kernel restores the likelihood
+  and the KV pool (lines 2 and 4); the candidate stays unswitchable on line 5.
+- **70. The five hours of 04:57-09:59** belong to the network between the
+  workstation and the host (the router's or the switch's side: the host's
+  link stayed up, its journal is silent) - worth one look at the router's log
+  before the next unattended night.
 - 66, 65, 60, 63, 61, 59, 58, 57, 56, 55, 53, 52, 51, 47 - as they were.

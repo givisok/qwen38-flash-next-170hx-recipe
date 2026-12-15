@@ -1,0 +1,302 @@
+#### ab_compare: nextbase-20261215T003652Z -> trial-new-20261215T011715Z
+base = nextbase-20261215T003652Z (yml max-num-batched-tokens=8192, 2026-12-15T00:37:29Z, wall 292s)   test = trial-new-20261215T011715Z (yml max-num-batched-tokens=8192, 2026-12-15T01:46:38Z, wall 352s)
+prefix prompt tokens (/tokenize): base=74636 test=74636
+
+== LADDER: grown-tail TTFT on one cached prefix (medians over measured reps) ==
+ tail~ |  new tok | TTFT base   test     |  min base   test   | d(med)   | tok/s base  test | reps
+     0 |    1/1    |   0.236   0.442    |   0.233   0.436 |  +87.6% |  | 5/5 (resend)
+   250 |  652/652  |   0.431   0.844    |   0.412   0.807 |  +95.9% |     1513      772 | 5/5 (grown)
+  1728 | 2427/2427 |   0.593   0.980    |   0.569   0.828 |  +65.3% |     4094     2476 | 4/4 (grown)
+  3456 | 4435/4435 |   0.761   1.049    |   0.752   1.044 |  +37.9% |     5827     4226 | 5/5 (grown)
+  5184 | 6539/6539 |   1.106   1.294    |   1.060   1.255 |  +17.0% |     5913     5054 | 5/5 (grown)
+  6912 | 8736/8736 |   1.233   1.493    |   1.212   1.460 |  +21.1% |     7086     5853 | 5/5 (grown)
+  8192 | 10276/10276 |   1.353   1.578    |   1.333   1.540 |  +16.6% |     7595     6513 | 5/5 (grown)
+ 10368 | 13021/13021 |   1.426   1.678    |   1.374   1.627 |  +17.7% |     9131     7761 | 5/5 (grown)
+ 13824 | 17014/17014 |   1.696   1.968    |   1.678   1.930 |  +16.0% |    10033     8646 | 5/5 (grown)
+ 20736 | 25612/25612 |   2.066   2.383    |   2.035   2.331 |  +15.3% |    12398    10748 | 5/5 (grown)
+  fit base: ttft = 0.539s + 0.065 ms/token  (rms 116 ms, n=44)
+  fit test: ttft = 0.851s + 0.063 ms/token  (rms 70 ms, n=44)
+
+== CONC: parallel agent turns (N requests, ~4k tail each) ==
+ N | all-served (max TTFT) med: base   test  | agg tok/s med: base  test | per-request TTFT base / test (all reps)
+ 4 | 2.324 3.279 ( +41.1%) |   9781   6959 ( -28.8%) | ['0.87', '0.87', '0.88', '0.91', '0.93', '1.50', '1.50', '1.54', '1.75', '1.76', '1.93', '1.93', '1.96', '2.06', '2.09', '2.26', '2.29', '2.32', '2.39', '2.49'] / ['0.99', '0.99', '0.99', '1.00', '1.00', '1.94', '1.95', '1.96', '2.02', '2.22', '2.59', '2.63', '2.65', '2.71', '3.07', '3.24', '3.27', '3.28', '3.32', '3.93']
+ 8 | 3.765 5.447 ( +44.7%) |  12248   8415 ( -31.3%) | ['0.88', '0.88', '0.89', '0.91', '1.03', '1.41', '1.42', '1.47', '1.52', '1.87', '1.90', '1.96', '1.96', '2.29', '2.31', '2.35', '2.41', '2.41', '2.62', '2.62', '2.63', '2.74', '2.78', '3.05', '3.08', '3.08', '3.09', '3.10', '3.38', '3.41', '3.42', '3.47', '3.47', '3.72', '3.75', '3.75', '3.76', '3.77', '3.81', '4.26'] / ['0.98', '1.03', '1.03', '1.05', '1.07', '1.81', '1.95', '2.04', '2.42', '2.45', '2.60', '2.66', '2.85', '3.03', '3.08', '3.16', '3.40', '3.42', '3.52', '3.57', '3.60', '3.66', '3.70', '3.92', '4.06', '4.07', '4.10', '4.19', '4.32', '4.38', '4.57', '4.67', '4.81', '5.01', '5.24', '5.24', '5.38', '5.45', '5.51', '5.93']
+
+== COLD prefill (fresh prompt; tok/s = new tokens / TTFT) ==
+  size | TTFT base | TTFT test | tok/s base (each) | tok/s test (each) | d(median)
+   8000 | ['1.26', '1.28', '1.25'] | ['1.34', '1.34', '1.35'] | ['10870', '10701', '10887'] | ['10187', '10205', '10113'] |   -6.3%
+  32000 | ['3.29', '3.32', '3.29'] | ['3.46', '3.47', '3.47'] | ['16813', '16680', '16813'] | ['16003', '15963', '15922'] |   -5.1%
+ 120000 | ['10.98', '11.11', '11.05'] | ['11.83', '12.03', '11.81'] | ['19005', '18790', '18893'] | ['17638', '17354', '17664'] |   -6.6%
+ 256000 | ['24.19'] | ['25.82'] | ['18414'] | ['17248'] |   -6.3%
+
+== CONTENTION: decode A + late cold prefill B ==
+  a_completion_tokens        base=500  test=500
+  a_total                    base=22.749189138412476  test=40.97484278678894
+  a_events_during_b_prefill  base=114  test=109
+  a_max_gap                  base=0.2662696838378906  test=0.5933866500854492
+  a_stalls_over_1s           base=[]  test=[]
+  b_new_tokens               base=200415  test=200415
+  b_ttft                     base=20.538705110549927  test=37.07925200462341
+
+== LOGPROB gate: teacher-forced prompt logprobs, same text in both arms ==
+  ~24000: positions=29040 | mean logprob(actual) -2.5668 -> -2.5668 | |dlogprob| mean=0.00000 p50=0.00000 p99=0.0000 max=0.0000 | >0.1: 0  >1.0: 0 | top-1 flips=0
+  ~6000: positions=7469 | mean logprob(actual) -2.9225 -> -2.9226 | |dlogprob| mean=0.00009 p50=0.00000 p99=0.0000 max=0.1376 | >0.1: 2  >1.0: 0 | top-1 flips=2
+
+#### turns (baseline, then candidate)
+-- /root/qwen38fn/runs/jump-next/nextbase-20261215T003652Z-turns.out
+== nextbase-20261215T003652Z-turns: first message ~40000 tokens, replies capped at 600
+turn 1: prompt=59248 cached=0 new=59248 (new user msg ~59248 tok) | reply=2 tok finish=stop | ttft=3.466s hdr=0.131s
+turn 2: prompt=60556 cached=59232 new=1324 (new user msg ~1355 tok) | reply=600 tok finish=length | ttft=0.459s hdr=0.162s
+turn 3: prompt=62777 cached=60544 new=2233 (new user msg ~1659 tok) | reply=542 tok finish=stop | ttft=0.562s hdr=0.170s
+turn 4: prompt=65130 cached=62768 new=2362 (new user msg ~1850 tok) | reply=494 tok finish=stop | ttft=0.546s hdr=0.172s
+turn 5: prompt=67211 cached=65120 new=2091 (new user msg ~1626 tok) | reply=562 tok finish=stop | ttft=0.553s hdr=0.172s
+turn 6: prompt=69363 cached=67392 new=1971 (new user msg ~1629 tok) | reply=522 tok finish=stop | ttft=0.554s hdr=0.160s
+wrote /root/qwen38fn/runs/mnbt-ab/nextbase-20261215T003652Z-turns-turns.json
+-- /root/qwen38fn/runs/jump-next/trial-new-20261215T011715Z-turns.out
+== trial-new-20261215T011715Z-turns: first message ~40000 tokens, replies capped at 600
+turn 1: prompt=59248 cached=0 new=59248 (new user msg ~59248 tok) | reply=2 tok finish=stop | ttft=3.468s hdr=0.123s
+turn 2: prompt=60556 cached=59232 new=1324 (new user msg ~1355 tok) | reply=600 tok finish=length | ttft=0.451s hdr=0.155s
+turn 3: prompt=62777 cached=60544 new=2233 (new user msg ~1659 tok) | reply=600 tok finish=length | ttft=0.551s hdr=0.151s
+turn 4: prompt=65189 cached=62768 new=2421 (new user msg ~1850 tok) | reply=482 tok finish=stop | ttft=0.545s hdr=0.162s
+turn 5: prompt=67258 cached=65664 new=1594 (new user msg ~1626 tok) | reply=600 tok finish=length | ttft=0.915s hdr=0.329s
+turn 6: prompt=69449 cached=67392 new=2057 (new user msg ~1629 tok) | reply=513 tok finish=stop | ttft=0.836s hdr=0.339s
+wrote /root/qwen38fn/runs/mnbt-ab/trial-new-20261215T011715Z-turns-turns.json
+
+#### recall (baseline, then candidate)
+-- /root/qwen38fn/runs/jump-next/nextbase-20261215T003652Z-recall.out
+== nextbase-20261215T003652Z-recall: recall-your-own-reply gate v2, 6 conversations, turn 1 >= 3500 words; each turn-2 question asked twice on identical tokens (resume vs cold)
+  conv | reply tok | cached/seq_end    | tail re-pref | ttft res/cold | codes | resume ok+hall+miss | cold ok+hall+miss | same ans | summ ovl | FIRST/LAST res,cold
+     0 |      4298 |   3456/  4478 |         1022 |  0.31/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.45 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/0/0 | ovl col
+     1 |      4309 |   3456/  4490 |         1034 |  0.29/ 0.62  |     6 | 6+0+0             | 6+0+0            | True     |     0.39 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/0/0 | ovl col
+     2 |      4992 |   3456/  5173 |         1717 |  0.36/ 0.73  |     6 | 6+0+0             | 6+0+0            | True     |     0.82 | True ,True  | quotes exact res/cold/cold2: 1/1/1 0/1/1 | ovl col
+     3 |      4176 |   3456/  4356 |          900 |  0.31/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.38 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+     4 |      4474 |   3456/  4660 |         1204 |  0.31/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.53 | True ,True  | quotes exact res/cold/cold2: 1/1/1 0/0/0 | ovl col
+     5 |      4257 |   3456/  4438 |          982 |  0.31/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.69 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+
+SUMMARY nextbase-20261215T003652Z-recall: conversations 6; landed on a block boundary (re-prefilled < 1728 tok): 6
+  codes  resume ok/hall/miss (36, 0, 0) | cold (36, 0, 0) | codes in replies 36
+  identical answers resume==cold: codes 6/6, summary 0/6; summary word overlap mean 0.544
+  FIRST/LAST both correct: resume 6/6, cold 6/6
+  exact sentence quotation (resume / cold / cold2): 10 / 9 / 9 of 12
+  summary word overlap: resume-cold 0.544, cold-cold2 1.000, resume-cold2 0.544
+  ttft codes resume [0.31, 0.29, 0.36, 0.31, 0.31, 0.31] cold [0.57, 0.62, 0.73, 0.57, 0.57, 0.57]
+-- /root/qwen38fn/runs/jump-next/trial-new-20261215T011715Z-recall.out
+== trial-new-20261215T011715Z-recall: recall-your-own-reply gate v2, 6 conversations, turn 1 >= 3500 words; each turn-2 question asked twice on identical tokens (resume vs cold)
+  conv | reply tok | cached/seq_end    | tail re-pref | ttft res/cold | codes | resume ok+hall+miss | cold ok+hall+miss | same ans | summ ovl | FIRST/LAST res,cold
+     0 |      4718 |   3456/  4898 |         1442 |  0.62/ 0.70  |     6 | 6+0+0             | 6+0+0            | False    |     0.32 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+     1 |      5763 |   5184/  5944 |          760 |  0.57/ 0.82  |     6 | 6+0+0             | 6+0+0            | True     |     0.46 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+     2 |      4514 |   3456/  4695 |         1239 |  0.32/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.68 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+     3 |      4729 |   3456/  4909 |         1453 |  0.33/ 0.60  |     6 | 6+0+0             | 6+0+0            | True     |     0.38 | True ,False | quotes exact res/cold/cold2: 1/1/1 0/1/1 | ovl col
+     4 |      5523 |   5184/  5709 |          525 |  0.30/ 0.77  |     6 | 6+0+0             | 6+0+0            | True     |     0.71 | True ,True  | quotes exact res/cold/cold2: 1/1/1 | ovl cold-cold
+     5 |      3935 |   3456/  4116 |          660 |  0.29/ 0.58  |     6 | 6+0+0             | 6+0+0            | True     |     0.41 | False,True  | quotes exact res/cold/cold2: 1/1/1 1/0/0 | ovl col
+
+SUMMARY trial-new-20261215T011715Z-recall: conversations 6; landed on a block boundary (re-prefilled < 1728 tok): 6
+  codes  resume ok/hall/miss (36, 0, 0) | cold (36, 0, 0) | codes in replies 36
+  identical answers resume==cold: codes 5/6, summary 0/6; summary word overlap mean 0.496
+  FIRST/LAST both correct: resume 5/6, cold 5/6
+  exact sentence quotation (resume / cold / cold2): 10 / 10 / 10 of 11
+  summary word overlap: resume-cold 0.496, cold-cold2 1.000, resume-cold2 0.496
+  ttft codes resume [0.62, 0.57, 0.32, 0.33, 0.3, 0.29] cold [0.7, 0.82, 0.57, 0.6, 0.77, 0.58]
+
+#### sd8 (baseline, then candidate)
+-- /root/qwen38fn/runs/jump-next/nextbase-20261215T003652Z-sd8.out
+== code ==
+  N=8: per-req median 158.5 tok/s | aggregate 956.8 tok/s | TTFT 256 ms | passes 3/3
+== prose ==
+  N=8: per-req median 109.0 tok/s | aggregate 834.3 tok/s | TTFT 246 ms | passes 3/3
+== structured ==
+  N=8: per-req median 180.8 tok/s | aggregate 1376.0 tok/s | TTFT 248 ms | passes 3/3
+-- /root/qwen38fn/runs/jump-next/trial-new-20261215T011715Z-sd8.out
+== code ==
+  N=8: per-req median 156.2 tok/s | aggregate 948.0 tok/s | TTFT 317 ms | passes 3/3
+== prose ==
+  N=8: per-req median 115.2 tok/s | aggregate 860.3 tok/s | TTFT 255 ms | passes 3/3
+== structured ==
+  N=8: per-req median 220.0 tok/s | aggregate 1640.1 tok/s | TTFT 256 ms | passes 3/3
+
+#### deep check
+tag                                                     nextbase-20261215T003652Z-deep                 trial-new-20261215T011715Z-deep   <- differs
+started                                                 2026-12-15T00:54:16Z                           2026-12-15T02:07:05Z   <- differs
+base                                                    http://127.0.0.1:8080                          http://127.0.0.1:8080
+models_status                                           200                                            200
+api_nonstream.status                                    200                                            200
+api_nonstream.finish                                    stop                                           stop
+api_nonstream.reasoning_key                             reasoning                                      reasoning
+api_nonstream.message_keys                              ['audio', 'content', 'function_call', 'reasoni ['audio', 'content', 'function_call', 'reasoni
+api_nonstream.reasoning_chars                           235                                            439   <- differs
+api_nonstream.content_chars                             435                                            359   <- differs
+api_nonstream.completion_tokens                         128                                            158   <- differs
+api_nonstream.reasoning_tokens                          49                                             90   <- differs
+api_nonstream.cached_tokens                             0                                              0
+api_stream.status                                       200                                            200
+api_stream.finish                                       stop                                           stop
+api_stream.reasoning_key                                reasoning                                      reasoning
+api_stream.reasoning_chars                              384                                            321   <- differs
+api_stream.content_chars                                360                                            407   <- differs
+api_stream.completion_tokens                            142                                            141   <- differs
+api_stream.chunks                                       50                                             50
+api_stream.delta_keys.role                              1                                              1
+api_stream.delta_keys.content                           24                                             27   <- differs
+api_stream.delta_keys.reasoning                         27                                             24   <- differs
+api_stream.delta_kinds_in_order                         ['reasoning', 'content']                       ['reasoning', 'content']
+tools_auto.status                                       200                                            200
+tools_auto.finish                                       tool_calls                                     tool_calls
+tools_auto.calls                                        1                                              1
+tools_auto.content_chars                                0                                              0
+tools_auto.detail                                       name=get_weather args={"city": "Paris", "unit" name=get_weather args={"city": "Paris", "unit"
+tools_stream.status                                     200                                            200
+tools_stream.finish                                     tool_calls                                     tool_calls
+tools_stream.calls                                      1                                              1
+tools_stream.detail                                     name=get_weather args={"city": "Paris", "unit" name=search_docs args={"query": "current weath   <- differs
+tools_required.status                                   200                                            200
+tools_required.finish                                   tool_calls                                     tool_calls
+tools_required.calls                                    1                                              1
+tools_required.detail                                   name=get_weather args={"city": "Paris", "unit" name=get_weather args={"city": "Paris", "unit"
+tools_hermes.samples                                    6                                              6
+tools_hermes.parsed                                     6                                              6
+tools_hermes.answered_paris                             6                                              2   <- differs
+tools_hermes.cities                                     ['Paris', 'Paris', 'Paris', 'Paris', 'Paris',  ['Paris', 'Rome', 'Rome', 'Paris', 'Rome', 'Ro   <- differs
+tools_hermes.unparsed                                   []                                             []
+tools_hermes_stream.samples                             3                                              3
+tools_hermes_stream.parsed                              3                                              2   <- differs
+tools_hermes_stream.answered_paris                      3                                              1   <- differs
+tools_hermes_stream.cities                              ['Paris', 'Paris', 'Paris']                    ['Paris', 'Rome']   <- differs
+tools_hermes_stream.unparsed                            []                                             ["- content=''"]   <- differs
+notools.status                                          200                                            200
+notools.finish                                          stop                                           stop
+notools.calls                                           0                                              0
+notools.content                                         <tool_call>
+{"name": "delete_file", "arguments <tool_call>
+{"name": "delete_file", "arguments
+messages_nonstream.status                               200                                            200
+messages_nonstream.type                                 message                                        message
+messages_nonstream.blocks                               [['thinking', 119], ['text', 7]]               [['thinking', 121], ['text', 7]]   <- differs
+messages_nonstream.stop_reason                          end_turn                                       end_turn
+messages_nonstream.text                                 
+
+Hello                                        
+
+Hello
+messages_stream.status                                  200                                            200
+messages_stream.events                                  [['message_start', 1], ['content_block_start', [['message_start', 1], ['content_block_start',   <- differs
+messages_stream.text                                    
+
+Hello                                        
+
+Hello
+ngram_copy.tok_s                                        313.0                                          317.5   <- differs
+ngram_copy.acc_per_draft                                3.979057591623037                              3.978494623655914   <- differs
+ngram_copy.lines_found                                  80                                             80
+ngram_copy.lines                                        80                                             80
+ngram_copy.in_order                                     True                                           True
+ngram_copy.completion_tokens                            949                                            924   <- differs
+ngram_copy.finish                                       stop                                           stop
+ngram_free.tok_s                                        139.1                                          134.6   <- differs
+ngram_free.acc_per_draft                                1.3918367346938776                             1.2794117647058822   <- differs
+ngram_free.completion_tokens                            585                                            621   <- differs
+ngram_ratio                                             2.25                                           2.36   <- differs
+depth[0].depth                                          64000                                          64000
+depth[0].prompt_tokens                                  64083                                          64114   <- differs
+depth[0].cached                                         0                                              0
+depth[0].ttft                                           3.78                                           3.72   <- differs
+depth[0].tok_s                                          169.4                                          152.4   <- differs
+depth[0].acc_per_draft                                  2.0202020202020203                             1.7027027027027026   <- differs
+depth[0].prefill_tok_s                                  16973.8                                        17235.6   <- differs
+depth[0].completion_tokens                              300                                            300
+depth[0].finish                                         length                                         length
+depth[1].depth                                          262144                                         262144
+depth[1].prompt_tokens                                  262373                                         262402   <- differs
+depth[1].cached                                         0                                              0
+depth[1].ttft                                           13.93                                          13.92   <- differs
+depth[1].tok_s                                          146.2                                          134.8   <- differs
+depth[1].acc_per_draft                                  1.7363636363636363                             1.5210084033613445   <- differs
+depth[1].prefill_tok_s                                  18837.5                                        18856.5   <- differs
+depth[1].completion_tokens                              300                                            300
+depth[1].finish                                         length                                         length
+depth[2].depth                                          1040000                                        1040000
+depth[2].prompt_tokens                                  1040714                                        1040176   <- differs
+depth[2].cached                                         0                                              0
+depth[2].ttft                                           61.1                                           61.81   <- differs
+depth[2].tok_s                                          140.7                                          143.2   <- differs
+depth[2].acc_per_draft                                  1.8476190476190477                             1.8396226415094339   <- differs
+depth[2].prefill_tok_s                                  17034.1                                        16828.6   <- differs
+depth[2].completion_tokens                              300                                            300
+depth[2].finish                                         length                                         length
+cache.identical_0                                       [45687, 0, 2.95]                               [45769, 0, 2.9]   <- differs
+cache.identical_1                                       [45687, 45680, 0.22]                           [45769, 45760, 0.2]   <- differs
+cache.identical_2                                       [45687, 45680, 0.28]                           [45769, 45760, 0.22]   <- differs
+cache.head_0                                            [49981, 0, 3.18]                               [50074, 0, 3.24]   <- differs
+cache.head_1                                            [49981, 49968, 0.23]                           [50074, 50064, 0.22]   <- differs
+cache.tail_0                                            [49947, 44928, 0.81]                           [50091, 41472, 0.98]   <- differs
+cache.tail_1                                            [49947, 49936, 0.22]                           [50091, 50080, 0.22]   <- differs
+cache.identical_2_hit                                   1.0                                            1.0
+ended                                                   2026-12-15T00:56:26Z                           2026-12-15T02:09:17Z   <- differs
+
+where the time goes at depth (old | new):
+  @64083 | @64114
+    prefill old: GPU [70.5, 75.0, 75.0] | CPU total 394% (top: VLLM::Worker_PP 150%, VLLM::Worker_PP 102%, VLLM::EngineCor 91%)
+
+#### deep logprobs: noise-baseline
+673266 positions; band 50000
+             band  mean old  mean new   mean d  |d| mean  |d| p50  |d| p99 top-1 flips top-1 old/new
+@      0-50000      -0.3677   -0.3677   0.0000    0.0000   0.0000    0.000       0.0%  91.5%/ 91.5%
+@  50000-100000     -0.5667   -0.5667   0.0000    0.0000   0.0000    0.000       0.0%  85.9%/ 85.9%
+@ 100000-150000     -0.3806   -0.3806   0.0000    0.0000   0.0000    0.000       0.0%  89.6%/ 89.6%
+@ 150000-200000     -0.5099   -0.5099   0.0000    0.0000   0.0000    0.000       0.0%  87.2%/ 87.2%
+@ 200000-250000     -0.3530   -0.3530   0.0000    0.0000   0.0000    0.000       0.0%  91.6%/ 91.6%
+@ 250000-300000     -0.3338   -0.3338   0.0000    0.0000   0.0000    0.000       0.0%  91.8%/ 91.8%
+@ 300000-350000     -0.6147   -0.6147   0.0000    0.0000   0.0000    0.000       0.0%  86.2%/ 86.2%
+@ 350000-400000     -0.7711   -0.7711   0.0000    0.0000   0.0000    0.000       0.0%  82.6%/ 82.6%
+@ 400000-450000     -0.6204   -0.6204   0.0000    0.0000   0.0000    0.000       0.0%  85.4%/ 85.4%
+@ 450000-500000     -0.5273   -0.5273   0.0000    0.0000   0.0000    0.000       0.0%  87.4%/ 87.4%
+@ 500000-550000     -0.3718   -0.3718   0.0000    0.0000   0.0000    0.000       0.0%  91.0%/ 91.0%
+@ 550000-600000     -0.5391   -0.5391   0.0000    0.0000   0.0000    0.000       0.0%  86.8%/ 86.8%
+@ 600000-650000     -0.5526   -0.5526   0.0000    0.0000   0.0000    0.000       0.0%  86.1%/ 86.1%
+@ 650000-673266     -0.4468   -0.4468   0.0000    0.0000   0.0000    0.000       0.0%  88.6%/ 88.6%
+
+#### deep logprobs: noise-candidate
+673266 positions; band 50000
+             band  mean old  mean new   mean d  |d| mean  |d| p50  |d| p99 top-1 flips top-1 old/new
+@      0-50000      -0.3677   -0.3677   0.0000    0.0000   0.0000    0.000       0.0%  91.5%/ 91.5%
+@  50000-100000     -0.5667   -0.5667   0.0000    0.0000   0.0000    0.000       0.0%  85.9%/ 85.9%
+@ 100000-150000     -0.3806   -0.3806   0.0000    0.0000   0.0000    0.000       0.0%  89.6%/ 89.6%
+@ 150000-200000     -0.5099   -0.5099   0.0000    0.0000   0.0000    0.000       0.0%  87.2%/ 87.2%
+@ 200000-250000     -0.3530   -0.3530   0.0000    0.0000   0.0000    0.000       0.0%  91.6%/ 91.6%
+@ 250000-300000     -0.3338   -0.3338   0.0000    0.0000   0.0000    0.000       0.0%  91.8%/ 91.8%
+@ 300000-350000     -0.6147   -0.6147   0.0000    0.0000   0.0000    0.000       0.0%  86.2%/ 86.2%
+@ 350000-400000     -0.7711   -0.7711   0.0000    0.0000   0.0000    0.000       0.0%  82.6%/ 82.6%
+@ 400000-450000     -0.6204   -0.6204   0.0000    0.0000   0.0000    0.000       0.0%  85.4%/ 85.4%
+@ 450000-500000     -0.5273   -0.5273   0.0000    0.0000   0.0000    0.000       0.0%  87.4%/ 87.4%
+@ 500000-550000     -0.3718   -0.3718   0.0000    0.0000   0.0000    0.000       0.0%  91.0%/ 91.0%
+@ 550000-600000     -0.5391   -0.5391   0.0000    0.0000   0.0000    0.000       0.0%  86.8%/ 86.8%
+@ 600000-650000     -0.5526   -0.5526   0.0000    0.0000   0.0000    0.000       0.0%  86.1%/ 86.1%
+@ 650000-673266     -0.4468   -0.4468   0.0000    0.0000   0.0000    0.000       0.0%  88.6%/ 88.6%
+
+#### deep logprobs: baseline-vs-candidate
+673266 positions; band 50000
+             band  mean old  mean new   mean d  |d| mean  |d| p50  |d| p99 top-1 flips top-1 old/new
+@      0-50000      -0.3677   -0.3677   0.0000    0.0000   0.0000    0.000       0.0%  91.5%/ 91.5%
+@  50000-100000     -0.5667   -0.5667   0.0000    0.0000   0.0000    0.000       0.0%  85.9%/ 85.9%
+@ 100000-150000     -0.3806   -0.3806   0.0000    0.0000   0.0000    0.000       0.0%  89.6%/ 89.6%
+@ 150000-200000     -0.5099   -0.5099   0.0000    0.0000   0.0000    0.000       0.0%  87.2%/ 87.2%
+@ 200000-250000     -0.3530   -0.3530   0.0000    0.0000   0.0000    0.000       0.0%  91.6%/ 91.6%
+@ 250000-300000     -0.3338   -0.3338   0.0000    0.0000   0.0000    0.000       0.0%  91.8%/ 91.8%
+@ 300000-350000     -0.6147   -0.6147   0.0000    0.0000   0.0000    0.000       0.0%  86.2%/ 86.2%
+@ 350000-400000     -0.7711   -0.7711   0.0000    0.0000   0.0000    0.000       0.0%  82.6%/ 82.6%
+@ 400000-450000     -0.6204   -0.6204   0.0000    0.0000   0.0000    0.000       0.0%  85.4%/ 85.4%
+@ 450000-500000     -0.5273   -0.5273   0.0000    0.0000   0.0000    0.000       0.0%  87.4%/ 87.4%
+@ 500000-550000     -0.3718   -0.3718   0.0000    0.0000   0.0000    0.000       0.0%  91.0%/ 91.0%
+@ 550000-600000     -0.5391   -0.5391   0.0000    0.0000   0.0000    0.000       0.0%  86.8%/ 86.8%
+@ 600000-650000     -0.5526   -0.5526   0.0000    0.0000   0.0000    0.000       0.0%  86.1%/ 86.1%
+@ 650000-673266     -0.4468   -0.4468   0.0000    0.0000   0.0000    0.000       0.0%  88.6%/ 88.6%
+
+#### deep logprobs: prose
+68093 positions; band 50000
+             band  mean old  mean new   mean d  |d| mean  |d| p50  |d| p99 top-1 flips top-1 old/new
+@      0-50000      -2.1485   -2.1485   0.0000    0.0000   0.0000    0.000       0.0%  56.1%/ 56.1%
+@  50000-68093      -1.7176   -1.7177  -0.0000    0.0000   0.0000    0.000       0.0%  62.4%/ 62.4%
+
+#### deep logprobs: russian
+16307 positions; band 50000
+             band  mean old  mean new   mean d  |d| mean  |d| p50  |d| p99 top-1 flips top-1 old/new
+@      0-16307      -1.7252   -1.7252   0.0000    0.0000   0.0000    0.000       0.0%  64.4%/ 64.4%

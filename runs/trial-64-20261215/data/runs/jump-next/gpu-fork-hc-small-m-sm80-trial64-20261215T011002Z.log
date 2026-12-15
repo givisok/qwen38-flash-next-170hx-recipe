@@ -1,0 +1,33 @@
+cp: warning: behavior of -n is non-portable and may change in future; use --update=none instead
+cuda True NVIDIA CMP 170HX (8, 0) 3.0 GiB free
+/usr/local/lib/python3.14/dist-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+...........................F                                             [100%]
+=================================== FAILURES ===================================
+_________________ test_combine_norm_keeps_production_s_kernel __________________
+tests/models/qwen4_exp/test_hc_small_m_sm80.py:225: in test_combine_norm_keeps_production_s_kernel
+    kernel = inspect.getsource(hc_ops._hc_combine_norm_kernel)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/lib/python3.14/inspect.py:1169: in getsource
+    lines, lnum = getsourcelines(object)
+                  ^^^^^^^^^^^^^^^^^^^^^^
+/usr/lib/python3.14/inspect.py:1151: in getsourcelines
+    lines, lnum = findsource(object)
+                  ^^^^^^^^^^^^^^^^^^
+/usr/lib/python3.14/inspect.py:966: in findsource
+    file = getsourcefile(object)
+           ^^^^^^^^^^^^^^^^^^^^^
+/usr/lib/python3.14/inspect.py:870: in getsourcefile
+    filename = getfile(object)
+               ^^^^^^^^^^^^^^^
+/usr/local/lib/python3.14/dist-packages/torch/package/package_importer.py:742: in _patched_getfile
+    return _orig_getfile(object)
+           ^^^^^^^^^^^^^^^^^^^^^
+/usr/lib/python3.14/inspect.py:850: in getfile
+    raise TypeError('module, class, method, function, traceback, frame, or '
+E   TypeError: module, class, method, function, traceback, frame, or code object was expected, got JITFunction
+=========================== short test summary info ============================
+FAILED tests/models/qwen4_exp/test_hc_small_m_sm80.py::test_combine_norm_keeps_production_s_kernel
+1 failed, 27 passed in 27.02s

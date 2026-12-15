@@ -1,0 +1,22 @@
+2026-12-14T15:26:04Z 1/2 the before pass (the lanes against N, one storm)
+2026-12-14T15:26:05Z before: image vllm-jump-test:f8d35134, started 2026-12-14T08:25:55.977511377Z restarts 0; PLE: table resident 47.68/47.68 GiB (100.0%)
+2026-12-14T15:26:05Z 1/2 the step time against N
+2026-12-14T15:29:49Z the lane pass rc=0
+2026-12-14T15:29:49Z 2/2 one draw (K=6, with the storm)
+2026-12-14T15:30:21Z the draw rc=0
+2026-12-14T15:30:21Z before done: health 200; 
+2026-12-14T15:30:21Z the before pass rc=0
+2026-12-14T15:30:21Z 2/2 the baseline arm (about 35 min)
+2026-12-14T16:03:27Z the baseline arm rc=0, tag nextbase-20261214T153021Z
+2026-12-14T16:03:27Z PRE DONE: baseline nextbase-20261214T153021Z; health 200
+2026-12-15T00:32:35Z 1/2 the before pass (the lanes against N, one storm)
+2026-12-15T00:32:36Z before: image vllm-jump-test:f8d35134, started 2026-12-15T00:01:28.697554088Z restarts 0; PLE: table resident 47.68/47.68 GiB (100.0%)
+2026-12-15T00:32:36Z 1/2 the step time against N
+2026-12-15T00:36:20Z the lane pass rc=0
+2026-12-15T00:36:20Z 2/2 one draw (K=6, with the storm)
+2026-12-15T00:36:52Z the draw rc=0
+2026-12-15T00:36:52Z before done: health 200; 
+2026-12-15T00:36:52Z the before pass rc=0
+2026-12-15T00:36:52Z 2/2 the baseline arm (about 35 min)
+2026-12-15T01:09:15Z the baseline arm rc=0, tag nextbase-20261215T003652Z
+2026-12-15T01:09:15Z PRE DONE: baseline nextbase-20261215T003652Z; health 200

@@ -1,0 +1,16 @@
+cp: warning: behavior of -n is non-portable and may change in future; use --update=none instead
+cuda True NVIDIA CMP 170HX (8, 0) 3.0 GiB free
+the kernel object: JITFunction | /work/vllm/models/qwen4_exp/nvidia/ops/hc.py
+/usr/local/lib/python3.14/dist-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+F                                                                        [100%]
+=================================== FAILURES ===================================
+_________________ test_combine_norm_keeps_production_s_kernel __________________
+/extra/test_hc_norm_form.py:24: in test_combine_norm_keeps_production_s_kernel
+    assert "NUM_TILES: tl.constexpr" in kernel
+E   AssertionError: assert 'NUM_TILES: tl.constexpr' in '@triton.jit\ndef _hc_combine_norm_kernel(\n    block_ptr,\n    res_ptr,\n    inj_ptr,\n    shared_ptr,\n    gate_ptr,...=0.0)\n    y = out * rrms\n    y += y * w.to(tl.float32)\n    tl.store(y_ptr + row * stride_y + offs, y, mask_inner)\n'
+=========================== short test summary info ============================
+FAILED ../extra/test_hc_norm_form.py::test_combine_norm_keeps_production_s_kernel
+1 failed in 4.97s

@@ -1,0 +1,4 @@
+2026-12-15T01:17:05Z guard on: grace 1800 s, end wait 120 s, poll 20 s; the image now vllm-jump-test:f8d35134, healthy yes
+2026-12-15T02:22:18Z the trial: KEPT candidate serving (KEEP_NEW=1); rollback = ./run-qwen38fn-jump.sh
+2026-12-15T02:52:21Z the window of 1800 s is over: restoring through switch-to.sh
+2026-12-15T02:56:43Z the switch ended rc=0

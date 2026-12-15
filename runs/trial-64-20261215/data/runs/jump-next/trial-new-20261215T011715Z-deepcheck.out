@@ -1,0 +1,20 @@
+== deepcheck trial-new-20261215T011715Z-deep 2026-12-15T02:07:05Z: vllm-jump-test:44d15cc4
+== deepcheck 2026-12-15T02:07:05Z
+   rc=0 in 132 s
+== needle120k 2026-12-15T02:09:17Z
+   rc=0 in 7 s
+== resume_decode 2026-12-15T02:09:24Z
+   rc=0 in 226 s
+== stress 2026-12-15T02:13:10Z
+   rc=0 in 65 s
+== sd_bench_1 2026-12-15T02:14:15Z
+   rc=0 in 80 s
+== sd_bench_2 2026-12-15T02:15:35Z
+   rc=0 in 81 s
+== std_battery 2026-12-15T02:16:56Z
+   rc=0 in 33 s
+== retok_think 2026-12-15T02:17:29Z
+   rc=0 in 85 s
+== retok_tool 2026-12-15T02:18:54Z
+   rc=0 in 57 s
+== trial-new-20261215T011715Z-deep done 2026-12-15T02:19:51Z

@@ -1,0 +1,105 @@
+cp: warning: behavior of -n is non-portable and may change in future; use --update=none instead
+cuda True NVIDIA CMP 170HX (8, 0) 78.9 GiB free
+/usr/local/lib/python3.14/dist-packages/pytest_asyncio/plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+........................................................................ [ 23%]
+........................................................................ [ 47%]
+.......................................................FFFFFFFssssssssss [ 70%]
+ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss [ 94%]
+ssssssssssssssssss                                                       [100%]
+=================================== FAILURES ===================================
+_ TestFlashInferDistributionMatch.test_distribution_matches_theoretical[8-None] _
+tests/v1/sample/test_topk_topp_sampler.py:1430: in test_distribution_matches_theoretical
+    from scipy.stats import chisquare
+E   ModuleNotFoundError: No module named 'scipy'
+_ TestFlashInferDistributionMatch.test_distribution_matches_theoretical[16-None] _
+tests/v1/sample/test_topk_topp_sampler.py:1430: in test_distribution_matches_theoretical
+    from scipy.stats import chisquare
+E   ModuleNotFoundError: No module named 'scipy'
+_ TestFlashInferDistributionMatch.test_distribution_matches_theoretical[None-0.5] _
+tests/v1/sample/test_topk_topp_sampler.py:1430: in test_distribution_matches_theoretical
+    from scipy.stats import chisquare
+E   ModuleNotFoundError: No module named 'scipy'
+_ TestFlashInferDistributionMatch.test_distribution_matches_theoretical[None-0.7] _
+tests/v1/sample/test_topk_topp_sampler.py:1430: in test_distribution_matches_theoretical
+    from scipy.stats import chisquare
+E   ModuleNotFoundError: No module named 'scipy'
+_ TestFlashInferDistributionMatch.test_distribution_matches_theoretical[None-0.99] _
+tests/v1/sample/test_topk_topp_sampler.py:1430: in test_distribution_matches_theoretical
+    from scipy.stats import chisquare
+E   ModuleNotFoundError: No module named 'scipy'
+_ TestFlashInferDistributionMatch.test_distribution_matches_theoretical[8-0.9] _
+tests/v1/sample/test_topk_topp_sampler.py:1430: in test_distribution_matches_theoretical
+    from scipy.stats import chisquare
+E   ModuleNotFoundError: No module named 'scipy'
+_ TestFlashInferDistributionMatch.test_distribution_matches_theoretical[4-0.5] _
+tests/v1/sample/test_topk_topp_sampler.py:1430: in test_distribution_matches_theoretical
+    from scipy.stats import chisquare
+E   ModuleNotFoundError: No module named 'scipy'
+=============================== warnings summary ===============================
+../usr/local/lib/python3.14/dist-packages/flashinfer/gemm/kernels/cute_dsl/low_latency_blockscaled_gemm.py:120
+  /usr/local/lib/python3.14/dist-packages/flashinfer/gemm/kernels/cute_dsl/low_latency_blockscaled_gemm.py:120: DeprecationWarning: cutlass.utils.smem_allocator.get_smem_capacity_in_bytes is deprecated; use cutlass.memory.get_smem_capacity_in_bytes instead. It will be removed in a future release.
+    _SMEM_CAPACITY_BYTES = cutlass.utils.get_smem_capacity_in_bytes("sm_100")
+
+../usr/local/lib/python3.14/dist-packages/flashinfer/gdn_kernels/blackwell/gated_delta_net_chunked.py:95
+../usr/local/lib/python3.14/dist-packages/flashinfer/gdn_kernels/blackwell/gated_delta_net_chunked.py:95
+  /usr/local/lib/python3.14/dist-packages/flashinfer/gdn_kernels/blackwell/gated_delta_net_chunked.py:95: DeprecationWarning: cutlass.utils.TensorMapUpdateMode is deprecated; use cutlass.tensor_utils.TensorMapUpdateMode instead. It will be removed in a future release.
+    from cutlass.utils import TensorMapManager, TensorMapUpdateMode
+
+../usr/local/lib/python3.14/dist-packages/flashinfer/gdn_kernels/delta_rule_dsl/collective_store_tma.py:6
+  /usr/local/lib/python3.14/dist-packages/flashinfer/gdn_kernels/delta_rule_dsl/collective_store_tma.py:6: DeprecationWarning: cutlass.utils.tensormap_manager.TensorMapUpdateMode is deprecated; use cutlass.tensor_utils.TensorMapUpdateMode instead. It will be removed in a future release.
+    from cutlass.utils.tensormap_manager import TensorMapManager, TensorMapUpdateMode
+
+../usr/local/lib/python3.14/dist-packages/flashinfer/gdn_kernels/delta_rule_dsl/delta_rule_sm120.py:9
+  /usr/local/lib/python3.14/dist-packages/flashinfer/gdn_kernels/delta_rule_dsl/delta_rule_sm120.py:9: DeprecationWarning: cutlass.utils.tensormap_manager.TensorMapUpdateMode is deprecated; use cutlass.tensor_utils.TensorMapUpdateMode instead. It will be removed in a future release.
+    from cutlass.utils.tensormap_manager import TensorMapManager, TensorMapUpdateMode
+
+../usr/local/lib/python3.14/dist-packages/flashinfer/gdn_kernels/blackwell/gated_delta_net_cp_prefill.py:55
+../usr/local/lib/python3.14/dist-packages/flashinfer/gdn_kernels/blackwell/gated_delta_net_cp_prefill.py:55
+  /usr/local/lib/python3.14/dist-packages/flashinfer/gdn_kernels/blackwell/gated_delta_net_cp_prefill.py:55: DeprecationWarning: cutlass.utils.TensorMapUpdateMode is deprecated; use cutlass.tensor_utils.TensorMapUpdateMode instead. It will be removed in a future release.
+    from cutlass.utils import TensorMapManager, TensorMapUpdateMode
+
+../usr/local/lib/python3.14/dist-packages/flashinfer/cute_dsl/availability.py:136
+  /usr/local/lib/python3.14/dist-packages/flashinfer/cute_dsl/availability.py:136: DeprecationWarning: Arch from arch.py is deprecated. Use Arch from enums.py instead.
+    from cutlass.base_dsl.arch import Arch
+
+tests/v1/sample/test_topk_topp_sampler.py::TestTritonTopkTopp::test_topk_only[1024-1]
+  /usr/local/lib/python3.14/dist-packages/_pytest/fixtures.py:1392: PytestRemovedIn10Warning: Class-scoped fixtures defined as instance methods are deprecated.
+  Instance attributes set in the 'platform_kernel_values' fixture will NOT be visible to test methods,
+  as each test gets a new instance while the fixture runs only once per class.
+  Use a @classmethod decorator below @pytest.fixture and set attributes on cls instead.
+  See https://docs.pytest.org/en/stable/deprecations.html#class-scoped-fixture-as-instance-method
+    fixturefunc = resolve_fixture_function(fixturedef, request)
+
+tests/v1/sample/test_topk_topp_sampler.py: 320 warnings
+  /usr/local/lib/python3.14/dist-packages/triton/compiler/code_generator.py:643: DeprecationWarning: AnnAssign.__init__ missing 1 required positional argument: 'simple'. This will become an error in Python 3.15.
+    init_node = ast.AnnAssign(target=st_target, value=default_value, annotation=annotation)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[8-None]
+FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[16-None]
+FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[None-0.5]
+FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[None-0.7]
+FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[None-0.99]
+FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[8-0.9]
+FAILED tests/v1/sample/test_topk_topp_sampler.py::TestFlashInferDistributionMatch::test_distribution_matches_theoretical[4-0.5]
+SKIPPED [18] tests/v1/sample/test_topk_topp_sampler.py:1591: CPU top-k/top-p C++ kernels require a non-x86 CPU build
+SKIPPED [18] tests/v1/sample/test_topk_topp_sampler.py:1607: CPU top-k/top-p C++ kernels require a non-x86 CPU build
+SKIPPED [18] tests/v1/sample/test_topk_topp_sampler.py:1621: CPU top-k/top-p C++ kernels require a non-x86 CPU build
+SKIPPED [1] tests/v1/sample/test_topk_topp_sampler.py:1642: CPU top-k/top-p C++ kernels require a non-x86 CPU build
+SKIPPED [1] tests/v1/sample/test_topk_topp_sampler.py:1651: CPU top-k/top-p C++ kernels require a non-x86 CPU build
+SKIPPED [1] tests/v1/sample/test_topk_topp_sampler.py:1670: CPU top-k/top-p C++ kernels require a non-x86 CPU build
+SKIPPED [1] tests/v1/sample/test_topk_topp_sampler.py:1690: CPU top-k/top-p C++ kernels require a non-x86 CPU build
+SKIPPED [3] tests/v1/sample/test_topk_topp_sampler.py:1705: CPU top-k/top-p C++ kernels require a non-x86 CPU build
+SKIPPED [3] tests/v1/sample/test_topk_topp_sampler.py:1730: CPU top-k/top-p C++ kernels require a non-x86 CPU build
+SKIPPED [3] tests/v1/sample/test_topk_topp_sampler.py:1758: CPU top-k/top-p C++ kernels require a non-x86 CPU build
+SKIPPED [1] tests/v1/sample/test_topk_topp_sampler.py:1786: CPU top-k/top-p C++ kernels require a non-x86 CPU build
+SKIPPED [1] tests/v1/sample/test_topk_topp_sampler.py:1813: CPU top-k/top-p C++ kernels require a non-x86 CPU build
+SKIPPED [15] tests/v1/sample/test_topk_topp_sampler.py:1850: CPU top-k/top-p C++ kernels require a non-x86 CPU build
+SKIPPED [3] tests/v1/sample/test_topk_topp_sampler.py:1888: CPU top-k/top-p C++ kernels require a non-x86 CPU build
+SKIPPED [1] tests/v1/sample/test_topk_topp_sampler.py:1915: CPU top-k/top-p C++ kernels require a non-x86 CPU build
+SKIPPED [12] tests/v1/sample/test_topk_topp_sampler.py:1943: CPU top-k/top-p C++ kernels require a non-x86 CPU build
+7 failed, 199 passed, 100 skipped, 329 warnings in 211.96s (0:03:31)

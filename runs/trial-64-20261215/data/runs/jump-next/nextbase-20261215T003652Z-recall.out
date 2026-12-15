@@ -1,0 +1,16 @@
+== nextbase-20261215T003652Z-recall: recall-your-own-reply gate v2, 6 conversations, turn 1 >= 3500 words; each turn-2 question asked twice on identical tokens (resume vs cold)
+  conv | reply tok | cached/seq_end    | tail re-pref | ttft res/cold | codes | resume ok+hall+miss | cold ok+hall+miss | same ans | summ ovl | FIRST/LAST res,cold
+     0 |      4298 |   3456/  4478 |         1022 |  0.31/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.45 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/0/0 | ovl cold-cold2 1.00
+     1 |      4309 |   3456/  4490 |         1034 |  0.29/ 0.62  |     6 | 6+0+0             | 6+0+0            | True     |     0.39 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/0/0 | ovl cold-cold2 1.00
+     2 |      4992 |   3456/  5173 |         1717 |  0.36/ 0.73  |     6 | 6+0+0             | 6+0+0            | True     |     0.82 | True ,True  | quotes exact res/cold/cold2: 1/1/1 0/1/1 | ovl cold-cold2 1.00
+     3 |      4176 |   3456/  4356 |          900 |  0.31/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.38 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl cold-cold2 1.00
+     4 |      4474 |   3456/  4660 |         1204 |  0.31/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.53 | True ,True  | quotes exact res/cold/cold2: 1/1/1 0/0/0 | ovl cold-cold2 1.00
+     5 |      4257 |   3456/  4438 |          982 |  0.31/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.69 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl cold-cold2 1.00
+
+SUMMARY nextbase-20261215T003652Z-recall: conversations 6; landed on a block boundary (re-prefilled < 1728 tok): 6
+  codes  resume ok/hall/miss (36, 0, 0) | cold (36, 0, 0) | codes in replies 36
+  identical answers resume==cold: codes 6/6, summary 0/6; summary word overlap mean 0.544
+  FIRST/LAST both correct: resume 6/6, cold 6/6
+  exact sentence quotation (resume / cold / cold2): 10 / 9 / 9 of 12
+  summary word overlap: resume-cold 0.544, cold-cold2 1.000, resume-cold2 0.544
+  ttft codes resume [0.31, 0.29, 0.36, 0.31, 0.31, 0.31] cold [0.57, 0.62, 0.73, 0.57, 0.57, 0.57]

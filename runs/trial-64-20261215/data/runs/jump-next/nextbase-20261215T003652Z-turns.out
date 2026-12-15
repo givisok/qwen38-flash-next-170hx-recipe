@@ -1,0 +1,8 @@
+== nextbase-20261215T003652Z-turns: first message ~40000 tokens, replies capped at 600
+turn 1: prompt=59248 cached=0 new=59248 (new user msg ~59248 tok) | reply=2 tok finish=stop | ttft=3.466s hdr=0.131s
+turn 2: prompt=60556 cached=59232 new=1324 (new user msg ~1355 tok) | reply=600 tok finish=length | ttft=0.459s hdr=0.162s
+turn 3: prompt=62777 cached=60544 new=2233 (new user msg ~1659 tok) | reply=542 tok finish=stop | ttft=0.562s hdr=0.170s
+turn 4: prompt=65130 cached=62768 new=2362 (new user msg ~1850 tok) | reply=494 tok finish=stop | ttft=0.546s hdr=0.172s
+turn 5: prompt=67211 cached=65120 new=2091 (new user msg ~1626 tok) | reply=562 tok finish=stop | ttft=0.553s hdr=0.172s
+turn 6: prompt=69363 cached=67392 new=1971 (new user msg ~1629 tok) | reply=522 tok finish=stop | ttft=0.554s hdr=0.160s
+wrote /root/qwen38fn/runs/mnbt-ab/nextbase-20261215T003652Z-turns-turns.json

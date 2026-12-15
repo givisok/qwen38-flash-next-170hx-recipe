@@ -1,0 +1,254 @@
+== clock 2026-12-15 10:00:47 MSK; health 200; the container: vllm-jump-test:f8d35134 started 2026-12-15T02:52:23.579693412Z restarts 0
+== baseline nextbase-20261215T003652Z; candidate trial-new-20261215T011715Z; the compare file: 302 lines; the trial log: present
+== the trial's marks:
+  trial 20261215T011715Z: deadline 300 min, boot timeout 1500s, keep_new=1 dry=0
+  2026-12-15T01:17:16Z PREFLIGHT ok
+  2026-12-15T01:17:16Z PHASE gates
+  2026-12-15T01:18:41Z GATES ok
+  2026-12-15T01:18:41Z PHASE baseline skipped (reusing nextbase-20261215T003652Z)
+  2026-12-15T01:18:41Z PHASE stop
+  2026-12-15T01:18:47Z PHASE gpu
+  2026-12-15T01:37:14Z GPU tests done: 5 logs with failures (of this phase)
+  2026-12-15T01:37:14Z PHASE new-boot
+  2026-12-15T01:45:31Z NEW healthy in 497 s
+  2026-12-15T01:45:32Z PHASE new-arm
+  2026-12-15T02:22:01Z NEW arm done
+  2026-12-15T02:22:01Z PHASE compare
+  2026-12-15T02:22:04Z KEPT candidate serving (KEEP_NEW=1); rollback = ./run-qwen38fn-jump.sh
+== 1 suites: the GPU logs newer than the baseline tag (the count line; NO COUNT LINE = hung or killed)
+  gpu-fork-qsa-ref-tiefix-off.log: 26 failed, 79 passed, 38 skipped, 104 warnings in 275.29s
+  gpu-stock-conv1d.log: 326 passed in 132.57s
+  gpu-stock-topk-topp.log: 7 failed, 199 passed, 100 skipped, 329 warnings in 211.96s
+  gpu-fork-hc-ops.log: 84 passed, 40 skipped, 21 warnings in 49.38s
+  gpu-fork-marlin-order.log: 54 passed, 30 warnings in 25.53s
+  gpu-stock-qsa-prepare.log: 15 failed, 5 passed, 66 warnings in 25.15s
+  gpu-fork-conv1d.log: 328 passed in 144.05s
+  gpu-fork-qsa-tiefix.log: 7 passed, 44 warnings in 8.38s
+  gpu-stock-hc-ops.log: 93 passed, 40 skipped, 18 warnings in 55.76s
+  gpu-fork-hc-small-m-sm80.log: 28 passed in 26.90s
+  gpu-fork-qsa-ref-tiefix-on.log: 26 failed, 79 passed, 38 skipped, 113 warnings in 291.81s
+  gpu-stock-qsa-ref.log: 26 failed, 79 passed, 38 skipped, 104 warnings in 272.17s
+  gpu-fork-worker-utils.log: 78 passed, 9 warnings in 29.67s
+  gpu-fork-ple.log: 156 passed, 3 skipped, 3 warnings in 102.24s
+  gpu-fork-pp-hop.log: 11 passed in 7.30s
+  gpu-fork-draft-head.log: 9 passed in 6.27s
+  gpu-fork-hc-small-m-sm80-trial64-20261215T011600Z.log: 28 passed in 26.09s
+  gpu-fork-hc-small-m-sm80-trial64-20261215T011418Z.log: 1 failed in 4.97s
+  gpu-fork-hc-small-m-sm80-trial64-20261215T011325Z.log: 28 passed in 25.66s
+  gpu-fork-hc-small-m-sm80-trial64-20261215T011002Z.log: 1 failed, 27 passed in 27.02s
+== 2 boot (the trial's log):
+    boot log: 1 x /GPU KV cache size|GPU KV cache/
+    boot log: 0 x /Traceback/
+    boot log: 0 x /ERROR/
+    boot log: (EngineCore pid=272) INFO 12-15 01:45:18 [kv_cache_utils.py:1200] GPU KV cache size: 8,515,558 tokens, Maximum concurrency for 1,048,576 tokens per request: 8.12x
+== 3 and 6: the compare file: ab_compare
+  #### ab_compare: nextbase-20261215T003652Z -> trial-new-20261215T011715Z
+  base = nextbase-20261215T003652Z (yml max-num-batched-tokens=8192, 2026-12-15T00:37:29Z, wall 292s)   test = trial-new-20261215T011715Z (yml max-num-batched-tokens=8192, 2026-12-15T01:46:38Z, wall 352s)
+  prefix prompt tokens (/tokenize): base=74636 test=74636
+  
+  == LADDER: grown-tail TTFT on one cached prefix (medians over measured reps) ==
+   tail~ |  new tok | TTFT base   test     |  min base   test   | d(med)   | tok/s base  test | reps
+       0 |    1/1    |   0.236   0.442    |   0.233   0.436 |  +87.6% |  | 5/5 (resend)
+     250 |  652/652  |   0.431   0.844    |   0.412   0.807 |  +95.9% |     1513      772 | 5/5 (grown)
+    1728 | 2427/2427 |   0.593   0.980    |   0.569   0.828 |  +65.3% |     4094     2476 | 4/4 (grown)
+    3456 | 4435/4435 |   0.761   1.049    |   0.752   1.044 |  +37.9% |     5827     4226 | 5/5 (grown)
+    5184 | 6539/6539 |   1.106   1.294    |   1.060   1.255 |  +17.0% |     5913     5054 | 5/5 (grown)
+    6912 | 8736/8736 |   1.233   1.493    |   1.212   1.460 |  +21.1% |     7086     5853 | 5/5 (grown)
+    8192 | 10276/10276 |   1.353   1.578    |   1.333   1.540 |  +16.6% |     7595     6513 | 5/5 (grown)
+   10368 | 13021/13021 |   1.426   1.678    |   1.374   1.627 |  +17.7% |     9131     7761 | 5/5 (grown)
+   13824 | 17014/17014 |   1.696   1.968    |   1.678   1.930 |  +16.0% |    10033     8646 | 5/5 (grown)
+   20736 | 25612/25612 |   2.066   2.383    |   2.035   2.331 |  +15.3% |    12398    10748 | 5/5 (grown)
+    fit base: ttft = 0.539s + 0.065 ms/token  (rms 116 ms, n=44)
+    fit test: ttft = 0.851s + 0.063 ms/token  (rms 70 ms, n=44)
+  
+  == CONC: parallel agent turns (N requests, ~4k tail each) ==
+   N | all-served (max TTFT) med: base   test  | agg tok/s med: base  test | per-request TTFT base / test (all reps)
+   4 | 2.324 3.279 ( +41.1%) |   9781   6959 ( -28.8%) | ['0.87', '0.87', '0.88', '0.91', '0.93', '1.50', '1.50', '1.54', '1.75', '1.76', '1.93', '1.93', '1.96', '2.06', '2.09', '2.26', '2.29', '2.32', '2.39', '2.49'] / ['
+   8 | 3.765 5.447 ( +44.7%) |  12248   8415 ( -31.3%) | ['0.88', '0.88', '0.89', '0.91', '1.03', '1.41', '1.42', '1.47', '1.52', '1.87', '1.90', '1.96', '1.96', '2.29', '2.31', '2.35', '2.41', '2.41', '2.62', '2.62', '2.6
+  
+  == COLD prefill (fresh prompt; tok/s = new tokens / TTFT) ==
+    size | TTFT base | TTFT test | tok/s base (each) | tok/s test (each) | d(median)
+     8000 | ['1.26', '1.28', '1.25'] | ['1.34', '1.34', '1.35'] | ['10870', '10701', '10887'] | ['10187', '10205', '10113'] |   -6.3%
+    32000 | ['3.29', '3.32', '3.29'] | ['3.46', '3.47', '3.47'] | ['16813', '16680', '16813'] | ['16003', '15963', '15922'] |   -5.1%
+   120000 | ['10.98', '11.11', '11.05'] | ['11.83', '12.03', '11.81'] | ['19005', '18790', '18893'] | ['17638', '17354', '17664'] |   -6.6%
+   256000 | ['24.19'] | ['25.82'] | ['18414'] | ['17248'] |   -6.3%
+  
+  == CONTENTION: decode A + late cold prefill B ==
+    a_completion_tokens        base=500  test=500
+    a_total                    base=22.749189138412476  test=40.97484278678894
+    a_events_during_b_prefill  base=114  test=109
+    a_max_gap                  base=0.2662696838378906  test=0.5933866500854492
+    a_stalls_over_1s           base=[]  test=[]
+    b_new_tokens               base=200415  test=200415
+    b_ttft                     base=20.538705110549927  test=37.07925200462341
+  
+  == LOGPROB gate: teacher-forced prompt logprobs, same text in both arms ==
+    ~24000: positions=29040 | mean logprob(actual) -2.5668 -> -2.5668 | |dlogprob| mean=0.00000 p50=0.00000 p99=0.0000 max=0.0000 | >0.1: 0  >1.0: 0 | top-1 flips=0
+    ~6000: positions=7469 | mean logprob(actual) -2.9225 -> -2.9226 | |dlogprob| mean=0.00009 p50=0.00000 p99=0.0000 max=0.1376 | >0.1: 2  >1.0: 0 | top-1 flips=2
+  
+== recall (the table of both arms)
+  #### recall (baseline, then candidate)
+  -- /root/qwen38fn/runs/jump-next/nextbase-20261215T003652Z-recall.out
+  == nextbase-20261215T003652Z-recall: recall-your-own-reply gate v2, 6 conversations, turn 1 >= 3500 words; each turn-2 question asked twice on identical tokens (resume vs cold)
+    conv | reply tok | cached/seq_end    | tail re-pref | ttft res/cold | codes | resume ok+hall+miss | cold ok+hall+miss | same ans | summ ovl | FIRST/LAST res,cold
+       0 |      4298 |   3456/  4478 |         1022 |  0.31/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.45 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/0/0 | ovl col
+       1 |      4309 |   3456/  4490 |         1034 |  0.29/ 0.62  |     6 | 6+0+0             | 6+0+0            | True     |     0.39 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/0/0 | ovl col
+       2 |      4992 |   3456/  5173 |         1717 |  0.36/ 0.73  |     6 | 6+0+0             | 6+0+0            | True     |     0.82 | True ,True  | quotes exact res/cold/cold2: 1/1/1 0/1/1 | ovl col
+       3 |      4176 |   3456/  4356 |          900 |  0.31/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.38 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+       4 |      4474 |   3456/  4660 |         1204 |  0.31/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.53 | True ,True  | quotes exact res/cold/cold2: 1/1/1 0/0/0 | ovl col
+       5 |      4257 |   3456/  4438 |          982 |  0.31/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.69 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+  
+  SUMMARY nextbase-20261215T003652Z-recall: conversations 6; landed on a block boundary (re-prefilled < 1728 tok): 6
+    codes  resume ok/hall/miss (36, 0, 0) | cold (36, 0, 0) | codes in replies 36
+    identical answers resume==cold: codes 6/6, summary 0/6; summary word overlap mean 0.544
+    FIRST/LAST both correct: resume 6/6, cold 6/6
+    exact sentence quotation (resume / cold / cold2): 10 / 9 / 9 of 12
+    summary word overlap: resume-cold 0.544, cold-cold2 1.000, resume-cold2 0.544
+    ttft codes resume [0.31, 0.29, 0.36, 0.31, 0.31, 0.31] cold [0.57, 0.62, 0.73, 0.57, 0.57, 0.57]
+  -- /root/qwen38fn/runs/jump-next/trial-new-20261215T011715Z-recall.out
+  == trial-new-20261215T011715Z-recall: recall-your-own-reply gate v2, 6 conversations, turn 1 >= 3500 words; each turn-2 question asked twice on identical tokens (resume vs cold)
+    conv | reply tok | cached/seq_end    | tail re-pref | ttft res/cold | codes | resume ok+hall+miss | cold ok+hall+miss | same ans | summ ovl | FIRST/LAST res,cold
+       0 |      4718 |   3456/  4898 |         1442 |  0.62/ 0.70  |     6 | 6+0+0             | 6+0+0            | False    |     0.32 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+       1 |      5763 |   5184/  5944 |          760 |  0.57/ 0.82  |     6 | 6+0+0             | 6+0+0            | True     |     0.46 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+       2 |      4514 |   3456/  4695 |         1239 |  0.32/ 0.57  |     6 | 6+0+0             | 6+0+0            | True     |     0.68 | True ,True  | quotes exact res/cold/cold2: 1/1/1 1/1/1 | ovl col
+       3 |      4729 |   3456/  4909 |         1453 |  0.33/ 0.60  |     6 | 6+0+0             | 6+0+0            | True     |     0.38 | True ,False | quotes exact res/cold/cold2: 1/1/1 0/1/1 | ovl col
+       4 |      5523 |   5184/  5709 |          525 |  0.30/ 0.77  |     6 | 6+0+0             | 6+0+0            | True     |     0.71 | True ,True  | quotes exact res/cold/cold2: 1/1/1 | ovl cold-cold
+       5 |      3935 |   3456/  4116 |          660 |  0.29/ 0.58  |     6 | 6+0+0             | 6+0+0            | True     |     0.41 | False,True  | quotes exact res/cold/cold2: 1/1/1 1/0/0 | ovl col
+  
+  SUMMARY trial-new-20261215T011715Z-recall: conversations 6; landed on a block boundary (re-prefilled < 1728 tok): 6
+    codes  resume ok/hall/miss (36, 0, 0) | cold (36, 0, 0) | codes in replies 36
+    identical answers resume==cold: codes 5/6, summary 0/6; summary word overlap mean 0.496
+    FIRST/LAST both correct: resume 5/6, cold 5/6
+    exact sentence quotation (resume / cold / cold2): 10 / 10 / 10 of 11
+    summary word overlap: resume-cold 0.496, cold-cold2 1.000, resume-cold2 0.496
+    ttft codes resume [0.62, 0.57, 0.32, 0.33, 0.3, 0.29] cold [0.7, 0.82, 0.57, 0.6, 0.77, 0.58]
+  
+== sd8
+  #### sd8 (baseline, then candidate)
+  -- /root/qwen38fn/runs/jump-next/nextbase-20261215T003652Z-sd8.out
+  == code ==
+    N=8: per-req median 158.5 tok/s | aggregate 956.8 tok/s | TTFT 256 ms | passes 3/3
+  == prose ==
+    N=8: per-req median 109.0 tok/s | aggregate 834.3 tok/s | TTFT 246 ms | passes 3/3
+  == structured ==
+    N=8: per-req median 180.8 tok/s | aggregate 1376.0 tok/s | TTFT 248 ms | passes 3/3
+  -- /root/qwen38fn/runs/jump-next/trial-new-20261215T011715Z-sd8.out
+  == code ==
+    N=8: per-req median 156.2 tok/s | aggregate 948.0 tok/s | TTFT 317 ms | passes 3/3
+  == prose ==
+    N=8: per-req median 115.2 tok/s | aggregate 860.3 tok/s | TTFT 255 ms | passes 3/3
+  == structured ==
+    N=8: per-req median 220.0 tok/s | aggregate 1640.1 tok/s | TTFT 256 ms | passes 3/3
+  
+== production's step time against N after the window (post44.log, its last line)
+  2026-12-15T03:11:30Z post done: health 200; steps failed or not run: 1; == ms a step against before
+  lane         N                   after
+  code          1       +0.0 ( +0.0 %)
+  code          2       -0.9 ( -4.3 %)
+  code          3       +0.0 ( +0.0 %)
+  code          4       -8.3 (-23.4 %)
+  code          6       -1.9 ( -5.5 %)
+  code          8       -1.0 ( -2.7 %)
+  prose         1       +0.1 ( +0.6 %)
+  prose         6       -0.5 ( -1.6 %)
+  prose         8       +0.5 ( +1.7 %)
+  structured    1       +0.0 ( +0.0 %)
+  structured    6       -1.1 ( -3.7 %)
+  structured    8       -4.7 (-16.3 %)
+  
+== 4 likelihood: the candidate against the baseline arm; sha256 first 16; the runs' summaries
+  ru: IDENTICAL  44bbc745c0863e02 -> 44bbc745c0863e02
+  prose: DIFFERS  57f2b298cc01bfd1 -> 524cb3f8eaa72146
+     68093 positions; band 50000
+                  band  mean old  mean new   mean d  |d| mean  |d| p50  |d| p99 top-1 flips top-1 old/new
+     @      0-50000      -2.1485   -2.1485   0.0000    0.0000   0.0000    0.000       0.0%  56.1%/ 56.1%
+     @  50000-68093      -1.7176   -1.7177  -0.0000    0.0000   0.0000    0.000       0.0%  62.4%/ 62.4%
+  code run 1: IDENTICAL  f1c0afb57f3dd006 -> f1c0afb57f3dd006
+  code run 2: IDENTICAL  f1c0afb57f3dd006 -> f1c0afb57f3dd006
+  the candidate's two code runs against each other: IDENTICAL
+== 5 hermes: the candidate (the kept window), then production (the post pass)
+-- /root/qwen38fn/runs/nd/trial-44d1-20261214/trial44/probes/prod-hermes.out
+   ## 02:22:21 stack: vllm-jump-test:44d15cc4 started 2026-12-15T01:37:14
+      72 x parsed: get_weather city='Rome' unit='fahrenheit' ncalls=1 content_len=0
+      42 x parsed: get_weather city='Paris' unit='celsius' ncalls=1 content_len=0
+       3 x NO CALL: finish=stop content_len=0 content=''
+       2 x parsed: get_weather city='Rome' unit='celsius' ncalls=1 content_len=0
+       1 x parsed: get_weather city='Paris' unit='fahrenheit' ncalls=1 content_len=0
+   ## done 02:23:53
+-- /root/qwen38fn/runs/nd/trial-44d1-20261214/trial44/probes/prod-hermes-raw.out
+   ## 02:25:24 stack: vllm-jump-test:44d15cc4 started 2026-12-15T01:37:14
+      115 x valid JSON body: name='get_weather' args={"city": "Paris", "unit": "celsius"} finish=stop
+       41 x valid JSON body: name='get_weather' args={"city": "Rome", "unit": "fahrenheit"} finish=stop
+       39 x valid JSON body: name=None args=null finish=stop
+   ## done 02:25:42
+-- /root/qwen38fn/runs/nd/trial-44d1-20261214/prod-hermes.out
+   ## 02:57:14 stack: vllm-jump-test:f8d35134 started 2026-12-15T02:52:23
+      83 x parsed: get_weather city='Paris' unit='celsius' ncalls=1 content_len=0
+      37 x parsed: get_weather city='Rome' unit='fahrenheit' ncalls=1 content_len=0
+   ## done 02:58:14
+-- /root/qwen38fn/runs/nd/trial-44d1-20261214/prod-hermes-raw.out
+   ## 02:59:45 stack: vllm-jump-test:f8d35134 started 2026-12-15T02:52:23
+      128 x valid JSON body: name='get_weather' args={"city": "Paris", "unit": "celsius"} finish=stop
+       37 x valid JSON body: name='get_weather' args={"city": "Rome", "unit": "fahrenheit"} finish=stop
+       21 x valid JSON body: name=None args=null finish=stop
+        4 x valid JSON body: name='get_weather' args={"city": "Rome", "unit": "celsius"} finish=stop
+        1 x valid JSON body: name='get_weather' args={"city": "Paris", "unit": "fahrenheit"} finish=stop
+   ## done 03:00:04
+== 7 greedy: bi_probe on the candidate, then on production
+-- /root/qwen38fn/runs/nd/trial-44d1-20261214/trial44/bi-probe.out
+      control, alone: identical=True | 32/32 tokens cached of the prompt
+      decoders: request 1 identical=False | the text differs from char 638 of 1236 / 1283 bytes; logprobs differ in 154 of 300, first at token 146; the control's margin there 0.8750; 146 tokens differ | 
+      decoders: request 2 identical=False | the text differs from char 527 of 1236 / 1177 bytes; logprobs differ in 292 of 300, first at token 0; the control's margin there 8.7500; 163 tokens differ | in
+      decoders: request 3 identical=False | the text differs from char 527 of 1236 / 1181 bytes; logprobs differ in 181 of 300, first at token 115; the control's margin there 0.7500; 163 tokens differ | 
+      decoders: 0 of 3 identical (3 beside, 0 not beside, 0 not read) in 24 s
+      prefill: request 1 identical=False | the text differs from char 527 of 1236 / 1177 bytes; logprobs differ in 199 of 300, first at token 96; the control's margin there 1.1250; 163 tokens differ | in
+      prefill: request 2 identical=False | the text differs from char 121 of 1236 / 1185 bytes; logprobs differ in 300 of 300, first at token 0; the control's margin there 8.7500; 268 tokens differ | in 
+      prefill: request 3 identical=False | the text differs from char 527 of 1236 / 1333 bytes; logprobs differ in 293 of 300, first at token 0; the control's margin there 8.7500; 162 tokens differ | in 
+      prefill: 0 of 3 identical (3 beside, 0 not beside, 0 not read) in 89 s
+      both: request 1 identical=False | the text differs from char 724 of 1236 / 1285 bytes; logprobs differ in 296 of 300, first at token 0; the control's margin there 8.7500; 126 tokens differ | in fli
+      both: request 2 identical=False | the text differs from char 527 of 1236 / 1177 bytes; logprobs differ in 293 of 300, first at token 0; the control's margin there 8.7500; 163 tokens differ | in fli
+      both: request 3 identical=False | the text differs from char 121 of 1236 / 1141 bytes; logprobs differ in 298 of 300, first at token 0; the control's margin there 8.7500; 272 tokens differ | in fli
+      both: 0 of 3 identical (3 beside, 0 not beside, 0 not read) in 114 s
+      control, alone, after: identical=True
+      control, cold and whole: identical=True | 110533 positions the same | 110534 tokens, cached 0/0, 9.0 and 9.0 s
+      control of the hit, two cold generations: identical=True | 300 logprobs compared | cached 0/0
+      hit, the first part cached: identical=False | 55248 of 110534 tokens cached; the text differs from char 921 of 1042 / 1055 bytes; logprobs differ in 293 of 300, first at token 0; the control's marg
+   BI-PROBE cand-44d1: NOT INVARIANT | decode: py: decoders 0/3, prefill 0/3, both 0/3 | split: shared no, hit no | 311 s
+-- /root/qwen38fn/runs/nd/trial-44d1-20261214/bi-after.out
+      control, alone: identical=True | 32/32 tokens cached of the prompt
+      decoders: request 1 identical=False | the text differs from char 527 of 1288 / 1177 bytes; logprobs differ in 294 of 300, first at token 0; the control's margin there 8.7500; 161 tokens differ | in
+      decoders: request 2 identical=False | the text differs from char 527 of 1288 / 1160 bytes; logprobs differ in 295 of 300, first at token 0; the control's margin there 8.7500; 160 tokens differ | in
+      decoders: request 3 identical=False | the text differs from char 527 of 1288 / 1180 bytes; logprobs differ in 290 of 300, first at token 0; the control's margin there 8.7500; 162 tokens differ | in
+      decoders: 0 of 3 identical (3 beside, 0 not beside, 0 not read) in 24 s
+      prefill: request 1 identical=False | the text is the same; logprobs differ in 140 of 300, first at token 151; the control's margin there 4.6250 | in flight streams 0, prefills 1 -> streams 0, prefi
+      prefill: request 2 identical=False | the text differs from char 527 of 1288 / 1184 bytes; logprobs differ in 294 of 300, first at token 0; the control's margin there 8.7500; 161 tokens differ | in 
+      prefill: request 3 identical=False | the text differs from char 724 of 1288 / 1207 bytes; logprobs differ in 293 of 300, first at token 0; the control's margin there 8.7500; 126 tokens differ | in 
+      prefill: 0 of 3 identical (3 beside, 0 not beside, 0 not read) in 87 s
+      both: request 1 identical=False | the text differs from char 724 of 1288 / 1236 bytes; logprobs differ in 293 of 300, first at token 0; the control's margin there 8.7500; 126 tokens differ | in fli
+      both: request 2 identical=False | the text differs from char 527 of 1288 / 1177 bytes; logprobs differ in 293 of 300, first at token 0; the control's margin there 8.7500; 161 tokens differ | in fli
+      both: request 3 identical=False | the text differs from char 527 of 1288 / 1147 bytes; logprobs differ in 290 of 300, first at token 0; the control's margin there 8.7500; 160 tokens differ | in fli
+      both: 0 of 0 identical (0 beside, 3 not beside, 0 not read) in 97 s
+      control, alone, after: identical=True
+      control, cold and whole: identical=True | 110533 positions the same | 110534 tokens, cached 0/0, 9.2 and 9.3 s
+      control of the hit, two cold generations: identical=True | 300 logprobs compared | cached 0/0
+      hit, the first part cached: identical=False | 55248 of 110534 tokens cached; the text differs from char 217 of 941 / 867 bytes; logprobs differ in 298 of 300, first at token 0; the control's margin
+   BI-PROBE prod-after-44d1: NO READING | decode: py: decoders 0/3, prefill 0/3, both no reading | split: shared no, hit no | 294 s
+== the kept window: the draws, the probes (the lines after the last start of a run)
+  2026-12-15T02:22:05Z the trial: KEPT candidate serving (KEEP_NEW=1); rollback = ./run-qwen38fn-jump.sh
+  2026-12-15T02:22:22Z draw K=4 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=19 ttft=1.11 s prefill=17 tok/s error=None;  decoders B_storm: 14.1 30.2 32.2 27.5  mean 26.0 tok/s;  ctl window 10.02 s:
+  2026-12-15T02:22:49Z draw K=6 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=139242 ttft=11.12 s prefill=12516 tok/s error=None;  decoders B_storm: 10.2 12.0 11.0 13.4 0.0 10.6  mean 9.5 tok/s;  ctl
+  2026-12-15T02:23:18Z draw K=8 rc=0 :: decoders started in 0.40 s; not streaming yet: [];storm: prompt_tokens=139242 ttft=13.83 s prefill=10070 tok/s error=None;  decoders B_storm: 16.1 15.7 17.7 23.9 19.8 19.1 15.1 23.4  mean 18.8
+  2026-12-15T02:22:21Z probe retention rc=0 in 7 s -> prod-retention.out
+  2026-12-15T02:23:53Z probe hermes rc=0 in 92 s -> prod-hermes.out
+  2026-12-15T02:25:24Z probe interleave rc=0 in 91 s -> prod-interleave.out
+  2026-12-15T02:25:42Z probe hermes-raw rc=0 in 18 s -> prod-hermes-raw.out
+  2026-12-15T02:30:54Z bi_probe rc=0 in 312 s :: == wrote /root/qwen38fn/runs/nd/trial-44d1-20261214/trial44/bi/cand-44d1.json
+  2026-12-15T02:30:54Z probes done: health 200
+== the guard, the post pass, the backstop
+  2026-12-15T02:22:18Z the trial: KEPT candidate serving (KEEP_NEW=1); rollback = ./run-qwen38fn-jump.sh
+  2026-12-15T02:52:21Z the window of 1800 s is over: restoring through switch-to.sh
+  2026-12-15T02:56:43Z the switch ended rc=0
+  2026-12-15T03:11:30Z post done: health 200; steps failed or not run: 1; == ms a step against before|lane         N                   after|code          1       +0.0 ( +0.0 %)|code          2       -0
+  2026-12-15T03:11:30Z POSTWAIT DONE: post44.sh rc=1; health 200
+  2026-12-15T01:17:35Z armed: the deadline 2026-12-15 08:00:00 MSK; production serves now: yes
+  2026-12-15T05:00:17Z the deadline: production serves (health 200, the image vllm-jump-test:f8d35134): nothing to do

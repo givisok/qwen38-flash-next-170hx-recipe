@@ -1,0 +1,70 @@
+2026-12-14T17:36:01Z after: the stack that serves
+2026-12-14T17:36:01Z   image/start: vllm-jump-test:f8d35134 started 2026-12-14T17:29:07.543959615Z restarts 0 policy unless-stopped
+2026-12-14T17:36:01Z   the yml mounted: jump-1m-fp8-ssmbf16-mtp4-ngram.yml sha16 11f6a319fd5d738a
+2026-12-14T17:36:01Z   health 200
+2026-12-14T17:36:01Z   boot log: Traceback 0, ERROR 0; GPU KV cache size: 8,518,855 tokens, Maximum concurrency for 1,048,576 tokens per request: 8.12x
+2026-12-14T17:36:02Z   PLE: table resident 47.68/47.68 GiB (100.0%)
+2026-12-14T17:36:02Z   containers: qwen-intel 
+2026-12-14T17:36:02Z the teacher-forced logprobs of this boot (posttrial-20261214T173601Z-lp)
+2026-12-14T17:38:13Z deep-logprob rc=0 in 131 s
+2026-12-14T17:38:14Z   baseline -> this boot, code1 (code): 673266 positions; band 50000;
+2026-12-14T17:38:15Z   baseline -> this boot, code2 (code): 673266 positions; band 50000;
+2026-12-14T17:38:15Z   baseline -> this boot, prose (prose): 68093 positions; band 50000;
+2026-12-14T17:38:15Z   baseline -> this boot, ru (ru): 16307 positions; band 50000;
+2026-12-14T17:38:15Z after done
+2026-12-14T23:12:34Z after: the stack that serves
+2026-12-14T23:12:34Z   image/start: vllm-jump-test:f8d35134 started 2026-12-14T23:05:51.73467824Z restarts 0 policy unless-stopped
+2026-12-14T23:12:35Z   the yml mounted: jump-1m-fp8-ssmbf16-mtp4-ngram.yml sha16 11f6a319fd5d738a
+2026-12-14T23:12:35Z   health 200
+2026-12-14T23:12:35Z   boot log: Traceback 1, ERROR 0; GPU KV cache size: 8,518,855 tokens, Maximum concurrency for 1,048,576 tokens per request: 8.12x
+2026-12-14T23:12:35Z   PLE: table resident 47.68/47.68 GiB (100.0%)
+2026-12-14T23:12:35Z   containers: qwen-intel 
+2026-12-14T23:12:35Z the teacher-forced logprobs of this boot (posttrial-20261214T231234Z-lp)
+2026-12-14T23:14:47Z deep-logprob rc=0 in 132 s
+2026-12-14T23:14:48Z   baseline -> this boot, code1 (code): 673266 positions; band 50000;
+2026-12-14T23:14:49Z   baseline -> this boot, code2 (code): 673266 positions; band 50000;
+2026-12-14T23:14:49Z   baseline -> this boot, prose (prose): 68093 positions; band 50000;
+2026-12-14T23:14:49Z   baseline -> this boot, ru (ru): 16307 positions; band 50000;
+2026-12-14T23:14:49Z after done
+2026-12-14T23:42:43Z after: the stack that serves
+2026-12-14T23:42:43Z   image/start: vllm-jump-test:f8d35134 started 2026-12-14T23:36:04.445811775Z restarts 0 policy unless-stopped
+2026-12-14T23:42:43Z   the yml mounted: jump-1m-fp8-ssmbf16-mtp4-ngram.yml sha16 11f6a319fd5d738a
+2026-12-14T23:42:43Z   health 200
+2026-12-14T23:42:43Z   boot log: Traceback 0, ERROR 0; GPU KV cache size: 8,518,855 tokens, Maximum concurrency for 1,048,576 tokens per request: 8.12x
+2026-12-14T23:42:44Z   PLE: table resident 47.68/47.68 GiB (100.0%)
+2026-12-14T23:42:44Z   containers: qwen-intel 
+2026-12-14T23:42:44Z the teacher-forced logprobs of this boot (posttrial-20261214T234243Z-lp)
+2026-12-14T23:44:55Z deep-logprob rc=0 in 131 s
+2026-12-14T23:44:56Z   baseline -> this boot, code1 (code): 673266 positions; band 50000;
+2026-12-14T23:44:57Z   baseline -> this boot, code2 (code): 673266 positions; band 50000;
+2026-12-14T23:44:57Z   baseline -> this boot, prose (prose): 68093 positions; band 50000;
+2026-12-14T23:44:57Z   baseline -> this boot, ru (ru): 16307 positions; band 50000;
+2026-12-14T23:44:57Z after done
+2026-12-15T00:08:09Z after: the stack that serves
+2026-12-15T00:08:09Z   image/start: vllm-jump-test:f8d35134 started 2026-12-15T00:01:28.697554088Z restarts 0 policy unless-stopped
+2026-12-15T00:08:09Z   the yml mounted: jump-1m-fp8-ssmbf16-mtp4-ngram.yml sha16 11f6a319fd5d738a
+2026-12-15T00:08:09Z   health 200
+2026-12-15T00:08:09Z   boot log: Traceback 0, ERROR 0; GPU KV cache size: 8,518,855 tokens, Maximum concurrency for 1,048,576 tokens per request: 8.12x
+2026-12-15T00:08:10Z   PLE: table resident 47.68/47.68 GiB (100.0%)
+2026-12-15T00:08:10Z   containers: qwen-intel 
+2026-12-15T00:08:10Z the teacher-forced logprobs of this boot (posttrial-20261215T000809Z-lp)
+2026-12-15T00:10:21Z deep-logprob rc=0 in 131 s
+2026-12-15T00:10:22Z   baseline -> this boot, code1 (code): 673266 positions; band 50000;
+2026-12-15T00:10:23Z   baseline -> this boot, code2 (code): 673266 positions; band 50000;
+2026-12-15T00:10:23Z   baseline -> this boot, prose (prose): 68093 positions; band 50000;
+2026-12-15T00:10:23Z   baseline -> this boot, ru (ru): 16307 positions; band 50000;
+2026-12-15T00:10:23Z after done
+2026-12-15T03:00:04Z after: the stack that serves
+2026-12-15T03:00:04Z   image/start: vllm-jump-test:f8d35134 started 2026-12-15T02:52:23.579693412Z restarts 0 policy unless-stopped
+2026-12-15T03:00:04Z   the yml mounted: jump-1m-fp8-ssmbf16-mtp4-ngram.yml sha16 11f6a319fd5d738a
+2026-12-15T03:00:04Z   health 200
+2026-12-15T03:00:04Z   boot log: Traceback 0, ERROR 0; GPU KV cache size: 8,518,855 tokens, Maximum concurrency for 1,048,576 tokens per request: 8.12x
+2026-12-15T03:00:05Z   PLE: table resident 47.68/47.68 GiB (100.0%)
+2026-12-15T03:00:05Z   containers: qwen-intel 
+2026-12-15T03:00:05Z the teacher-forced logprobs of this boot (posttrial-20261215T030004Z-lp)
+2026-12-15T03:02:18Z deep-logprob rc=0 in 133 s
+2026-12-15T03:02:19Z   baseline -> this boot, code1 (code): 673266 positions; band 50000;
+2026-12-15T03:02:20Z   baseline -> this boot, code2 (code): 673266 positions; band 50000;
+2026-12-15T03:02:20Z   baseline -> this boot, prose (prose): 68093 positions; band 50000;
+2026-12-15T03:02:20Z   baseline -> this boot, ru (ru): 16307 positions; band 50000;
+2026-12-15T03:02:20Z after done
