@@ -271,16 +271,21 @@ Lessons
   restore.** The lines that name its backends die with its container; a
   window without them cannot say which kernels it ran.
 
-State (12:40 MSK)
-.................
+State (12:36 MSK, the rig's clock)
+.................................
 - **Production: up, on f8d35134 + fork a2184930ac since 11:40:56**, health
-  200, one container, PLE 100 %, no driver, no watcher, A100 250.00 W, 9 GiB
-  free at 12:03. **Post pass of 11:45:19-11:59:52: 0 steps failed or not
-  run**; the step time within -17.4 % to +1.5 % of the pass before the
-  window.
+  200, one container (`qwen-intel`), no driver and no watcher, ple-lock and
+  ple-autowarm active, PLE 100 %, 11 GiB free, 885G of disk, the nat chain
+  DOCKER present, A100 250.00 W; the newest switch status is the night's
+  restore (02:56:43Z, SWITCHED in 261 s). **Post pass of 11:45:19-11:59:52: 0
+  steps failed or not run**; the step time within -17.4 % to +1.5 % of the
+  pass before the window.
 - The window is over; the kit stays for the next one (`w62.sh check` will
   ask for a new post pass and new gates first: the marks belong to the boot
-  that served before it).
+  that served before it). On the rig the guard's mark `guard62.on` and the
+  ready mark `w62/w62-ready` remain, as every window leaves them: the guard
+  exits without removing its mark, and `w62.sh go` archives both before the
+  next window.
 - The candidate's tree (`/root/src/vllm-jump/trial-64`, 8315dd3703) and the
   image (`vllm-jump-test:44d15cc4`) stay on the rig for the kernel hunt.
 - In the repository: this record, the evidence (18 files), the reader and
