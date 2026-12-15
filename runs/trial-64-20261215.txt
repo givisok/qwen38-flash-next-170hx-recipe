@@ -315,7 +315,9 @@ State (05:55 MSK)
 
 - **The rig's host unreachable since about 04:57** - neither ping nor ARP
   from the workstation, the LAN gateway answering; ssh: "No route to host".
-  The cause is not readable from here.
+  The cause is not readable from here. A background watch pinged it from
+  06:04 to 08:55:04 MSK: no answer in four hours; a sweep of its /24 at 06:03
+  found no host with the rig's ssh host key. The box needs hands.
 - **Nothing serves.** Production was stopped at 04:18:42 for the trial's
   window; the candidate served 04:45:31 until the host went away; whether
   anything started again after that depends on what the host did.
