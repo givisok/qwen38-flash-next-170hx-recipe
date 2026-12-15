@@ -1,0 +1,387 @@
+The night of 2026-12-15: which upstream change carries the likelihood loss (offer 62)
+=====================================================================================================
+
+The word: «можешь делать дальше что надо т.е. можешь проверить что подойдет и
+использовать на максимум сервер т.к. ночью нет нагрузки» (2026-12-15, after
+00:00 MSK, to my question whether to raise the stopped LLM server).
+
+State at the start (02:03:16 MSK): the container `qwen-intel` exited (my stop of
+23:50:13 had hit a container the rebooted CT had auto-started 9 s earlier;
+Exited 137), health 000, the DOCKER nat chain present, no switch or kit script
+alive, the A100 at 250 W. Started again at 02:05:51 MSK; HTTP 200 at 02:09; the
+post pass on the new boot (post44.sh, the fixed one) 02:09:41-02:24:00: `post
+done: health 200; steps failed or not run: 0`.
+
+Read first, without a GPU (02:07-02:19 MSK)
+-------------------------------------------
+
+1. The fork's increment on the two bases. For each of the 58 files production's
+   jump/develop changes against f8d35134, the set of `+`/`-` lines of the patch
+   `f8d35134..a2184930ac` against the same of `44d15cc43d..5b7ad70648`
+   (whitespace-insensitive, counted as multisets): 53 files identical. The five
+   that differ: two test files; `nvidia/hyperconnection.py` - production's
+   increment has its own SM80 arm (the fused small-M kernel for 16 tokens or
+   fewer, the Triton up+gate-mix from 32), the candidate's has none of it
+   because upstream took both over in #72822 / #71906 (the small-M kernel now
+   below 32 tokens, by capability family); `nvidia/mtp.py` - how the quantized
+   draft head is filled from `VLLM_MTP_DRAFT_HEAD_PATH` (the draft only);
+   `renderers/hf.py` - a docstring. So the port lost nothing that touches the
+   target's numbers: the loss is upstream's.
+2. `git range-diff` of the two increments says nothing here: production's is 41
+   commits, the candidate's one squashed commit, nothing pairs.
+3. The compiled part between the bases (52 files of csrc): CPU (sve, neon),
+   ROCm, other models' kernels, `csrc/moe/moe_align_sum_kernels.cu` (21/24
+   lines: a51307ae9c, #72887, 2026-12-08 - the threads that fill
+   `sorted_token_ids` no longer return behind three `__syncthreads()`; the
+   counts and the order they compute are the same). Nothing of this stack's
+   CUDA kernels.
+4. Upstream's commits in `vllm/models/qwen4_exp` between the bases (23; the
+   ROCm and XPU ones aside): #73057 (CuTe-DSL skinny GEMM on SM80: no shape of
+   this model, closed 12-11), #72822 (the small-M kernel below 32 tokens),
+   #71906 (the Triton up+gate-mix from 32: in production too, bit-identical to
+   the unfused path), #72080 (a split-K Triton HC down+SiLU for decode batches
+   on SM8x), **#72079 (f279912524, merged 2026-12-05 21:40 MSK: "One tile per
+   stream and scalar injection in hc_combine_norm")**, #71846 (the
+   Transformers minimum; the `layer_types` bridge), #72846 (the draft's
+   temporary vocab). The QSA files differ in a rename, an NVFP4 path for
+   SM11x-12x and a dtype list: nothing on this path.
+5. **#72079 is the suspect.** `hc_combine_norm` is read at every size - a
+   prefill chunk of 8,192 tokens as much as a decode step. Before: `BLOCK_SIZE
+   = 512`, the stream's injection gathered over a padded range of HC and the
+   sum of squares as `tl.sum(tl.sum(out * out, axis=1), axis=0)` over tiles;
+   after: one tile per stream (`BLOCK_SIZE = next_power_of_2(hc_dim)`), the
+   injection as one scalar, the sum as `tl.sum(out * out)`; and `num_warps`
+   pinned to 4, while for N <= 128 (and without batch invariance) it was
+   `min(max(BLOCK_SIZE // 256, 4), 8 or 16)` - another reduction order in both
+   cases, at every position of every layer that has a hyperconnection. A
+   likelihood that moves by rounding at first and is amplified where the model
+   is uncertain (the bands with the largest loss) is what such a change would
+   print. It is a suspect until a boot says so.
+
+The tree of the first window (02:15 MSK): `git worktree add -b jump/w62-r1
+/root/src/vllm-jump/w62-r1 c06ee9e954` then `git revert --no-edit f279912524` -
+clean, 2 files (hc.py and its test), 22 insertions, 44 deletions: 98b875ffae.
+In it `hc_combine_norm` is again the tiles of 512 and the two-level sum.
+
+The kit (02:10-02:27 MSK): `runs/night-20261215/` - `w62.sh check|gates|go`
+(modelled on w49.sh, which ran live on 2026-12-11: the fixed guard in
+bin2/trial-guard.sh 4c1682a87b01f5ae, scripts/second-boot.sh in bin2
+c6ac8f24ef3e0839, the gates of base-trial.sh's phase 0; after the restore the
+whole post pass, post44.sh), `w62-go.sh` (the ready mark, then go, detached),
+`w62.env` (the tree, its commit, the base, the image, the probes). go needs the
+ready mark, the post pass done on the boot that serves (`w46/post44.log` not
+older than the container, its last line `post done: health 200; steps failed
+or not run: 0`) and the gates passed on the very yml and tree.
+`tests/w62-mock-test.sh`: 82 checks green in three runs; three broken copies
+of the wrapper (no dirty check, `gated` always true, `posted` always true)
+each get past the check they lost. Three defects of my own found by the test or
+by `bash -n` on the way: apostrophes inside three `${VAR:?...}` messages (bash
+counts them as quotes: the whole file after them was misparsed), a missed line
+continuation in the gates' `docker inspect | grep`, and the mock's own `run`
+helper that exported `bash` as a variable name.
+
+`w62.sh check` on the rig (02:27:39 MSK): the preconditions hold; PLE 47.68 of
+47.68 GiB (100.0 %); the config a1-rnull-idx.yml, sha16 c7b6ac968cb98213; the
+tree 98b875ffae on jump/w62-r1, parent c06ee9e954; the image 44d15cc4; the post
+pass on the boot that serves: done; second-boot.sh's DRY plan: "stop; the second
+boot with ...a1-rnull-idx.yml; 2 probes; restore. Nothing touched."
+
+The criteria of the first window (written 02:29 MSK, before any number of it)
+-----------------------------------------------------------------------------------
+
+The reading: the `.bin` files of the tag `w62-r1` (ru, prose, code1, code2)
+against the baseline arm's (production of 2026-12-14, `nextbase-20261214T153021Z`)
+and the 12-14 candidate's (`trial-new-20261214T160730Z`), byte for byte.
+
+- **(a) All four IDENTICAL to production's:** the reverted commit is THE
+  carrier. With `hc_combine_norm` in production's form the candidate computes
+  production's teacher-forced logprobs exactly; the likelihood loss that every
+  new base has shown since 2026-12-10 is that kernel's order of one reduction,
+  and nothing else between f8d35134 and 44d15cc43d moves these numbers.
+- **(b) All four IDENTICAL to the 12-14 candidate's:** the kernel's order is
+  not the carrier: the cause is elsewhere (the image, or Python not read here).
+- **(c) Different from both:** the kernel contributes but is not the only
+  carrier. Then the per-band table (corpusd.py) says how much of the loss it
+  explains; the rest is the next window's.
+- code1 and code2 of the same boot: IDENTICAL to each other, or the reading is
+  no reading (the run is not reproducible on this tree).
+- The window holds if the candidate comes up healthy, its log has no Traceback
+  and no ERROR beyond what production's boot prints, and production is back
+  (HTTP 200, PLE 100 %) with its post pass at 0 failed.
+- Speed is not read in this window. If (a) holds, the price of the old kernel
+  (it is a perf change upstream made for a reason) is measured in its own arm
+  before anything is proposed.
+- A switch of production to anything is not in the word. Nothing here changes
+  production's config, launcher or tree.
+
+The first window as it ran (02:29:55-02:39:44 MSK)
+--------------------------------------------------
+
+The gates on the very yml and tree (02:28:20-02:29:55): config rc=0, model
+rc=0. `go` at 02:30:05 (the ready mark by w62-go.sh, detached; 0 requests
+running); the guard on with a grace of 1800 s; the serving stack stopped at
+02:30:08; the boot from 02:30:13; `the candidate serves after 202 s` - boot log
+Traceback 0, ERROR 0, **GPU KV cache size 8,515,558 tokens** (the 12-14
+candidate's boot: 8,278,144; production: 8,518,855 - so the 2.8 % of the pool
+that I attributed to the new image on 12-14 went with this commit too, whatever
+its way); the probes 02:33:35-02:36:02 (147 s and 0 s); the restore from
+02:36:02; `serving stack back: HTTP 200` at 02:39:25; PLE 47.68 of 47.68 GiB
+(100.0 %) at 02:39:44; then the post pass on production. The server was down
+02:30:08-02:39:25 (9 min 17 s).
+
+The reading. The second probe named the new files wrong (`-lp-`, a name only
+the baseline arm's and the trial's tags carry) and printed NO-FILE eight times;
+the comparison was made by hand from the files' sha256:
+
+| corpus | the reverted tree, run 1 | run 2 (same boot) | production (12-14) | the 12-14 candidate |
+|---|---|---|---|---|
+| ru | 44bbc745c0863e02 | - | 44bbc745c0863e02 | differs |
+| prose | 524cb3f8eaa72146 | - | 57f2b298cc01bfd1 | differs |
+| code | 5d2ce0337cf98201 | **f1c0afb57f3dd006** | **f1c0afb57f3dd006** | 831be748aa7b81b2 |
+
+- **(a) holds for the loss.** `ru` is production's file byte for byte. `prose`
+  has production's means in both bands to the fourth decimal, no top-1 flip
+  (the files differ in the last bits of the last band: mean -1.7176 against
+  -1.7177). `code`, run 2, is production's file byte for byte - all 673,266
+  positions. Where the candidate read -0.0620 and -0.0721 nat/token in the
+  bands 50,000-150,000 and -0.0166 in prose's first band, the reverted tree
+  reads 0.0000. **Upstream's #72079 - the order of one reduction in
+  hc_combine_norm - is the carrier of the likelihood loss.** With production's
+  kernel the new base computes production's teacher-forced numbers exactly;
+  nothing else between f8d35134 and 44d15cc43d moves them in the steady state.
+- **A second thing, not in the criteria: run 1 of the code corpus on that boot
+  is not run 2.** Token ids equal; logprobs bit-identical through position
+  331,776; from position 331,777 on 337,737 of the 341,489 positions differ
+  (99 %), |d| 0.05-0.09 nat on average, p99 about 1 nat, 9,057 top-1 flips -
+  mean d within -0.0032 and +0.0008 a band, two-sided. One event at one
+  place, and everything computed after it differs a little. 331,776 = 81 x
+  4,096: the middle of the prefill chunk that starts at 327,680 (40 x 8,192).
+  On production the first run of a fresh boot is always the steady state (12
+  code runs since 12-10, first runs included, one sha256: f1c0afb57f3dd006,
+  tonight's post pass among them); on the 12-14 candidate run 1 = run 2
+  (831be748aa7b81b2 on both). So this is a first-deep-run event of the new
+  base with the old kernel, and it is not read: a chunk boundary that the
+  first run drew elsewhere (the first half of that chunk, 327,680-331,775, is
+  identical, the second half differs from its first token) is what the shape
+  says; why a first run would draw one is not known (tokenization racing the
+  engine, a cold path at that depth, a lazy buffer - all guesses). The engine
+  log of the boot has no line inside the runs (no stats logging), so the log
+  will not tell.
+- code1 and code2 of the same boot: NOT identical - by my own criterion the
+  reading of this tree is "no reading" on its first run; by run 2 it is
+  production's.
+
+The criteria of the second window (written 02:42 MSK, before any number of it)
+-----------------------------------------------------------------------------------
+
+The same tree on a fresh boot; four deep runs in order: `pre1` (the first
+401k tokens of the code corpus as a prompt of their own - the first deep run
+of the process), `code1`, `code2`, `pre2`. The references: production's file
+(whole and its first 401k positions for the prefix runs).
+
+- **(a') `code1` and `code2` are production's bytes, `pre2` is production's
+  prefix, `pre1` diverges somewhere past 332k:** the divergence is the first
+  deep run's alone, whatever the text - a one-time event of a fresh process.
+  After it the tree computes production's numbers; every reading of a fresh
+  boot must be taken after one deep run, and so must the first deep request
+  of a user be read as slightly off (a reproducibility wart to carry or to
+  find).
+- **(b') `code1` is not production's bytes:** not one-time. Where it starts
+  (331,777 again, or elsewhere) says text-specific against intermittent.
+- **(c') `pre1` is production's prefix and `code1` is production's bytes:**
+  the first window's divergence was intermittent - a race that comes and goes;
+  on this tree a deep run's numbers are a matter of chance.
+- Wherever a divergence starts, its position is written down.
+
+The second window as it ran (02:54:33-03:01:27 MSK)
+---------------------------------------------------
+
+`check` (02:54:33): the gates' mark of the first window still opens (the same
+yml and tree), the post pass on the boot that serves: done, 9 probes in the
+DRY plan. `go` at 02:54:44 (0 requests running); the guard on; the stack
+stopped; the boot: `the candidate serves after 202 s`, Traceback 0, ERROR 0,
+KV 8,515,558 tokens again. The probes: `pre1` 36 s (407,568 tokens), `code1`
+61 s, `code2` 60 s, `pre2` 35 s; the engine's counters after the four runs:
+preemptions 0, prompt tokens 2,161,668 - exactly the four prompts. The restore
+from 03:01:27.
+
+The reading (`runs/night-20261215/w62-read.sh`, its output
+`runs/night-20261215/data/compares.txt`): **(c')**.
+
+- `code1` and `code2` are production's file: f1c0afb57f3dd006, both.
+- `pre1` = `pre2` (e003f6a2653dcca3): equal to production's first 400,896
+  positions (232 x 1,728) and nobody's beyond - the last 6,672 tokens of a
+  407,568-token prompt (3.86 blocks) are computed in the shrinking steps that
+  the PP microbatch cap (`PPMicrobatchCap`: the backlog over pp_size, at
+  least 4096 tokens) draws for the tail of any prompt; the same twice, so
+  deterministic, and the full corpus has its own tail the same way.
+- The first deep run of a fresh process is its second. The first window's
+  divergence - from position 331,777, the run 16 s longer - did not come
+  back in four deep runs on the same tree on a fresh boot.
+
+So that was intermittent: a stall, and a step boundary drawn elsewhere
+inside it. Its cause is not found: the engine's log has no line inside a run
+(no stats logging), the counters of the second window show no preemption, and
+nothing that runs after a boot was different between the two windows that I
+can name. What it means for readings: on the new base a deep run's first
+reading is read twice; a run that takes markedly longer than its twin is not
+a reading. For serving: once in two windows, one deep request would have
+been answered with numbers slightly off the steady state (|d| 0.05-0.09 nat
+a position, 9,057 top-1 flips of 341,489) - a reproducibility wart of the
+size the batch-shape non-invariance already has (offer 54), not a loss.
+
+What the night established
+---------------------------
+
+1. **The likelihood loss that made every new base since 2026-12-10 "not
+   switchable" on its fourth line is one upstream commit: f279912524, PR
+   #72079 - `hc_combine_norm`'s sum of squares in one tile per stream instead
+   of tiles of 512.** With production's kernel the 12-14 candidate computes
+   production's teacher-forced numbers exactly: `ru` byte for byte, prose to
+   the last bits, the code corpus byte for byte (three runs over two boots:
+   673,266 positions each). Nothing else between f8d35134 and 44d15cc43d moves
+   these numbers in the steady state.
+2. The same commit took 2.8 % of the KV pool with it (8,278,144 against
+   8,515,558 tokens) - what I attributed to the new image's runtime on 12-14.
+   The way is not read.
+3. A deep run's first reading on a fresh boot is read twice. Once in two
+   windows the first run of the code corpus was 16 s longer and, from position
+   331,777 on, was not the steady state; four deep runs of the next window
+   were. Intermittent, cause not found (offer 65).
+4. The fork's port is clean where it matters: 53 of 58 files carry the same
+   changed lines on both bases; the five others do not touch the target's
+   numbers.
+5. The other lines of the 12-14 verdict stand as they were: the suites (27
+   passed with the adapted test c06ee9e954, not yet in jump/develop: offer
+   60), the gates, greedy, the speed (+2.2 % at N=8), and the Hermes-parser
+   probe (64 Paris of 120 against production's 84-36) - that one is not this
+   commit's: the parser is untouched by #72079.
+6. Production: untouched by the night (the same image, tree, launcher and
+   config as before it); down 02:30:08-02:39:25 and 02:54:47-03:04:50 (about
+   19 minutes in two windows); its post pass after each window - and on the
+   first boot of the night - at 0 steps failed; PLE 47.68 of 47.68 GiB
+   throughout.
+
+Lessons
+-------
+
+- **80.** Whether a port kept the fork is read per file, as the multiset of
+  its `+`/`-` lines on both bases. `git range-diff` pairs nothing across a
+  squashed port (41 commits against one) and says only that.
+- **81.** A likelihood loss that every new base shows, on every corpus with
+  one sign, is one kernel's rounding until a boot says otherwise: suspect
+  upstream's kernel commits between the bases first, and test by reverting
+  one on top of the candidate - one window, ten minutes, a byte comparison.
+- **82.** A probe that names files names them the way the tool writes them
+  (`<tag>-<corpus>.corpus-<corpus>.bin`; only the baseline arm's and the
+  trial's tags carry `-lp-`). The second probe of the first window read
+  NO-FILE eight times; the reading came from the sha256 by hand.
+- **83.** Inside `$'...'` every backslash is an escape, inside the embedded
+  double quotes too. The first `w62b.env` turned `tr "\n" " "` into real
+  newlines inside its probe lines; the file was rewritten with `xargs echo`
+  and every line parsed by /usr/sbin/bash before it was pushed.
+- **84.** An apostrophe inside a `${VAR:?...}` message is a quote to bash:
+  three of them misparsed everything after them. `bash -n` found it in a
+  second; on this workstation `bash` is /usr/sbin/bash - /usr/bin/bash and a
+  bare `bash` in some pipelines resolve to ZCode's AppImage.
+- **85.** In a mock, `export A=1 "$@" bash file` exports `bash` as a variable
+  name: the environment goes through `env "$@" bash file`.
+- **86.** A run that takes markedly longer than its twin is not a reading
+  (the 77 s against 61 s of the first window was the divergence).
+- **87.** A README paragraph is inserted after the paragraph's LAST line: a
+  header line and a body line are two lines (the first insert landed between
+  them in both READMEs and was moved).
+
+Offers (not decided; a switch of production to anything is in none of them)
+------------------------------------------------------------------------------
+
+- **64. Carry production's kernel through the next base move.** In the hand
+  port, re-apply the revert of f279912524 as a fork commit ("keep the tiles of
+  512 and the two-level sum in hc_combine_norm"); the next trial's likelihood
+  line then holds by construction. The kernel is upstream's perf change
+  ([Perf] in its title; no numbers in the message), so the fix tree's speed is
+  the trial's to measure against the candidate's arm. The microbench beside
+  production (below) reads the two kernels as equally accurate and
+  production's as the faster call on this rig at idle clocks, so there is no
+  accuracy or speed argument for upstream's rounding here - only the
+  reference: production's numbers are what every line of the rule is read
+  against. The alternative - accept upstream's numerics and re-baseline the
+  likelihood line - is a choice to make the reference move by 0.012 nat/token
+  on every corpus for a rounding that is neither better nor worse.
+- **65. The first-run stall.** What drew a step boundary at 331,776 (192 x
+  1,728) and cost 16 s, once in six deep runs. Read with the scheduler at
+  DEBUG in a window (the steps of one deep run logged), or left at "read
+  twice".
+- **66. The code N=3 lane** on tonight's three boots: +5.5, +3.8, +9.1 ms a
+  step (+24 %, +17 %, +40 %) against the 18:30 before pass of 12-14, the
+  other lanes within 2 %; the host was rebooted at 23:44 in between. A fresh-boot A/B of
+  that lane before anything is read into it.
+- Open from before: 60 (the adapted test into jump/develop), 61 (the
+  tokenization cache's self-check knob), 63 (the next trial's kit), 55/56
+  (the batch-shape probes), 59, 58, 57, 53 (the host's kernel), 52, 51, 47.
+
+The kernel bench beside production (03:21:16-03:23:04 MSK, GPU 1, 5 GB, two
+containers one after another; `runs/night-20261215/data/normbench.txt`)
+---------------------------------------------------------------------------------------
+
+`hc_norm_bench.py` on this model's shapes (hc 4 x 640, BF16, eps 1e-6), seeded
+random inputs, each tree's kernel in the candidate's image with the tree's
+Python over the package; against the same formula in float64 with the kernel's
+own rounding point (the combine result rounded to BF16 before the norm), and
+against the same formula in float32 torch ops.
+
+| rows | outputs | not correctly rounded: production's kernel | upstream's | float32 torch | us a call: production's | upstream's |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 2,560 | 0 | 0 | 0 | 59.0 / 64.2 | 84.5 / 78.8 |
+| 4 | 10,240 | 1 | 1 | 0 | 59.9 / 65.7 | 78.6 / 73.8 |
+| 8 | 20,480 | 1 | 1 | 0 | 59.9 / 64.2 | 80.1 / 73.7 |
+| 16 | 40,960 | 1 | 1 | 2 | 58.9 / 65.9 | 79.0 / 75.8 |
+| 32 | 81,920 | 7 | 7 | 3 | 61.0 / 64.6 | 80.4 / 78.6 |
+| 64 | 163,840 | 3 | 3 | 2 | 60.0 / 62.7 | 81.3 / 75.9 |
+| 256 | 655,360 | 20 | 20 | 29 | 56.7 / 63.0 | 73.1 / 65.8 |
+| 1,024 | 2,621,440 | 98 | 101 | 111 | 59.6 / 60.2 | 70.7 / 66.0 |
+| 8,192 | 20,971,520 | 892 | 880 | 1,018 | 82.4 / 82.9 | 82.9 / 82.4 |
+
+(two runs: run 1 / run 2; the first run's 8,192-row point of the reverted
+tree fell into a production burst at 77 W.)
+
+- **Accuracy: the two kernels are the same.** 0.002-0.004 % of the outputs
+  are not the correctly rounded float64 result, in both, by the same
+  distances (mean 1-3 BF16 ulps, the rare 29-57); through 256 rows the two
+  columns are count for count the same outputs. Both are a little better than
+  a plain float32 computation. So the likelihood loss is a chaotic
+  realization of rounding, not a precision defect of upstream's kernel - and
+  production's kernel is not the more accurate one either.
+- **Time: production's kernel reads faster here** - 57-66 µs a call against
+  66-85 at up to 1,024 rows, equal at 8,192. A call of a 3-5 µs kernel: this
+  is the launch path (the wrapper, the Triton launch), not the kernel, at
+  idle clocks (45-49 W), and it did not show in the trial's serving numbers
+  (the candidate's prefill was 0.1-1.4 % faster than production's, its decode
+  faster) - so it is a reading for the arm to confirm, not a number to carry.
+- What it does not say: whether the two rounding realizations differ in
+  quality on real activations (random Gaussian inputs are not a hidden state
+  with its outliers; the one quality signal there is, the likelihood on three
+  corpora, favours production's - with one sign three times).
+
+State (03:25 MSK)
+-----------------
+
+Production: `qwen-intel` on vllm-jump-test:f8d35134, the tree a2184930ac,
+the launcher and the gated config of before the night; up since 03:01:28;
+health 200; PLE 47.68 of 47.68 GiB (100.0 %); the post pass after the second
+window 03:05:09-03:19:35 at 0 steps failed. No guard, second-boot or post
+process alive; no side container left. The server was down 02:30:08-02:39:25
+and 02:54:47-03:04:50.
+
+On the rig, not in the repository: the tree `/root/src/vllm-jump/w62-r1`
+(branch jump/w62-r1, 98b875ffae - the candidate plus the revert; a fork
+commit, to be published as a diff if offer 64 is taken); the kit
+`runs/nd/trial-44d1-20261214/w62kit/` (the first window) and `w62kitb/` (the
+second, the bench and the readings script); the corpus prefix
+`tools/corpora/corpus-code-prefix400k.txt`; the `.bin` files of the tags
+`w62-r1-*` and `w62b-*` in `runs/jump/deep/`; the windows' logs and the
+probes' outputs in the trial directory; the mark `w46/gates.done` for the
+yml c7b6ac968cb98213 and the tree 98b875ffae.
+
+Nothing committed: the record, the kit, the mock test, the READMEs and the
+evidence wait for the word.

@@ -1,0 +1,30 @@
+# w62-normbench.sh beside production, 2026-12-15 03:2x MSK (the first run of 03:21:16-03:21:45 read the same accuracy columns; its 8192-row point of the reverted tree fell in a production burst at 77 W)
+== r1: /root/src/vllm-jump/w62-r1 at 98b875ffae, clean=[0]
+   the kernel in this tree: 1 tiled norm kernel(s) (1 = the kernel of production, 0 = upstream #72079)
+device NVIDIA CMP 170HX capability (8, 0); hc 4 x 640; eps 1e-06; kernel vllm.models.qwen4_exp.nvidia.ops.hc
+rows   outputs      not rounded: kernel   mean ulps  max ulps | float32 torch  mean ulps  max ulps |   us a call   power W
+    1       2560         0 ( 0.000 %)      0.00      0.00 |        0 ( 0.000 %)      0.00      0.00 |       64.2   45.52
+    4      10240         1 ( 0.010 %)      1.40      1.40 |        0 ( 0.000 %)      0.00      0.00 |       65.7   45.72
+    8      20480         1 ( 0.005 %)      2.20      2.20 |        0 ( 0.000 %)      0.00      0.00 |       64.2   46.02
+   16      40960         1 ( 0.002 %)      1.15      1.15 |        2 ( 0.005 %)      1.08      1.15 |       65.9   46.02
+   32      81920         7 ( 0.009 %)      1.70      2.56 |        3 ( 0.004 %)      1.97      2.56 |       64.6   46.41
+   64     163840         3 ( 0.002 %)      2.77      5.02 |        2 ( 0.001 %)      3.25      5.02 |       62.7   46.41
+  256     655360        20 ( 0.003 %)      1.79      3.19 |       29 ( 0.004 %)      1.74      4.36 |       63.0   47.29
+ 1024    2621440        98 ( 0.004 %)      2.00     29.15 |      111 ( 0.004 %)      2.14     54.50 |       60.2   47.29
+ 8192   20971520       892 ( 0.004 %)      1.96     57.42 |     1018 ( 0.005 %)      2.05    148.34 |       82.9   45.43
+   rc=0
+== cand: /root/src/vllm-jump/watch-20261214-fork at c06ee9e954, clean=[0]
+   the kernel in this tree: 0 tiled norm kernel(s) (1 = the kernel of production, 0 = upstream #72079)
+device NVIDIA CMP 170HX capability (8, 0); hc 4 x 640; eps 1e-06; kernel vllm.models.qwen4_exp.nvidia.ops.hc
+rows   outputs      not rounded: kernel   mean ulps  max ulps | float32 torch  mean ulps  max ulps |   us a call   power W
+    1       2560         0 ( 0.000 %)      0.00      0.00 |        0 ( 0.000 %)      0.00      0.00 |       78.8   45.14
+    4      10240         1 ( 0.010 %)      1.40      1.40 |        0 ( 0.000 %)      0.00      0.00 |       73.8   45.62
+    8      20480         1 ( 0.005 %)      2.20      2.20 |        0 ( 0.000 %)      0.00      0.00 |       73.7   45.81
+   16      40960         1 ( 0.002 %)      1.15      1.15 |        2 ( 0.005 %)      1.08      1.15 |       75.8   45.81
+   32      81920         7 ( 0.009 %)      1.70      2.56 |        3 ( 0.004 %)      1.97      2.56 |       78.6   45.92
+   64     163840         3 ( 0.002 %)      2.77      5.02 |        2 ( 0.001 %)      3.25      5.02 |       75.9   45.92
+  256     655360        20 ( 0.003 %)      1.79      3.19 |       29 ( 0.004 %)      1.74      4.36 |       65.8   46.21
+ 1024    2621440       101 ( 0.004 %)      1.97     29.15 |      111 ( 0.004 %)      2.14     54.50 |       66.0   49.26
+ 8192   20971520       880 ( 0.004 %)      1.97     57.42 |     1018 ( 0.005 %)      2.05    148.34 |       82.4   45.43
+   rc=0
+clock 03:23:04 MSK; health 200; containers: qwen-intel 

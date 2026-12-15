@@ -1,0 +1,67 @@
+== clock 2026-12-15 03:03:05 MSK
+== sha256 (first 16) of the files
+44bbc745c0863e02  nextbase-20261214T153021Z-lp-ru.corpus-ru.bin
+57f2b298cc01bfd1  nextbase-20261214T153021Z-lp-prose.corpus-prose.bin
+f1c0afb57f3dd006  nextbase-20261214T153021Z-lp-code1.corpus-code.bin
+f1c0afb57f3dd006  nextbase-20261214T153021Z-lp-code2.corpus-code.bin
+06074bacf14bb3d1  trial-new-20261214T160730Z-lp-ru.corpus-ru.bin
+6f0e6f34c21dab2e  trial-new-20261214T160730Z-lp-prose.corpus-prose.bin
+831be748aa7b81b2  trial-new-20261214T160730Z-lp-code1.corpus-code.bin
+44bbc745c0863e02  w62-r1-ru.corpus-ru.bin
+524cb3f8eaa72146  w62-r1-prose.corpus-prose.bin
+5d2ce0337cf98201  w62-r1-code1.corpus-code.bin
+f1c0afb57f3dd006  w62-r1-code2.corpus-code.bin
+f1c0afb57f3dd006  w62b-code1.corpus-code.bin
+f1c0afb57f3dd006  w62b-code2.corpus-code.bin
+e003f6a2653dcca3  w62b-pre1.corpus-code-prefix400k.bin
+e003f6a2653dcca3  w62b-pre2.corpus-code-prefix400k.bin
+== byte comparisons
+  window 1 ru against nextbase-20261214T153021Z-lp-ru.corpus-ru.bin: IDENTICAL
+  window 1 prose against nextbase-20261214T153021Z-lp-prose.corpus-prose.bin: differs
+  window 1 code run 1 against nextbase-20261214T153021Z-lp-code1.corpus-code.bin: differs
+  window 1 code run 2 against nextbase-20261214T153021Z-lp-code1.corpus-code.bin: IDENTICAL
+  window 2 code run 2 against nextbase-20261214T153021Z-lp-code1.corpus-code.bin: IDENTICAL
+  window 2 code run 3 against nextbase-20261214T153021Z-lp-code1.corpus-code.bin: IDENTICAL
+  window 2 prefix run 2 against w62b-pre1.corpus-code-prefix400k.bin: IDENTICAL
+== bands against production (mean d and |d| mean in nat/token, top-1 flips)
+-- window 1 prose
+   68093 positions; band 50000
+   @      0-50000      -2.1485   -2.1485   0.0000    0.0000   0.0000    0.000       0.0%  56.1%/ 56.1%
+   @  50000-68093      -1.7176   -1.7177  -0.0000    0.0000   0.0000    0.000       0.0%  62.4%/ 62.4%
+-- window 1 code run 1
+   673266 positions; band 50000
+   @      0-50000      -0.3677   -0.3677   0.0000    0.0000   0.0000    0.000       0.0%  91.5%/ 91.5%
+   @  50000-100000     -0.5667   -0.5667   0.0000    0.0000   0.0000    0.000       0.0%  85.9%/ 85.9%
+   @ 100000-150000     -0.3806   -0.3806   0.0000    0.0000   0.0000    0.000       0.0%  89.6%/ 89.6%
+   @ 150000-200000     -0.5099   -0.5099   0.0000    0.0000   0.0000    0.000       0.0%  87.2%/ 87.2%
+   @ 200000-250000     -0.3530   -0.3530   0.0000    0.0000   0.0000    0.000       0.0%  91.6%/ 91.6%
+   @ 250000-300000     -0.3338   -0.3338   0.0000    0.0000   0.0000    0.000       0.0%  91.8%/ 91.8%
+   @ 300000-350000     -0.6147   -0.6141   0.0005    0.0225   0.0000    0.608       0.8%  86.2%/ 86.2%
+   @ 350000-400000     -0.7711   -0.7719  -0.0008    0.0878   0.0014    1.176       3.5%  82.6%/ 82.5%
+   @ 400000-450000     -0.6204   -0.6210  -0.0006    0.0717   0.0009    1.035       2.8%  85.4%/ 85.4%
+   @ 450000-500000     -0.5273   -0.5305  -0.0032    0.0639   0.0006    0.962       2.6%  87.4%/ 87.3%
+   @ 500000-550000     -0.3718   -0.3715   0.0003    0.0455   0.0001    0.829       1.8%  91.0%/ 91.0%
+   @ 550000-600000     -0.5391   -0.5389   0.0002    0.0649   0.0006    0.980       2.7%  86.8%/ 86.8%
+   @ 600000-650000     -0.5526   -0.5538  -0.0012    0.0621   0.0008    0.856       2.9%  86.1%/ 86.1%
+   @ 650000-673266     -0.4468   -0.4468  -0.0000    0.0507   0.0004    0.754       2.2%  88.6%/ 88.8%
+-- the 12-14 candidate code
+   673266 positions; band 50000
+   @      0-50000      -0.3677   -0.3694  -0.0017    0.0387   0.0002    0.737       1.4%  91.5%/ 91.4%
+   @  50000-100000     -0.5667   -0.6288  -0.0620    0.1205   0.0051    1.730       4.7%  85.9%/ 83.7%
+   @ 100000-150000     -0.3806   -0.4527  -0.0721    0.1190   0.0051    1.907       4.3%  89.6%/ 87.1%
+   @ 150000-200000     -0.5099   -0.5171  -0.0073    0.0869   0.0031    1.228       3.3%  87.2%/ 86.9%
+   @ 200000-250000     -0.3530   -0.3615  -0.0085    0.0600   0.0011    1.064       2.2%  91.6%/ 91.4%
+   @ 250000-300000     -0.3338   -0.3339  -0.0001    0.0416   0.0004    0.737       1.6%  91.8%/ 91.9%
+   @ 300000-350000     -0.6147   -0.6183  -0.0036    0.0808   0.0009    1.217       3.1%  86.2%/ 86.1%
+   @ 350000-400000     -0.7711   -0.7719  -0.0008    0.0869   0.0014    1.153       3.5%  82.6%/ 82.5%
+   @ 400000-450000     -0.6204   -0.6215  -0.0011    0.0692   0.0009    0.982       2.6%  85.4%/ 85.4%
+   @ 450000-500000     -0.5273   -0.5319  -0.0046    0.0641   0.0008    0.939       2.5%  87.4%/ 87.2%
+   @ 500000-550000     -0.3718   -0.3724  -0.0006    0.0436   0.0001    0.779       1.8%  91.0%/ 91.0%
+   @ 550000-600000     -0.5391   -0.5382   0.0009    0.0617   0.0005    0.911       2.4%  86.8%/ 86.7%
+   @ 600000-650000     -0.5526   -0.5525   0.0002    0.0592   0.0008    0.841       2.6%  86.1%/ 86.1%
+   @ 650000-673266     -0.4468   -0.4456   0.0012    0.0471   0.0004    0.712       2.0%  88.6%/ 88.9%
+== where a differing file starts to differ from production (position 0 has no logprob and is skipped)
+  window 1 code run 1       673266 positions; differs at  337737; first  331777; last  673265; the stretch from the first on is 341489 positions; top-1 flips 9057
+  window 1 code run 2       673266 positions; differs at       0; first       -; last       -; the stretch from the first on is 0 positions; top-1 flips 0
+  window 2 code run 2       673266 positions; differs at       0; first       -; last       -; the stretch from the first on is 0 positions; top-1 flips 0
+  window 2 prefix run 1     407568 positions; differs at    6603; first  400897; last  407567; the stretch from the first on is 6671 positions; top-1 flips 196

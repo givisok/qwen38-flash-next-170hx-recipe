@@ -1,0 +1,123 @@
+# The logs of the two windows of the night of 2026-12-15 as the rig wrote them (UTC; MSK = UTC + 3 h), filtered of anything that could carry a key and of the probes' command lines
+== second-boot.log.20261214T235433Z.prev
+2026-12-14T23:30:06Z serving stack: image vllm-jump-test:f8d35134, started 2026-12-14T23:05:51.73467824Z restarts 0
+2026-12-14T23:30:06Z candidate tree: 98b875ffae, clean; base 44d15cc43dd72c1ef9eca8e37ff08704897eb7b8
+2026-12-14T23:30:06Z phase 1: stop the serving stack
+2026-12-14T23:30:08Z serving stack stopped
+2026-12-14T23:30:13Z phase 2: the second boot, jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml
+2026-12-14T23:33:35Z   boot log: Traceback 0, ERROR 0; GPU KV cache size: 8,515,558 tokens
+2026-12-14T23:33:35Z the candidate serves after 202 s
+2026-12-14T23:33:35Z phase 3: 2 probes (a budget of 900 s)
+2026-12-14T23:36:02Z probe 1 rc=0 in 147 s -> /root/qwen38fn/runs/nd/trial-44d1-20261214/second-probe-1-20261214T233006Z.out
+2026-12-14T23:36:02Z   rc=0 in 3 s
+2026-12-14T23:36:02Z   rc=0 in 6 s
+2026-12-14T23:36:02Z   rc=0 in 77 s
+2026-12-14T23:36:02Z   rc=0 in 61 s
+2026-12-14T23:36:02Z probe 2 rc=0 in 0 s -> /root/qwen38fn/runs/nd/trial-44d1-20261214/second-probe-2-20261214T233006Z.out
+2026-12-14T23:36:02Z   ## ru against nextbase-20261214T153021Z: NO-FILE
+2026-12-14T23:36:02Z   ## ru against trial-new-20261214T160730Z: NO-FILE
+2026-12-14T23:36:02Z   ## prose against nextbase-20261214T153021Z: NO-FILE
+2026-12-14T23:36:02Z   ## prose against trial-new-20261214T160730Z: NO-FILE
+2026-12-14T23:36:02Z   ## code1 against nextbase-20261214T153021Z: NO-FILE
+2026-12-14T23:36:02Z   ## code1 against trial-new-20261214T160730Z: NO-FILE
+2026-12-14T23:36:02Z   ## code2 against nextbase-20261214T153021Z: NO-FILE
+2026-12-14T23:36:02Z   ## code2 against trial-new-20261214T160730Z: NO-FILE
+2026-12-14T23:36:02Z restore: back to the serving stack (5 min in)
+2026-12-14T23:39:25Z serving stack back: HTTP 200
+2026-12-14T23:39:44Z PLE warm rc=0: 2026-12-14T23:39:44Z warm (manual --once); before: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | 
+2026-12-14T23:39:44Z phase 4: the references on production
+2026-12-14T23:39:45Z post: image vllm-jump-test:f8d35134, started 2026-12-14T23:36:04.445811775Z restarts 0; the yml mounted: jump-1m-fp8-ssmbf16-mtp4-ngram.yml sha16 11f6a319fd5d738a; PLE: table resident 47.68/47.68 GiB (100.0%)
+2026-12-14T23:39:45Z 1/4 the references (prod-refs.sh)
+2026-12-14T23:42:43Z prod-refs rc=0
+2026-12-14T23:42:43Z 2/4 the logprobs of this boot against the baseline arm's (after.sh)
+2026-12-14T23:44:57Z after.sh rc=0
+2026-12-14T23:44:57Z 3/4 the step time against N after the window, then one draw
+2026-12-14T23:48:39Z the lane pass rc=0
+2026-12-14T23:49:11Z the draw rc=0
+2026-12-14T23:49:11Z 4/4 bi_probe on this boot
+2026-12-14T23:54:05Z bi_probe rc=0 :: == wrote /root/qwen38fn/runs/nd/trial-44d1-20261214/bi-after/prod-after-44d1.json
+2026-12-14T23:54:05Z post done: health 200; steps failed or not run: 0; == ms a step against before|lane         N                   after|code          1       +0.0 ( +0.0 %)|code          2       +0.4 ( +2.0 %)|code          3       +3.8 (+16.7 %)|code          4       +0.4 ( +1.2 %)|code          6       -0.7 ( -2.1 %)|code  
+2026-12-14T23:54:05Z second boot over in 23 min
+== guard62.log.20261214T235433Z.prev
+2026-12-14T23:30:05Z guard on: grace 1800 s, end wait 120 s, poll 20 s; the image now vllm-jump-test:f8d35134, healthy yes
+2026-12-14T23:39:40Z the trial: RESTORED 200
+2026-12-14T23:39:40Z production is back; the guard leaves
+== guard62.log
+2026-12-14T23:54:44Z guard on: grace 1800 s, end wait 120 s, poll 20 s; the image now vllm-jump-test:f8d35134, healthy yes
+2026-12-15T00:05:09Z the trial: RESTORED 200
+2026-12-15T00:05:09Z production is back; the guard leaves
+== second-boot.log
+2026-12-14T23:54:45Z serving stack: image vllm-jump-test:f8d35134, started 2026-12-14T23:36:04.445811775Z restarts 0
+2026-12-14T23:54:45Z candidate tree: 98b875ffae, clean; base 44d15cc43dd72c1ef9eca8e37ff08704897eb7b8
+2026-12-14T23:54:45Z phase 1: stop the serving stack
+2026-12-14T23:54:47Z serving stack stopped
+2026-12-14T23:54:52Z phase 2: the second boot, jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml
+2026-12-14T23:58:14Z   boot log: Traceback 0, ERROR 0; GPU KV cache size: 8,515,558 tokens
+2026-12-14T23:58:14Z the candidate serves after 202 s
+2026-12-14T23:58:14Z phase 3: 9 probes (a budget of 900 s)
+2026-12-14T23:58:50Z probe 1 rc=0 in 36 s -> /root/qwen38fn/runs/nd/trial-44d1-20261214/second-probe-1-20261214T235445Z.out
+2026-12-14T23:58:50Z   prompt_tokens 407568 | positions 407568 | actual not returned 1 | 33.7 s (12092 tok/s)
+2026-12-14T23:58:50Z probe 2 rc=0 in 0 s -> /root/qwen38fn/runs/nd/trial-44d1-20261214/second-probe-2-20261214T235445Z.out
+2026-12-14T23:58:50Z   ## metrics A: vllm:prefix_cache_queries_total 0.0 vllm:num_preemptions_total 0.0 vllm:prompt_tokens_total 407568.0 vllm:iteration_tokens_total_count 1.0 vllm:iteration_tokens_total_sum 407569.0
+2026-12-14T23:58:50Z probe 3 rc=0 in 0 s -> /root/qwen38fn/runs/nd/trial-44d1-20261214/second-probe-3-20261214T235445Z.out
+2026-12-14T23:58:50Z   ## times A: .
+2026-12-14T23:59:51Z probe 4 rc=0 in 61 s -> /root/qwen38fn/runs/nd/trial-44d1-20261214/second-probe-4-20261214T235445Z.out
+2026-12-14T23:59:51Z   prompt_tokens 673266 | positions 673266 | actual not returned 1 | 57.5 s (11717 tok/s)
+2026-12-15T00:00:51Z probe 5 rc=0 in 60 s -> /root/qwen38fn/runs/nd/trial-44d1-20261214/second-probe-5-20261214T235445Z.out
+2026-12-15T00:00:51Z   prompt_tokens 673266 | positions 673266 | actual not returned 1 | 57.0 s (11811 tok/s)
+2026-12-15T00:01:26Z probe 6 rc=0 in 35 s -> /root/qwen38fn/runs/nd/trial-44d1-20261214/second-probe-6-20261214T235445Z.out
+2026-12-15T00:01:26Z   prompt_tokens 407568 | positions 407568 | actual not returned 1 | 33.5 s (12161 tok/s)
+2026-12-15T00:01:26Z probe 7 rc=0 in 0 s -> /root/qwen38fn/runs/nd/trial-44d1-20261214/second-probe-7-20261214T235445Z.out
+2026-12-15T00:01:26Z   ## metrics B: vllm:prefix_cache_queries_total 0.0 vllm:num_preemptions_total 0.0 vllm:prompt_tokens_total 2.161668e+06 vllm:iteration_tokens_total_count 4.0 vllm:iteration_tokens_total_sum 2.161672e+0
+2026-12-15T00:01:27Z probe 8 rc=0 in 1 s -> /root/qwen38fn/runs/nd/trial-44d1-20261214/second-probe-8-20261214T235445Z.out
+2026-12-15T00:01:27Z   ## times B: pre1  | code1  | code2  | pre2
+2026-12-15T00:01:27Z probe 9 rc=0 in 0 s -> /root/qwen38fn/runs/nd/trial-44d1-20261214/second-probe-9-20261214T235445Z.out
+2026-12-15T00:01:27Z   ## w62b-code1 against production: IDENTICAL
+2026-12-15T00:01:27Z   ## w62b-code2 against production: IDENTICAL
+2026-12-15T00:01:27Z   ## the prefix, first run against second: IDENTICAL
+2026-12-15T00:01:27Z restore: back to the serving stack (6 min in)
+2026-12-15T00:04:50Z serving stack back: HTTP 200
+2026-12-15T00:05:09Z PLE warm rc=0: 2026-12-15T00:05:09Z warm (manual --once); before: PLE files=33 resident=47.68/47.68GiB (100.0%) least=official-fp8-ple-model-00005-of-00131.safetensors 100% | 
+2026-12-15T00:05:09Z phase 4: the references on production
+2026-12-15T00:05:10Z post: image vllm-jump-test:f8d35134, started 2026-12-15T00:01:28.697554088Z restarts 0; the yml mounted: jump-1m-fp8-ssmbf16-mtp4-ngram.yml sha16 11f6a319fd5d738a; PLE: table resident 47.68/47.68 GiB (100.0%)
+2026-12-15T00:05:10Z 1/4 the references (prod-refs.sh)
+2026-12-15T00:08:09Z prod-refs rc=0
+2026-12-15T00:08:09Z 2/4 the logprobs of this boot against the baseline arm's (after.sh)
+2026-12-15T00:10:23Z after.sh rc=0
+2026-12-15T00:10:23Z 3/4 the step time against N after the window, then one draw
+2026-12-15T00:14:06Z the lane pass rc=0
+2026-12-15T00:14:39Z the draw rc=0
+2026-12-15T00:14:39Z 4/4 bi_probe on this boot
+2026-12-15T00:19:35Z bi_probe rc=0 :: == wrote /root/qwen38fn/runs/nd/trial-44d1-20261214/bi-after/prod-after-44d1.json
+2026-12-15T00:19:35Z post done: health 200; steps failed or not run: 0; == ms a step against before|lane         N                   after|code          1       -0.1 ( -0.6 %)|code          2       +0.4 ( +2.0 %)|code          3       +9.1 (+40.1 %)|code          4       +0.5 ( +1.4 %)|code          6       -1.3 ( -3.8 %)|code  
+2026-12-15T00:19:35Z second boot over in 24 min
+== w62.log
+2026-12-14T23:27:39Z check: the preconditions hold; PLE table resident 47.68/47.68 GiB (100.0%); free 11 GiB available
+2026-12-14T23:27:39Z the config: jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml, sha16 c7b6ac968cb98213; the tree /root/src/vllm-jump/w62-r1 at 98b875ffae on jump/w62-r1, parent c06ee9e954; the image vllm-jump-test:44d15cc4
+2026-12-14T23:27:39Z the gates: NOT passed on this file and tree (mark: none) - run: w62.sh gates
+2026-12-14T23:27:39Z the post pass on the boot that serves: done
+2026-12-14T23:27:39Z w62.env: FORK62=/root/src/vllm-jump/w62-r1;HEAD62=98b875ffae;BASE62=44d15cc43dd72c1ef9eca8e37ff08704897eb7b8;IMAGE62=vllm-jump-test:44d15cc4;PROBES62=$'bash /root/qwen38fn/runs/nd/trial-44d1-20261214/bin/deep-logprob.sh w62-r1 2\ncd /root/qwen38fn/runs/jump/deep && for c in ru prose code1 code2; do for t in 
+2026-12-14T23:27:39Z plan: go = the guard (grace 1800 s) + second-boot.sh: stop, jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml on vllm-jump-test:44d15cc4, the tree 98b875ffae at /root/src/vllm-jump/w62-r1, then the probes:
+2026-12-14T23:27:39Z   bash /root/qwen38fn/runs/nd/trial-44d1-20261214/bin/deep-logprob.sh w62-r1 2
+2026-12-14T23:27:39Z the DRY plan of second-boot.sh:
+2026-12-14T23:28:20Z gates on jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml (sha16 c7b6ac968cb98213), image vllm-jump-test:44d15cc4, the tree /root/src/vllm-jump/w62-r1 at 98b875ffae on jump/w62-r1, beside vllm-jump-test:f8d35134
+2026-12-14T23:29:11Z gate config rc=0 :: (MainProcess pid=13) WARNING 12-14 23:28:54 [model.py:2986] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None ;layer types      pass: linear_attention x36, indexed_attention x12: every name is one th
+2026-12-14T23:29:55Z gate model rc=0 :: (MainProcess pid=13) WARNING 12-14 23:29:37 [model.py:2986] User-specified max_model_len (1048576) is greater than the derived max_model_len (max_position_embeddings=262144.0 or model_max_length=None ;TARGET MODEL BUILT in 1 s: Qwen4ExpForConditionalGeneration, 24,754,653,297 stored weight
+2026-12-14T23:29:55Z gates: config rc=0, model rc=0 - passed on sha16 c7b6ac968cb98213, the tree 98b875ffae
+2026-12-14T23:30:05Z go: the requests running now 0
+2026-12-14T23:30:05Z starting the guard of the window (grace 1800 s)
+2026-12-14T23:30:06Z guard: 2026-12-14T23:30:05Z guard on: grace 1800 s, end wait 120 s, poll 20 s; the image now vllm-jump-test:f8d35134, healthy yes
+2026-12-14T23:30:06Z starting the window: jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml on vllm-jump-test:44d15cc4, the tree at 98b875ffae
+2026-12-14T23:30:06Z started: guard 1, second-boot 1
+2026-12-14T23:54:33Z check: the preconditions hold; PLE table resident 47.68/47.68 GiB (100.0%); free 11 GiB available
+2026-12-14T23:54:33Z the config: jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml, sha16 c7b6ac968cb98213; the tree /root/src/vllm-jump/w62-r1 at 98b875ffae on jump/w62-r1, parent c06ee9e954; the image vllm-jump-test:44d15cc4
+2026-12-14T23:54:33Z the gates: passed on this very file and tree (mark: c7b6ac968cb98213 98b875ffae)
+2026-12-14T23:54:33Z the post pass on the boot that serves: done
+2026-12-14T23:54:33Z w62.env: FORK62=/root/src/vllm-jump/w62-r1;HEAD62=98b875ffae;BASE62=44d15cc43dd72c1ef9eca8e37ff08704897eb7b8;IMAGE62=vllm-jump-test:44d15cc4;PROBES62=$'. /root/.qwen38fn_env; python3 -I /root/qwen38fn/tools/deep_logprob.py w62b-pre1 /root/qwen38fn/tools/corpora/corpus-code-prefix400k.txt --band 50000 --out /
+2026-12-14T23:54:33Z plan: go = the guard (grace 1800 s) + second-boot.sh: stop, jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml on vllm-jump-test:44d15cc4, the tree 98b875ffae at /root/src/vllm-jump/w62-r1, then the probes:
+2026-12-14T23:54:33Z the DRY plan of second-boot.sh:
+2026-12-14T23:54:44Z go: the requests running now 0
+2026-12-14T23:54:44Z starting the guard of the window (grace 1800 s)
+2026-12-14T23:54:45Z guard: 2026-12-14T23:54:44Z guard on: grace 1800 s, end wait 120 s, poll 20 s; the image now vllm-jump-test:f8d35134, healthy yes
+2026-12-14T23:54:45Z starting the window: jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml on vllm-jump-test:44d15cc4, the tree at 98b875ffae
+2026-12-14T23:54:45Z started: guard 1, second-boot 1
