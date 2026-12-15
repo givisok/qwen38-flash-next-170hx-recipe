@@ -522,7 +522,7 @@ Lessons
   of what was read. The first alarm of 04:57 had it right ("хост
   недоступен"); the next two reports turned it into a fact nobody had read.
 
-State (11:10 MSK)
+State (10:25 MSK)
 -----------------
 
 - **Production: main f8d35134 + fork a2184930ac, A1** - the container started
@@ -543,7 +543,7 @@ State (11:10 MSK)
   `/root/src/vllm-jump/trial-64` on `jump/trial-64` at 8315dd3703 (the tree
   of `jump/w62-r1` at cf759375f4).
 - With this record: the kit of the trial, the two mock tests, the guard's
-  diff, the evidence of the trial (`data/`, 72 files). Not committed:
+  diff, the evidence of the trial (`data/`, 73 files: the 72 of the rig and the reader's output). Not committed:
   `patches/jump-increment-20261215.diff` (the fork's increment on 44d15cc43d
   as one diff: 61 files, +7129/-238) - the repository's pre-commit hook reads
   the function name `_qwen3_tool_key_body` after `key = ` as a secret, the
@@ -552,25 +552,144 @@ State (11:10 MSK)
   (the rig was away); it ran on everything of the second (below, in its
   message).
 
+After the verdict: production read without a window (10:25-11:40 MSK)
+---------------------------------------------------------------------
+
+Nothing below stopped or changed the server; every request went to the
+production that serves since 05:52.
+
+**The prompt is the same on every boot.** hermes-raw.py prints the prompt it
+sampled: 462 tokens, the same tail, on production of 12-14, on the candidate
+of 12-14, on the fix tree and on production after the restore. The chat
+template, the tokenizer and the rendering of tools are not where the Hermes
+line is made.
+
+**Read in the mirror of upstream (no load on the rig).** Between production's
+base and the candidate's:
+
+- `vllm/v1/spec_decode` has no commit; `vllm/v1/sample` one, for x86. The
+  rejection sampler's math is as it was: #72219 (draft temperature scaling)
+  only hands the kernels a second name for the temperature tensor, the same
+  one unless the scale is set; the three batch-invariance fixes (#72565,
+  #73249, #68569) make the sampler's FP32 copy contiguous and its logprobs
+  independent of the batch - the order of sums, not the choice of tokens.
+- The commits that change kernels at decode sizes on SM80, and whether this
+  model (hidden 2560, hc_count 4, hc_lowrank 320) takes them. #72080 (the
+  Split-K Triton down+SiLU for decode on SM8x) asks for a weight width
+  divisible by 1024 - 2560 is not: off. #73057 (the CuTe-DSL skinny GEMM on
+  SM80) carries plans for the shapes of Qwen4-35B-A3B, hidden 2048: none is
+  ours. #73459's fused QSA prepare is gated by `supports_fp8()`, which is
+  capability 89: off on our cards with the FP8 cache, on both bases. #72822
+  dispatches `hc_up_gate_mix_small_m` on SM80 below 32 tokens; production's
+  fork dispatches the same kernel up to 16 - the one dispatch that differs:
+  17-31 tokens in a step (four to six requests in the verify pass).
+- The fork's n-gram speculator writes one-hot draft logits for a copied
+  draft, so that probabilistic verification stays exact; it has a test.
+
+**The new reading: `scripts/probes/decode-consistency.py`** (10:46-11:05 MSK,
+on production). The next-token distributions along a greedy continuation,
+read twice on one boot: as decoded (the verify passes, five tokens per
+request) and teacher-forced (one prefill over the same tokens); and on the
+Hermes prompt the same sixteen positions computed by prefill chunks of 1 to
+64 tokens (the prefix cache serving the units below them; every reading on
+its own salted prompt, every one of the size asked).
+
+- Decoded against teacher-forced, 444 tokens over four prompts: hermes 28
+  tokens, mean 0.0059, largest 0.121; ru 150, mean 0.0204, largest 0.413
+  (19 positions above 0.05); en 116, mean 0.0025, largest 0.097, one argmax
+  flip; think 150, mean 0.0296, largest 0.289, four flips. Two runs seconds
+  apart: the same rows, bit for bit.
+- A hit in the prefix cache changes a greedy answer: the think prompt got 107
+  tokens and two flips on a cold cache and 150 tokens and four flips on the
+  next runs - another text.
+- The sixteen positions by chunks of 1 to 64 tokens against the full
+  prefill: 34 of the 64 readings moved by more than 0.01, the largest move
+  4.24, six argmax flips. The sizes that moved a position: 1, 2, 8, 11, 13,
+  14, 15, 17, 18, 22, 24, 27-31, 33, 34, 38, 40, 43-47, 49, 50, 54, 56,
+  59-63; thirty sizes moved none. The reference file for the next window:
+  `data/dc-prod-20261215T080325Z.json` (salt base 15110001).
+- What the prefix cache serves, read raw while the reading was built: the
+  complete 16-token units before the one holding a request's last prompt
+  token; a reading of a salt used before on the same server is served whole.
+  The reading had three forms before this one, each reading the chunks the
+  cache chose instead of the ones asked.
+- The mock test: `tests/dcprobe-mock-test.sh` (37 checks) on a stub of the
+  API that speaks the formats read raw (`tests/stubs/dc-server.py`).
+
+**What it means.** The teacher-forced gate reads one of the functions the
+server computes - the one a whole prompt sees in one prefill. Generation runs
+the others: on production itself decode stands 0.02 nat from prefill on
+average and 0.41 at the most; a position computed by a short chunk stands up
+to 4.2 from the same position in a whole prefill. That the fix tree equals
+production under teacher forcing says nothing about what it generates - which
+is what line 5 showed. The carrier is a kernel that runs at decode sizes and
+changed with the base, or the speculative step; the two are told apart by
+reading the candidate on the same positions and shapes as production, not by
+another teacher-forced gate.
+
+**The window that tells it: `runs/diag-65-20261215/`** (offer 69, its first
+half). The wrapper of the night's two windows (`w62.sh`, its bytes unchanged,
+sha16 efafd4612a63e0fe) with one env file: the fix tree booted as it is - no
+suites, no arm, about 18 minutes down - and five probes: the reading above
+with production's salts (15110001), the reading again on a fresh base
+(15110101), the comparison against the reference file at once, Hermes raw,
+the Hermes probe through the parser. Read as: the teacher-forced rows equal
+production's and the decoded rows or the chunk readings part from it - the
+target's decode changed with the base (the sizes that part name the kernels);
+all three agree and Hermes still samples the previous call - the speculative
+step is what differs, and a boot with speculative decoding off is the window
+after. On the rig: `check` at 11:11 (the preconditions hold), the gates at
+11:12-11:13 (config rc=0, model rc=0, on sha16 c7b6ac968cb98213 and the tree
+8315dd3703), the post pass from 11:14:49 (below). `tests/diag65-mock-test.sh`:
+85 ok.
+
+State (11:30 MSK)
+.................
+
+- **Production: up, on f8d35134 + fork a2184930ac since 05:52:23**, health 200,
+  PLE 100 %, one container. **Its post pass of 11:14:49-11:29:10: the
+  references, the logprobs of the boot, the lanes and the draw, bi_probe - 0
+  steps failed or not run** (bi_probe rc=0 this time: the "both" company was
+  open at both ends of one of its three requests, two not beside; its verdict
+  on production is NOT INVARIANT, as on every boot). The step time against
+  the before pass: within -12 % to +2 % a lane, faster at code N=4.
+- **The diagnostic window is ready for a word**: `w62.sh check` at 11:29:54 -
+  the preconditions hold, the gates passed on this very file and tree (the
+  mark `c7b6ac968cb98213 8315dd3703`), the post pass done on the boot that
+  serves; second-boot.sh's dry run: stop, the second boot with the gated
+  config, five probes, restore. `go` needs only the ready mark
+  (`w62-go.sh`, `scripts/ct.sh launch`). About 18 minutes down; outside
+  04:00-08:00; the 12:30 tick of the upstream watch will stand aside if it
+  finds the window running.
+- With this: the probe (`scripts/probes/decode-consistency.{py,sh}`, on the
+  rig as `runs/jump-next/scripts/probes/`, sha16 fc1c5b30c4b07ed5), its stub
+  and mock test (37 ok), the kit `runs/diag-65-20261215/` and its mock test
+  (85 ok), production's reference reading (`data/dc-prod-20261215T080325Z.json`).
+
 Offers open from here
 ---------------------
 
-- **69. The decode path of the fix tree, in one window.** The same tree
-  booted with speculative decoding off (the gated yml with the MTP and n-gram
-  sections removed) instead of production for about 15 minutes:
-  the Hermes parser probe, Hermes raw, the battery's greedy answer and the
-  T=0 tool asks. Paris back at 84-96 and the answer of 1288 characters: the
-  target's decode is production's and the speculative step is what differs
-  (#71719, #72219, the sampler's fixes). Paris still at 42: the verify
-  kernels themselves compute another function in decode than in prefill - a
-  bisect of the indexer's and the QSA's commits by this probe. A switch
-  waits for a word either way.
+- **69. The decode path of the fix tree, in one window - now with its kit.**
+  `runs/diag-65-20261215/`: the fix tree booted as it is for about 18 minutes,
+  the five probes of its env file (the section above). The decoded rows and
+  the chunk readings against production's reference tell whether the target's
+  decode changed with the base or the speculative step did; the second answer
+  leads to a boot with speculative decoding off, the first to the kernels the
+  parting sizes name. The gates are passed on the very config and tree; the
+  post pass on the serving boot is what `go` waits for. A word starts it.
 - **71. The candidate's speed on a quiet host.** The whole battery, the
   turns, the recall and the sd8 of tonight's arm ran under a kernel build;
   the acceptance at T=0 (+6.6 points) and the storm's prefill (11.1 s
   against 14.9-16.7) say the candidate is not slower, and nothing measured
   it. One window of the arm alone, outside 04:00-08:00 with the host's timers
   read first.
+- **72. The gates of a trial should read the shapes generation runs at.**
+  The teacher-forced gate is one prefill of a whole prompt; production's own
+  decode stands 0.02 nat from it and a short chunk up to 4.2 (the section
+  above), so a candidate can equal production on that gate and generate as
+  another model. `decode-consistency.py` on every kept boot and on
+  production's reference, with the comparison in the reader; the rule of a
+  switch gets a line for it.
 - **67. `vllm-health.sh busy` should know a trial chain.** The host's
   reboot-when-quiet check names the battery's processes and not the guard and
   the watchers of a server-down chain; a kept candidate sits about 20 minutes
