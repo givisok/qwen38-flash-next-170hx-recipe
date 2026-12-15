@@ -155,12 +155,29 @@ side's two parser errors — the suites are not judged yet.
 
 The server at 14:18: the container up since 11:40:56, restarts 0; health 200
 from inside and over the LAN; the engine's last 70 minutes: 1,388 answers
-200 and four 404, no error, warning or abort. The four 404 are one client at
-13:47:47, right after its `/health`: `GET /api/v1/models`, `GET /api/tags`,
-`GET /v1/props`, `GET /props` — Ollama's and llama.cpp's interfaces, which a
-vLLM OpenAI server does not have; the one model served is `qwen3.8`. So
-"the model is not available" was most likely a client looking for the model
-list the Ollama way; the server was answering all along.
+200 and four 404, no error, warning or abort. The server was answering all
+along.
+
+Who the four 404 were (read at 14:40 on the user's «который спрашивал
+интерфейсы Ollama и llama.cpp, кто спрашивал ?»): **Hermes Agent — CT 102**,
+its endpoint-type detector (`agent/model_metadata.py` of its source). When
+Hermes refreshes its model catalog it tries the known interfaces until one
+answers 200: LM Studio (`/api/v1/models`), Ollama (`/api/tags`), llama.cpp
+(`/v1/props`, `/props`), vLLM (`/version`). The first four are 404 here, the
+fifth answered; Hermes wrote `server_type: vllm` into its own cache
+(`cache/local_endpoint_probes.json`). Its code says the waterfall is always
+run for local addresses — a normal discovery, not an error. The client was
+identified by its address against the PVE host's `pct config` (not the
+workstation, not the host).
+
+What Hermes did around it, by its own files: 13:43:17 its cron job
+`qwen4-release-watch` ran (`no_change`, the agent run suppressed); 13:47:47
+the detection; 13:53:55–13:54:14 its agent's requests with tool calls went
+through this server (200). Its error log of those minutes holds one real
+complaint, about another service: `speech.voice.live: GPT-Live: the ChatGPT
+sign-in is unavailable (AuthError)` at 13:53:39–13:54:25 — the voice mode's
+sign-in to ChatGPT, not this model. Whether that is what the user saw is not
+known; the server's side shows no failure.
 
 Two windows in which the pull could make answers slower, both brief:
 13:33–13:34 (the PLE table read again) and 13:42–13:54 (the suites' ten
