@@ -30,8 +30,9 @@ hand settled exactly this nightly (scripts/upstream-handport.py: a record in
 <watch dir>/ports/ whose commit is the nightly's child; hand_port below):
 the dry run then goes on with that tree. And when the nightly has no port of
 its own, the newest hand's port for an older nightly it descends from is
-carried onto it by the three-way merge while that is clean (auto_carry; a
-conflict is still "port-by-hand").
+carried onto it by the three-way merge while that is clean (auto_carry; the
+newest by the time its record was made, never by its name; a conflict is
+still "port-by-hand").
 
 How it reads: production's base is the default of BASE in
 scripts/run-qwen38fn-jump.sh (checked against docker/jump-test.Dockerfile);
@@ -377,6 +378,37 @@ def check_hand_port(repo, rec, target, inc):
     return None
 
 
+def port_records(d, pattern="hand-*.json"):
+    """The hand's ports in <d>/ports, the newest first: by the time each record
+    says it was made, then by its name. By name alone is not the order - a
+    record's name begins with its nightly's sha, which says nothing about which
+    port is newer (on 2026-12-16 the older port's name sorted first, its
+    conflict ended the search before the newest port, the one that carried, was
+    tried). A record that says no time that reads keeps the place its name's
+    stamp gives it; a file that is not read is kept, to be refused by name.
+    -> [(when, path, record | None, why it was not read | None)]"""
+    recs = []
+    for p in (sorted(d.glob(pattern), reverse=True) if d.is_dir() else []):
+        rec, err = None, None
+        try:
+            rec = json.loads(p.read_text())
+        except (OSError, ValueError) as e:
+            err = str(e)
+        t = None
+        if isinstance(rec, dict):
+            try:
+                t = dt.datetime.fromisoformat(rec["made"]) if isinstance(rec.get("made"), str) else None
+            except ValueError:
+                t = None
+        if t is None:
+            try:
+                t = dt.datetime.strptime(p.stem[14:], "%Y%m%dT%H%M%SZ")   # hand-<sha8>-<stamp>.json
+            except ValueError:
+                t = dt.datetime.min
+        recs.append((t.replace(tzinfo=dt.UTC) if t.tzinfo is None else t, p, rec, err))
+    return sorted(recs, key=lambda x: (x[0], x[1].name), reverse=True)
+
+
 def hand_port(repo, patch, target, watch_dir=None):
     """A conflict that a hand settled for exactly this nightly. scripts/upstream-handport.py
     writes a record into <watch dir>/ports/hand-<sha8>-<stamp>.json: the nightly,
@@ -388,17 +420,17 @@ def hand_port(repo, patch, target, watch_dir=None):
     exactly the listed ones, and none lies outside the increment's files and the
     extra list - a port cannot carry a change that nobody listed. Whether the
     port is right is for the rig's suites to say. The newest record is the one
-    read; when it does not hold, an older one is not fallen back to.
+    read (port_records); when it does not hold, an older one is not fallen back to.
     -> {"ok": True, "tree", "record", "path"} or {"ok": False, "why"}"""
     d = (watch_dir or WATCH_DIR) / "ports"
-    recs = sorted(d.glob(f"hand-{target[:8]}-*.json"), reverse=True) if d.is_dir() else []
+    recs = port_records(d, f"hand-{target[:8]}-*.json")
     if not recs:
         return {"ok": False, "why": "no hand port recorded for this nightly", "none": True}
-    p = recs[0]
-    try:
-        rec = json.loads(p.read_text())
-    except (OSError, ValueError) as e:
-        return {"ok": False, "why": f"{p.name}: not read ({e})"}
+    _, p, rec, err = recs[0]
+    if err is not None:
+        return {"ok": False, "why": f"{p.name}: not read ({err})"}
+    if not isinstance(rec, dict):
+        return {"ok": False, "why": f"{p.name}: the record is not an object"}
     why = check_hand_port(repo, rec, target, fork_files(patch))
     if why:
         return {"ok": False, "why": f"{p.name}: {why}"}
@@ -462,17 +494,17 @@ def auto_carry(repo, target, inc, watch_dir=None):
     onto it by the real three-way merge (merge_port). Clean, and changing
     exactly the paths the hand's port changed: the result is this nightly's
     port, recorded like a hand's (carried: True, from: the old nightly, root:
-    the nightly the hand worked on). A conflict, another set of paths, a
-    record that does not hold, or nothing to carry from: nothing is written.
+    the nightly the hand worked on). The ports are taken newest first
+    (port_records), and only the newest that holds and that this nightly
+    descends from is tried: when it needs a hand, an older port is not used in
+    its place (it lacks what the hand settled later). A conflict, another set
+    of paths, or nothing to carry from: nothing is written.
     -> as hand_port"""
     d = (watch_dir or WATCH_DIR) / "ports"
-    recs = sorted(d.glob("hand-*.json"), reverse=True) if d.is_dir() else []
-    for p in recs:
-        try:
-            rec = json.loads(p.read_text())
-        except (OSError, ValueError):
+    for _, p, rec, _ in port_records(d):
+        if not isinstance(rec, dict):
             continue
-        old = rec.get("target") if isinstance(rec, dict) else None
+        old = rec.get("target")
         if not isinstance(old, str) or old == target:
             continue
         if check_hand_port(repo, rec, old, inc) is not None:

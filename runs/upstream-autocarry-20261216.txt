@@ -2,7 +2,8 @@ The upstream watch: the nightly 5443de9e tested beside production — PREP AVAIL
 carries a hand's port forward by itself (offer 76); the port settled on #72636 for the nightly to come
 =====================================================================================
 
-made 2026-12-16 00:45–02:20 MSK on the workstation and beside production; the server
+made 2026-12-16 00:45–02:20 MSK on the workstation and beside production; 17:14–17:24 MSK
+again on the workstation (section 5); the server
 was not down at any moment
 
 Production: untouched — the same container (`vllm-jump-test:f8d35134`) since 2026-12-15
@@ -173,3 +174,54 @@ waits for the nightly to come; the tick of 12:30 carries it or names what stoppe
 - Open from before, unchanged: 74a, 74b, 74c, 71, 67, 68, 70, 72, 75; the diff
   `patches/trial-64-increment-20261215.diff` waits for the word on the hook's
   false positive.
+
+
+5. The first new nightly (2026-12-16 17:14–17:24 MSK): the carry stopped on the
+order of the records — fixed; offer 77 withdrawn
+---------------------------------------------------------------------------
+
+The tick of 12:30 did not run (the automation's last run: 12-15 18:30, 12 runs in
+all); the check was run by hand at 17:14 MSK on «ну че делавай продолжим.».
+Production untouched (`vllm-jump-test:f8d35134`, health 200); nothing went to
+the rig.
+
+The nightly `5a6706eb72` (10:10 MSK 12-16; 9.0 GiB compressed): 844 commits past
+production's base, main `4c75f11c51` 45 past it; 19 of the fork's 58 files
+touched upstream; watch-list: nothing new since the last tested base. The dry
+run conflicts in the same six files, and the verdict said `port-by-hand` with
+this cause: «the hand port of 5443de9e (2026-12-15 13:04 MSK) does not carry
+onto 5a6706eb without a hand: 2 conflicting file(s):
+tests/v1/worker/test_pp_utils.py, vllm/v1/worker/gpu/pp_utils.py» — the two
+files #72636 rebuilt, the ones the newest port (243ad344, 02:16 MSK) settles by
+hand.
+
+The cause: `auto_carry` took the records in the order of their file names, and a
+record's name begins with its nightly's sha — `hand-5443de9e-…` sorts before
+`hand-243ad344-…`. The older port was tried first; its conflict ends the
+search; the newest port was never tried. Checked by hand on a private copy of
+the records: the port of 243ad344 carries onto 5a6706eb cleanly — no conflict,
+0 messages, the same 61 paths.
+
+The fix (`scripts/upstream-check.py`): `port_records` — the records newest first
+by the time each says it was made, then by name; a record that says no time that
+reads keeps the place its name's stamp gives it; a file that is not read is
+refused by its name, as before. Only the newest port that holds and that the
+nightly descends from is tried: when it needs a hand, an older one is not used
+in its place (it lacks what the hand settled later). Tests
+(`tests/test_upstream_check.py`, 36 → 39): the newest port carried whatever the
+records' names — under the two names they really had; an older port not used
+when the newest needs a hand; a record that says no time. The first and the
+third fail on the old code.
+
+The check again at 17:23 MSK: the port carried onto `5a6706eb72` (the tree
+b663967d87; the record `ports/hand-5a6706eb-20261216T142350Z.json`: `carried:
+true`, `from` and `root` 243ad344, the same 4 paths outside the increment);
+verdict **wait** — 1 day since the last tested base 5443de9e, no watch-list
+merge (every 7 days). Nothing is pulled: the next pull comes when a watch-list
+PR merges, or on 2026-12-22 — or earlier, when a server-down trial moves
+production's base.
+
+**Offer 77 — withdrawn.** Its premise was wrong: the rule has counted the
+watch-list PRs since the last tested base since the first commit (12-08: `since
+= last["sha"]`; production's base only when nothing was tested or the base
+moved past it). Today's check shows it: none since 5443de9e.

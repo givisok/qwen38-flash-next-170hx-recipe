@@ -406,6 +406,27 @@ class HandPort(HandPortBase):
         self.assertIn("the record lists 1", d["hand_why"])
         self.assertTrue(d["hand_why"].startswith(f"hand-{sha8}-20261215T110000Z.json: "))
 
+    def test_a_record_that_says_no_time_keeps_the_place_its_name_gives(self):
+        # the records are ordered by the time each says it was made; one that says no time
+        # that reads is placed by its name's stamp - and is still refused by that name
+        sha8 = self.nightly[:8]
+        self.write(f"hand-{sha8}-20261215T100000Z.json", **self.good)
+        self.write(f"hand-{sha8}-20261215T110000Z.json", **{**self.good, "made": "yesterday"})
+        d = uc.dry_run(self.fx.r, self.fx.base, self.fx.patch, self.nightly)
+        self.assertFalse(d["hand_port"])
+        self.assertTrue(d["hand_why"].startswith(f"hand-{sha8}-20261215T110000Z.json: the record's 'made' is not a time"), d["hand_why"])
+        # a file that is not read at all, the newest by its name: refused by it, the older one is not fallen back to
+        (self.watch / "ports" / f"hand-{sha8}-20261215T120000Z.json").write_text("{not json")
+        d = uc.dry_run(self.fx.r, self.fx.base, self.fx.patch, self.nightly)
+        self.assertFalse(d["hand_port"])
+        self.assertTrue(d["hand_why"].startswith(f"hand-{sha8}-20261215T120000Z.json: not read ("), d["hand_why"])
+        # the time said decides before the name: the record named earlier, made later, is the one read
+        (self.watch / "ports" / f"hand-{sha8}-20261215T120000Z.json").unlink()
+        self.write(f"hand-{sha8}-20261215T100000Z.json", **{**self.good, "made": "2026-12-16T10:00:00+00:00"})
+        d = uc.dry_run(self.fx.r, self.fx.base, self.fx.patch, self.nightly)
+        self.assertTrue(d["hand_port"], d)
+        self.assertEqual(d["hand"]["made"], "2026-12-16T10:00:00+00:00")
+
 
 class HandPortScript(HandPortBase):
     """scripts/upstream-handport.py: a port carried onto a newer nightly by the
@@ -607,6 +628,54 @@ class AutoCarry(HandPortBase):
         self.assertTrue(why.endswith(f" MSK) does not carry onto {self.night[:8]} without a hand: 1 conflicting file(s): {HC}"), why)
         self.assertEqual(self.records(self.night), [])
         self.assertEqual(uc.decide("n1", d, [72080], None, "p", "2026-12-16")[0], "port-by-hand")
+
+    def two_records(self, a_is_newer):
+        """Two hand's ports under the names they had on 2026-12-16, where `hand-5443de9e-…`
+        sorts before `hand-243ad344-…`: a, a port on the first nightly (it does not carry onto a
+        later nightly), and b, the port of setUp on the conflicting nightly (it carries).
+        a_is_newer: a is the newer by the time it says it was made (the guard case); else b is,
+        as it was."""
+        r = self.fx.r
+        first = self.fx.c_watch
+        tree = uc.dry_run(r, self.fx.base, self.fx.patch, first)["tree"]   # clean there
+        commit_tree(r, tree, first)
+        _, p_a = uc.port_record(r, first, tree, INC, [], "a hand's port on the first nightly", **{"from": None, "diff": None})
+        a, b = json.loads(p_a.read_text()), json.loads(self.path.read_text())
+        old, new = "2026-12-15T10:04:45", "2026-12-15T23:16:51"
+        a_made, b_made = (new, old) if a_is_newer else (old, new)
+        for name, rec, made in (("hand-5443de9e-", a, a_made), ("hand-243ad344-", b, b_made)):
+            (self.watch / "ports" / f"{name}{made}Z.json").write_text(json.dumps({**rec, "made": made + "+00:00"}))
+        p_a.unlink()
+        self.path.unlink()
+        return first
+
+    def test_the_newest_port_is_carried_whatever_the_records_names(self):
+        # 2026-12-16: the older port's name began with a sha that sorts after the newer's; taken by
+        # name it was tried first, its conflict ended the search before the newest port - the one
+        # that carries - was tried. The time each record says it was made is the order.
+        self.two_records(a_is_newer=False)
+        d = uc.dry_run(self.fx.r, self.fx.base, self.fx.patch, self.new)
+        self.assertTrue(d["hand_port"], d)
+        h = d["hand"]
+        self.assertEqual((h["carried"], h["from"], h["target"], h["root"]), (True, self.night, self.new, self.night))
+        self.assertTrue(h["note"].startswith(f"carried from {self.night[:8]} by the three-way merge at the tick of "), h["note"])
+        self.assertTrue(h["note"].endswith(" MSK, no conflict (the hand's port of 2026-12-16 02:16 MSK)"), h["note"])
+        # the tree: the new nightly plus the newest hand's settlement, not the older port's
+        self.assertEqual(run("git", "-C", self.fx.r, "show", f"{d['tree']}:{HC}"), "H0\n" + H1_5 + "UPSTREAM_H\nFORK_H\n" + H7_10)
+        self.assertEqual(uc.changed_paths(self.fx.r, self.new, d["tree"]), INC)
+        self.assertEqual(len(self.records(self.new)), 1)
+        self.assertEqual(len(list((self.watch / "ports").glob("*.json"))), 3)
+
+    def test_an_older_port_is_not_used_when_the_newest_needs_a_hand(self):
+        # the other way round: the newest by its time is the port that does not carry; the older
+        # one, which would, is not taken in its place - it lacks what the hand settled later
+        first = self.two_records(a_is_newer=True)
+        d = uc.dry_run(self.fx.r, self.fx.base, self.fx.patch, self.new)
+        self.assertFalse(d["hand_port"])
+        self.assertEqual(d["hand_why"], f"no hand port recorded for this nightly; the hand port of {first[:8]} "
+                                        f"(2026-12-16 02:16 MSK) does not carry onto {self.new[:8]} without a hand: "
+                                        f"1 conflicting file(s): {HC}")
+        self.assertEqual(self.records(self.new), [])
 
     def test_nothing_is_carried_from_a_nightly_this_one_does_not_descend_from(self):
         self.clear()
