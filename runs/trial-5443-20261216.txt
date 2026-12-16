@@ -46,6 +46,8 @@ scripts (`runs/trial-5443-20261216/`, on the rig in
 | `gates5443.sh` | e53cffac3c2139ed | the pre-flight by day: the two gates beside production |
 | `gpu5443-guard.sh` | 828aa13c75cda036 | the pre-flight by day: the guard test on the GPU |
 | `keep-5443de9e.sh` | 1c6291122964fdb5 | on the rig in `runs/nd/`: keeps the candidate's image |
+| `trial5443-read.sh` | 375efa4df593f0c5 | the reader: the eight lines of the rule from the files the night leaves |
+| `collect5443.sh` | 9e8caf93f6bfb856 | the text evidence as one archive for the repository |
 
 The mock tests, all on the workstation before anything was pushed:
 `tests/night5443-mock-test.sh` (121 checks: the chain on a fake clock - the
@@ -60,6 +62,17 @@ env file filtered as the serving container's VLLM_* variables, a line with the
 key's name not carried; `gates()` is w62.sh's to the byte except one text, and
 the GPU guard is `gpu64-guard.sh` with this trial's names), the hold
 (`tests/hold5443-mock-test.sh`, 16).
+
+The reader: `trial5443-read.sh` is the reader of 12-15 (its first seven
+lines unchanged, on the same kit) with the night's own lines and the three
+decode-consistency readings by step (`scripts/probes/dc-by-step.py`, on the
+rig beside the probe). `tests/trial5443-read-mock-test.sh`: 63 checks - the
+fixture and the checks of 12-15's reader on the evidence tree of 12-14, and
+the night's sections on the evidence of 12-15 (the fix tree against
+production's reference reads that record's numbers; a file against its copy
+reads all zero; a copy with three readings planted reads them). Run on the
+rig by day (11:19 MSK) while the night is armed: it reads what is there and
+names the five readings of point 8 as missing.
 
 Three things found while preparing
 ----------------------------------
