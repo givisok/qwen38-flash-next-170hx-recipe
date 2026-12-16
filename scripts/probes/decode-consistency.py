@@ -29,7 +29,13 @@ function, size by size. Two servers are then compared reading by reading.
 
 Knobs: DC_FAMILIES (4: chunk sizes 1-64), DC_QUICK (set: no chunk reading),
 DC_SALT (the first salt; default the UTC time - a base must be new to the
-server), DC_OUT (where dc-<tag>.json goes; for the mock test
+server), DC_SALT_ROWS (set: the four prompts too are read with a salt of
+their own before the chat template - base + 1000 and on, apart from the 64
+salts of the chunk table, so that salt bases less than 1000 apart never
+share one; the rows along the greedy continuation are a cold first ask on
+every boot and two servers read them like for like; the chunk table keeps
+the plain prompt),
+DC_OUT (where dc-<tag>.json goes; for the mock test
 tests/dcprobe-mock-test.sh, which runs the probe on tests/stubs/dc-server.py).
 Read on production first (2026-12-15, 10:46-11:00 MSK): runs/trial-64-20261215.txt.
 """
@@ -64,6 +70,7 @@ HERMES = ('<tool_call>\n{"name": "get_weather", "arguments": '
 # (name, messages, tools, chat_template_kwargs)
 FAMILIES = int(os.environ.get("DC_FAMILIES", "4"))  # the chunk reading: families of 16 chunk sizes (1-16, 17-32, ...)
 DC_QUICK = os.environ.get("DC_QUICK", "")           # set: the chunk reading skipped
+DC_SALT_ROWS = os.environ.get("DC_SALT_ROWS", "")     # set: the rows read with a salted prompt too
 # the salts start here: a base never used before on the server (the cache
 # keeps a salt's units for hours); the same base on two servers reads the
 # same salted prompts - production first, the candidate from its empty cache
@@ -128,7 +135,13 @@ def read_prompt(name, messages, tools, kwargs):
     return post("/tokenize", body)["tokens"]
 
 
-def one(name, ids, max_tokens, families=FAMILIES):
+def salt_tokens(k):
+    """A numbered comment before the chat template, as token ids."""
+    return post("/tokenize", {"model": MODEL, "prompt": f"<!-- {k:09d} -->\n",
+                              "add_special_tokens": False})["tokens"]
+
+
+def one(name, ids, max_tokens, families=FAMILIES, plain=None):
     t0 = time.time()
     a = post("/v1/completions", {"model": MODEL, "prompt": ids, "max_tokens": max_tokens,
                                  "temperature": 0, "logprobs": K,
@@ -158,8 +171,9 @@ def one(name, ids, max_tokens, families=FAMILIES):
                          "gap": gap, "spread": spread, "dec_top": d1, "pre_top": p1,
                          "flip": d1 != p1, "margin": margin, "n_both": len(both),
                          "dec_top_lp": dec.get(d1), "pre_top_lp": pre.get(p1)})
-    chunk = None if DC_QUICK else (shape_table(ids, families) if len(ids) >= 100 else None)
-    return {"prompt_tokens": len(ids), "generated": m, "rows": rows, "chunk": chunk,
+    source = ids if plain is None else plain      # the chunk table is always read on the plain prompt
+    chunk = None if DC_QUICK else (shape_table(source, families) if len(source) >= 100 else None)
+    return {"prompt_tokens": len(ids), "generated": m, "rows": rows, "chunk": chunk, "salt_len": len(ids) - len(source),
             "finish": a["choices"][0].get("finish_reason"), "seconds": round(time.time() - t0, 1),
             "text_head": a["choices"][0]["text"][:120]}
 
@@ -182,8 +196,7 @@ def shape_table(ids, families):
     rows, salts, k = [], [], SALT_BASE
     for fam in range(families):
         for i in range(n - 16, n):
-            salt = post("/tokenize", {"model": MODEL, "prompt": f"<!-- {k:09d} -->\n",
-                                      "add_special_tokens": False})["tokens"]
+            salt = salt_tokens(k)
             k += 1
             sids = salt + ids
             pos = len(salt) + i
@@ -243,9 +256,10 @@ def flips_line(r):
 def run(tag, max_tokens):
     res = {"stack": stack(), "when": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
            "k": K, "max_tokens": max_tokens, "prompts": {}}
-    for name, messages, tools, kwargs in PROMPTS:
-        ids = read_prompt(name, messages, tools, kwargs)
-        r = one(name, ids, max_tokens)
+    for idx, (name, messages, tools, kwargs) in enumerate(PROMPTS):
+        plain = read_prompt(name, messages, tools, kwargs)
+        ids = salt_tokens(SALT_BASE + 1000 + idx) + plain if DC_SALT_ROWS else plain
+        r = one(name, ids, max_tokens, plain=plain)
         res["prompts"][name] = r
         print(f"== {name}: {summarize(r)}")
         for line in flips_line(r)[:6]:

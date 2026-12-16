@@ -88,6 +88,28 @@ probe "$PORT1" "$P" --compare "$T/dc-a.json" > "$T/onefile.out" 2>&1; rc=$?
 probe "$PORT1" "$P" --compare "$T/dc-a.json" "$T/no-such.json" > "$T/missing.out" 2>&1; rc=$?
 [ "$rc" != 0 ]; check $? "C a comparison against a missing file fails (rc $rc)"
 
+# ---- E DC_SALT_ROWS: the four prompts with a salt of their own before the
+# chat template (the stub's salts are one token); the chunk table on the plain prompt
+DC_SALT=15310004 DC_SALT_ROWS=1 probe "$PORT1" "$P" salted > "$T/salted.out" 2>&1; rc=$?
+check $rc "E DC_SALT_ROWS: the probe runs (rc $rc)"
+has "$T/salted.out" '^== hermes: 463 prompt tokens, 150 greedy tokens' "E the Hermes prompt with its salt: 463 tokens"
+count "$T/salted.out" 'prompt tokens, 150 greedy tokens' 4 "E every prompt is read with its salt"
+count "$T/salted.out" 'argmax flips 3$' 4 "E the decoded readings are as without the salt"
+has "$T/salted.out" '^   the last 16 prompt positions read by prefill chunks of 1 to 64 tokens \(64 readings, 0 not of the size asked\) against the full prefill: moved by more than 0.01 in 4, the largest move 1.0000' "E the chunk table: on the plain prompt, as without the salt"
+python3 -I - "$T/dc-salted.json" > "$T/salted.json.txt" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+print("salt_len", sorted(set(r["salt_len"] for r in d["prompts"].values())), "hermes", d["prompts"]["hermes"]["prompt_tokens"],
+      "ru", d["prompts"]["ru"]["prompt_tokens"], "chunk", len(d["prompts"]["hermes"]["chunk"]["rows"]), "base", d["prompts"]["hermes"]["chunk"]["salt_base"])
+PY
+has "$T/salted.json.txt" '^salt_len \[1\] hermes 463 ru 38 chunk 64 base 15310004$' "E the file: a salt of one token on every prompt, the chunk table on the plain prompt"
+python3 -I - "$T/dc-a.json" > "$T/plain.json.txt" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+print("salt_len", sorted(set(r["salt_len"] for r in d["prompts"].values())), "hermes", d["prompts"]["hermes"]["prompt_tokens"])
+PY
+has "$T/plain.json.txt" '^salt_len \[0\] hermes 462$' "E without the knob: no salt, the prompt as before"
+
 # ---- D a copy that cannot read the teacher-forced format must fail
 sed 's/    return v\["logprob"\] if isinstance(v, dict) else v/    return v/' "$P" > "$T/broken.py"
 /usr/bin/grep -q '    return v$' "$T/broken.py"; check $? "D the broken copy is made (val no longer opens the Logprob object)"

@@ -33,13 +33,13 @@ scripts (`runs/trial-5443-20261216/`, on the rig in
 
 | file | sha16 | what |
 |---|---|---|
-| `night5443.sh` | aa6257404f39973d | the conductor: `check`, `go` |
+| `night5443.sh` | 3185ce9b1a5594ce | the conductor: `check`, `go` |
 | `trial5443.sh` | b26f0a3fd27a69da | trial44.sh with a header and four lines (the tree, the stock tree, the base, the image) |
 | `trial5443-go.sh` | bf700e419c6752f3 | the launcher by path, HEAD 29319c7f57 |
 | `guard5443.sh` | 31d3636f384c0cc7 | the fixed guard by path and sha16, grace 1800 s |
 | `kept5443.sh` | 3d8e3508546a85d5 | the storm draws on the kept boot |
 | `probes5443.sh` | 0f91903b4df98aac | the four probes and bi_probe on the kept boot |
-| `dc5443.sh` | 4af694459de5ff2d | the decode-consistency readings on the kept boot |
+| `dc5443.sh` | 2750a0384f5d7621 | the decode-consistency readings on the kept boot (every prompt salted) |
 | `postwait44.sh` (the kit's) | 6c5e57ba2c581a02 | the post pass on the production that is back |
 | `deadline5443.sh` | 08b5b0b1af98f08f | the backstop at 03:20 MSK |
 | `bench_hold5443.sh` | 6309c5ef869bbcfb | busy for the host's quiet check while the chain runs |
@@ -100,6 +100,15 @@ The pre-flight by day (beside the serving production; nothing stopped)
   nothing was started.
 - 10:57:55 MSK: the conductor started detached (`scripts/ct.sh launch`):
   `armed: the start 2026-12-16 23:30:00 MSK`.
+- 11:10-11:12 MSK: stopped (it only slept), and armed again at 11:12:08
+  (pid 251920) after two additions: the probe's knob `DC_SALT_ROWS` (the
+  four prompts with a salt of their own, 1000 and on from the base, apart
+  from the chunk table's 64 - the two salts of tonight are 100 apart), read
+  by day on production with a throwaway salt: a salt of 13 tokens on every
+  prompt, 475 / 50 / 45 / 88 tokens, the chunk table on the plain prompt, 53
+  s, health 200 before and after; and `dc-by-step.py`, the reader of point 8.
+  The kits' bytes on the rig are the table's. `tests/dcprobe-mock-test.sh`
+  44 checks, `tests/dc-by-step-mock-test.sh` 38 on the evidence of 12-15.
 
 The night's order and its time
 ------------------------------
@@ -169,8 +178,17 @@ The baseline: the arm `pre44.sh` takes tonight on the boot that serves since
    readings, production's references before the arm (`dc-prod5443-{a,b}.json`),
    the candidate's on its kept boot (`dc-trial5443-{a,b}.json`) and the
    calibration, the first salt once more on production's boot after the
-   restore (`dc-prod5443-after-a.json`). Read by step against the plan rule
-   (`scripts/chunk_plan_rule.py`):
+   restore (`dc-prod5443-after-a.json`). Every prompt of these readings
+   carries a salt of its own (`DC_SALT_ROWS=1`, new in the probe on 12-16):
+   a cold first ask on every boot - the kept boot has asked the Hermes
+   prompt many times before its reading runs, and the plain prompts' blocks
+   can live for days on a boot that serves. Read by step against the plan
+   rule (`scripts/chunk_plan_rule.py`), with `scripts/probes/dc-by-step.py`
+   (the prediction for the token at index p is computed in the step that
+   holds p - 1; on the evidence of 12-15 it reads the numbers of that day's
+   record: 30 of 64, 23 above 0.05, the largest 2.4983, three
+   disagreements; the salted tail 12 of 40, 8.0462; whole-prompt steps
+   equal):
    - whole-prompt steps (the 480-token and the 464-token step): every reading
      equal, within 1e-4;
    - short prefill steps - the 10-token and the 11-token tail after a cached
@@ -195,5 +213,13 @@ candidate's boot, the KV pool, the lanes' noise.
 The state
 ---------
 
-- 11:00 MSK 2026-12-16: armed on the rig (pid 251014), the start 23:30 MSK.
-  The readings and the verdict: after the night.
+- 11:12:08 MSK 2026-12-16: armed on the rig (pid 251920), the start 23:30
+  MSK. The readings and the verdict: after the night.
+
+Outside the rule, from the by-day reading (production against itself, as on
+12-15): the last 16 positions of the Hermes prompt read by prefill chunks of
+1 to 64 tokens against the full prefill - 34 of 64 moved by more than 0.01,
+the largest 7.47, two flips; the decoded against the teacher-forced rows:
+the mean gap 0.016-0.038, the largest 0.73. Production is not one function
+across the shapes of a step - which is why point 8 reads a candidate against
+production, not against itself.

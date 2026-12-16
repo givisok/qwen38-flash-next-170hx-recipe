@@ -5,7 +5,9 @@
 # runs: scripts/probes/decode-consistency.sh once for every salt whose
 # reference night5443.sh took on production before the arm (the file
 # dc.salts; a fresh boot's cache is empty, so production's salts are new to
-# the candidate). What it reads: what the candidate computes in decode and in
+# the candidate). Every prompt is read with a salt of its own
+# (DC_SALT_ROWS=1): a cold first ask on every boot - the kept boot has asked
+# the Hermes prompt many times before this reading runs. What it reads: what the candidate computes in decode and in
 # the short prefill steps after a cached prefix, against production's reading
 # of the same prompts - the short steps are where the candidate of 12-15 left
 # production's function (runs/diag-65-20261215.txt).
@@ -16,7 +18,7 @@
 # no data file is written FAILED, never as done.
 # Knobs for the mock test (tests/dc5443-mock-test.sh): RUN, D, O, IMG, TAG,
 # SALTS_FILE, DC, WATCH, REF, WAIT, POLL, MIN_RUN_S, OUTDIR, HEALTHY_CMD,
-# IMG_CMD.
+# IMG_CMD, DC_SALT_ROWS.
 set -u
 RUN=${RUN:-/root/qwen38fn}
 D=${D:-$RUN/runs/nd/trial-44d1-20261214}
@@ -30,6 +32,7 @@ REF=${REF:-$D/dc5443.start}
 WAIT=${WAIT:-9000}          # the phases before the probes: gates, the GPU suites, the boot, the arm, the draws
 POLL=${POLL:-10}
 MIN_RUN_S=${MIN_RUN_S:-5}
+ROWS=${DC_SALT_ROWS:-1}         # the rows read on a salted prompt too (the probe's knob)
 OUTDIR=${OUTDIR:-$RUN/runs/jump-next}
 LOG=$D/dc5443.log
 F='api[_-]?key|secret|password|bearer'
@@ -67,7 +70,7 @@ for s in $salts; do
   suf=$(printf '\\%03o' $((96 + i)))
   suf=$(printf "$suf")
   t=$(date +%s)
-  ( cd "$RUN" && DC_SALT="$s" timeout 600 bash "$DC" "$TAG-$suf" 150 ) 2>&1 | /usr/bin/grep -viE "$F" >> "$LOG"
+  ( cd "$RUN" && DC_SALT="$s" DC_SALT_ROWS="$ROWS" timeout 600 bash "$DC" "$TAG-$suf" 150 ) 2>&1 | /usr/bin/grep -viE "$F" >> "$LOG"
   rc=${PIPESTATUS[0]}
   el=$(( $(date +%s) - t ))
   have=no; [ -f "$OUTDIR/dc-$TAG-$suf.json" ] && have=yes

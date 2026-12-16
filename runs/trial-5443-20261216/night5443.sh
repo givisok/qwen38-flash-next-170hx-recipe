@@ -15,8 +15,9 @@
 #             before the host's window of 04:00) - else NIGHT STOPPED, nothing
 #             touched;
 #           2 the decode-consistency references on production, one per salt
-#             of SALTS (never used on the boot that serves) - a salt whose
-#             reference fails is not read on the candidate;
+#             of SALTS (never used on the boot that serves; every prompt with
+#             a salt of its own - a cold first ask on every boot) - a salt
+#             whose reference fails is not read on the candidate;
 #           3 pre44.sh: the before pass, then the baseline arm (about 40 min;
 #             nothing is stopped);
 #           4 the chain, each in its place: the hold (bench_hold5443.sh:
@@ -65,6 +66,7 @@ GUARD_SHA=${GUARD_SHA:-4c1682a87b01f5ae}
 SALTS=${SALTS:-"15110201 15110301"}
 DCTAG=${DCTAG:-prod5443}
 AFTERTAG=${AFTERTAG:-$DCTAG-after}           # the calibration reading on the production that is back
+ROWS=${DC_SALT_ROWS:-1}                        # every prompt with a salt of its own: a cold first ask on every boot
 DC=${DC:-$J/scripts/probes/decode-consistency.sh}
 PRE=${PRE:-$K/pre44.sh}
 GUARD=${GUARD:-$HERE/guard5443.sh}
@@ -226,7 +228,7 @@ for s in $SALTS; do
   suf=$(printf '\\%03o' $((96 + i)))
   suf=$(printf "$suf")
   t=$(date +%s)
-  ( cd "$RUN" && DC_SALT="$s" timeout 600 bash "$DC" "$DCTAG-$suf" 150 ) 2>&1 | /usr/bin/grep -viE "$F" >> "$LOG"
+  ( cd "$RUN" && DC_SALT="$s" DC_SALT_ROWS="$ROWS" timeout 600 bash "$DC" "$DCTAG-$suf" 150 ) 2>&1 | /usr/bin/grep -viE "$F" >> "$LOG"
   rc=${PIPESTATUS[0]}
   el=$(( $(date +%s) - t ))
   if [ "$rc" = 0 ] && [ -f "$J/dc-$DCTAG-$suf.json" ]; then
@@ -280,7 +282,7 @@ while [ $(( $(date +%s) - t0 )) -lt "$FOLLOW_WAIT" ]; do
     s=$(head -n 1 "$N/dc.salts" 2>/dev/null)
     if [ -n "${s// /}" ]; then
       t=$(date +%s)
-      ( cd "$RUN" && DC_SALT="$s" timeout 600 bash "$DC" "$AFTERTAG-a" 150 ) 2>&1 | /usr/bin/grep -viE "$F" >> "$LOG"
+      ( cd "$RUN" && DC_SALT="$s" DC_SALT_ROWS="$ROWS" timeout 600 bash "$DC" "$AFTERTAG-a" 150 ) 2>&1 | /usr/bin/grep -viE "$F" >> "$LOG"
       rc=${PIPESTATUS[0]}
       if [ "$rc" = 0 ] && [ -f "$J/dc-$AFTERTAG-a.json" ]; then say "the calibration reading on the production that is back (salt $s): rc=$rc in $(( $(date +%s) - t )) s"
       else say "NOTE: the calibration reading on the production that is back failed (rc=$rc) - production's two boots are not compared"; fi

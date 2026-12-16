@@ -68,7 +68,7 @@ EOF
   # the decode-consistency reference on production
   cat > "$c/dc.sh" <<EOF
 #!/bin/bash
-echo "ref DC_SALT=\$DC_SALT tag=\$1 max=\$2" >> "$c/calls"
+echo "ref DC_SALT=\$DC_SALT rows=\${DC_SALT_ROWS:-none} tag=\$1 max=\$2" >> "$c/calls"
 [ -e "$c/refa-fails" ] && [ "\$DC_SALT" = 15110201 ] && exit 1
 [ -e "$c/dcflip" ] && echo down > "$c/health"
 mkdir -p "$c/run/jump-next"; echo '{}' > "$c/run/jump-next/dc-\$1.json"
@@ -162,8 +162,8 @@ c=$(mk night)
 rc=$(go $c go)
 check "rc 0" test "$rc" = 0
 check "NIGHT DONE" grepq "NIGHT DONE: production serves \(health 200, the image vllm-jump-test:f8d35134\) [0-9]+ min after the chain; the trial's last mark: .*trial over \(the stand-in\)" $(log $c)
-check "the two references with their salts, tags a and b, 150 tokens" grepq "^ref DC_SALT=15110201 tag=prod5443-a max=150$" $c/calls
-check "the second reference" grepq "^ref DC_SALT=15110301 tag=prod5443-b max=150$" $c/calls
+check "the two references with their salts, tags a and b, 150 tokens" grepq "^ref DC_SALT=15110201 rows=1 tag=prod5443-a max=150$" $c/calls
+check "the second reference" grepq "^ref DC_SALT=15110301 rows=1 tag=prod5443-b max=150$" $c/calls
 check "both salts are left for the candidate" test "$(tr '\n' ' ' < $c/kit/night/dc.salts)" = "15110201 15110301 "
 check "the references before the arm" before $c "ref DC_SALT=15110301" "pre called"
 check "the arm before the hold" before $c "pre called" "hold called"
@@ -179,8 +179,8 @@ check "the guard stays on" test -e $c/guard.on
 check "the arm's done line was read" grepq "the baseline arm nextbase-mock is done" $(log $c)
 check "the chain is on" grepq "the chain is on: started, pid 123; the watchers started" $(log $c)
 check "no NOTE of a failed reference" notgrepq "NOTE: the decode-consistency reference" $(log $c)
-check "the calibration reading on the production that is back: the first salt, after the watchers" grepq "^ref DC_SALT=15110201 tag=prod5443-after-a max=150$" $c/calls
-check "it is the last call of the chain" test "$(tail -n 1 $c/calls)" = "ref DC_SALT=15110201 tag=prod5443-after-a max=150"
+check "the calibration reading on the production that is back: the first salt, after the watchers" grepq "^ref DC_SALT=15110201 rows=1 tag=prod5443-after-a max=150$" $c/calls
+check "it is the last call of the chain" test "$(tail -n 1 $c/calls)" = "ref DC_SALT=15110201 rows=1 tag=prod5443-after-a max=150"
 check "said so" grepq "the calibration reading on the production that is back \(salt 15110201\): rc=0 in [0-9]+ s" $(log $c)
 l1=$(grep -nF "the calibration reading on the production that is back" $(log $c) | head -n 1 | cut -d: -f1); l2=$(grep -nF "NIGHT DONE" $(log $c) | head -n 1 | cut -d: -f1)
 check "NIGHT DONE comes after it" test -n "$l1" -a -n "$l2" -a "$l1" -lt "$l2"
@@ -199,7 +199,7 @@ rc=$(go $c go)
 check "rc 0" test "$rc" = 0
 check "said so" grepq "NOTE: the decode-consistency reference a \(salt 15110201\) failed on production \(rc=1 in [0-9]+ s\) - the short steps are not read with it" $(log $c)
 check "the second is left alone" test "$(tr '\n' ' ' < $c/kit/night/dc.salts)" = "15110301 "
-check "the calibration reading takes the salt that is left" grepq "^ref DC_SALT=15110301 tag=prod5443-after-a max=150$" $c/calls
+check "the calibration reading takes the salt that is left" grepq "^ref DC_SALT=15110301 rows=1 tag=prod5443-after-a max=150$" $c/calls
 check "NIGHT DONE" grepq "NIGHT DONE" $(log $c)
 
 echo "== 9 the baseline arm fails: the chain is not started"

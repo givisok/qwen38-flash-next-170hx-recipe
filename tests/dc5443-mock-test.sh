@@ -4,7 +4,8 @@
 # a word that says no candidate was kept, the wrong image, nothing serving,
 # no salt with a reference, two readings taken, a run without its data file,
 # one that fails, one too quick for a reading, a bad token among the salts,
-# and an old line of the watcher not acted upon. The watcher's lines are
+# and an old line of the watcher not acted upon; the probe's knob for a
+# salted prompt (DC_SALT_ROWS=1) is handed to every reading. The watcher's lines are
 # written as probes44.sh writes them, UTC stamp first. Nothing here touches a
 # server, docker or the rig. On any machine, a few seconds.
 #   usage: tests/dc5443-mock-test.sh [the script]
@@ -29,7 +30,7 @@ mk() {  # $1 = name, $2 = the serving image, $3 = health, $4 = the watcher's lin
   # the stand-in of decode-consistency.sh: the call with its salt and tag, the data file, the rc
   cat > "$c/dc.sh" <<EOF
 #!/bin/bash
-echo "DC_SALT=\$DC_SALT tag=\$1 max=\$2" >> "$c/calls"
+echo "DC_SALT=\$DC_SALT rows=\${DC_SALT_ROWS:-none} tag=\$1 max=\$2" >> "$c/calls"
 [ -e "$c/failb" ] && [ "\$DC_SALT" = 15110301 ] && exit 1
 [ -e "$c/nodata" ] || echo '{}' > "$c/run/jump-next/dc-\$1.json"
 exit 0
@@ -97,8 +98,8 @@ echo "== 7 two salts with a reference: two readings, a and b, 150 tokens each"
 c=$(mk two vllm-jump-test:5443de9e 200 "" "15110201 15110301")
 rc=$(go $c LATE="probes done: health 200")
 check "rc 0" test "$rc" = 0
-check "the first reading: salt a" grepq "^DC_SALT=15110201 tag=trial5443-a max=150$" $c/calls
-check "the second reading: salt b" grepq "^DC_SALT=15110301 tag=trial5443-b max=150$" $c/calls
+check "the first reading: salt a" grepq "^DC_SALT=15110201 rows=1 tag=trial5443-a max=150$" $c/calls
+check "the second reading: salt b" grepq "^DC_SALT=15110301 rows=1 tag=trial5443-b max=150$" $c/calls
 check "two calls, no more" test "$(n $c/calls)" = 2
 check "said done" grepq "dc done: 2 reading\(s\), 0 failed; health 200" $c/dc5443.log
 check "both data files are there" test -e $c/run/jump-next/dc-trial5443-a.json -a -e $c/run/jump-next/dc-trial5443-b.json
@@ -128,7 +129,7 @@ c=$(mk badtoken vllm-jump-test:5443de9e 200 "" "abc 15110301")
 rc=$(go $c LATE="probes done: health 200")
 check "rc 1" test "$rc" = 1
 check "said so" grepq "FAILED: 'abc' is not a salt" $c/dc5443.log
-check "the salt is read, the token is not" grepq "^DC_SALT=15110301 tag=trial5443-a max=150$" $c/calls
+check "the salt is read, the token is not" grepq "^DC_SALT=15110301 rows=1 tag=trial5443-a max=150$" $c/calls
 check "counted" grepq "dc done: 1 reading\(s\), 1 failed" $c/dc5443.log
 
 echo "== 12 the watcher's line of an earlier run (the log older than this start) is not acted upon"
