@@ -1,0 +1,199 @@
+The server-down trial of the night of 2026-12-16/17: the candidate `5443de9e` (the nightly of 2026-12-15) + the hand port of the fork - the kit, the pre-flight by day, the night's order, the reading rule (written before the trial ran)
+=============================================================================================================================================================================================================================================
+
+The word: «Trial с остановкой сервера - ночью можно было делать» (2026-12-16,
+after the night's pull that read PREP AVAILABLE and offer 76), on top of «да
+делай все что надо.». A switch of production to this base is in no word: the
+trial reads the verdict; the switch waits.
+
+The candidate
+-------------
+
+- `5443de9e975463966b139b7d0432f074b3f0cfc2`, the nightly of 2026-12-15: 741
+  commits over production's base `f8d35134`. Tested beside production by the
+  night's pull ([`runs/upstream-autocarry-20261216.txt`](runs/upstream-autocarry-20261216.txt)):
+  the CPU suites and the warm check, 0 test ids failing only on the fork,
+  PREP AVAILABLE at 02:10:57 MSK.
+- `/root/src/vllm-jump/watch-20261215-fork`, the branch `jump/watch-20261215`,
+  **29319c7f57**: the base + the fork's increment as one commit (61 files,
+  +7129/-238 - the shape of the increment production runs). It carries what
+  `jump/develop` carries: the hand-off fix (`_post_recvs(len(self.queue))` in
+  `pp_utils.py` - #72636 rebuilds the PP receive and defers it again), the
+  tiled `hc_combine_norm` kernel (the revert of #72079) and its guard test
+  `test_combine_norm_keeps_production_s_kernel`. Parent 5443de9e97, clean.
+  The record of the hand port: `hand-5443de9e-20261215T100445Z.json`.
+- `/root/src/vllm-jump/watch-20261215-stock` at 5443de9e97; the image
+  `vllm-jump-test:5443de9e`; the gated config
+  `jump-1m-fp8-ssmbf16-mtp4-ngram-a1-rnull-idx.yml` (sha16 c7b6ac968cb98213).
+
+The kit: the kit of 2026-12-14 as it ran, in its directory on the rig
+(`/root/qwen38fn/runs/nd/trial-44d1-20261214/`), driven by this trial's
+scripts (`runs/trial-5443-20261216/`, on the rig in
+`/root/qwen38fn/runs/nd/trial-5443-20261216/`, byte for byte):
+
+| file | sha16 | what |
+|---|---|---|
+| `night5443.sh` | aa6257404f39973d | the conductor: `check`, `go` |
+| `trial5443.sh` | b26f0a3fd27a69da | trial44.sh with a header and four lines (the tree, the stock tree, the base, the image) |
+| `trial5443-go.sh` | bf700e419c6752f3 | the launcher by path, HEAD 29319c7f57 |
+| `guard5443.sh` | 31d3636f384c0cc7 | the fixed guard by path and sha16, grace 1800 s |
+| `kept5443.sh` | 3d8e3508546a85d5 | the storm draws on the kept boot |
+| `probes5443.sh` | 0f91903b4df98aac | the four probes and bi_probe on the kept boot |
+| `dc5443.sh` | 4af694459de5ff2d | the decode-consistency readings on the kept boot |
+| `postwait44.sh` (the kit's) | 6c5e57ba2c581a02 | the post pass on the production that is back |
+| `deadline5443.sh` | 08b5b0b1af98f08f | the backstop at 03:20 MSK |
+| `bench_hold5443.sh` | 6309c5ef869bbcfb | busy for the host's quiet check while the chain runs |
+| `gates5443.sh` | e53cffac3c2139ed | the pre-flight by day: the two gates beside production |
+| `gpu5443-guard.sh` | 828aa13c75cda036 | the pre-flight by day: the guard test on the GPU |
+| `keep-5443de9e.sh` | 1c6291122964fdb5 | on the rig in `runs/nd/`: keeps the candidate's image |
+
+The mock tests, all on the workstation before anything was pushed:
+`tests/night5443-mock-test.sh` (121 checks: the chain on a fake clock - the
+night to NIGHT DONE, a server never quiet, a reference that fails, the arm
+that fails, production that stops serving, a guard and a launcher that refuse,
+a follow that never ends, the hold on every end, a stale ON file set aside and
+a guard that is on refused), `tests/dc5443-mock-test.sh` (39), the wrappers
+(`tests/trial5443-go-mock-test.sh`, 28: the launcher rebuilt from the kit's
+trial44.sh is the same file to the byte), the pre-flight
+(`tests/gates5443-mock-test.sh`, 86: the two containers as they are run, the
+env file filtered as the serving container's VLLM_* variables, a line with the
+key's name not carried; `gates()` is w62.sh's to the byte except one text, and
+the GPU guard is `gpu64-guard.sh` with this trial's names), the hold
+(`tests/hold5443-mock-test.sh`, 16).
+
+Three things found while preparing
+----------------------------------
+
+1. **The watch's retention would have taken the candidate by day.**
+   `upstream-prep.sh` removes the test image of every candidate older than
+   the newest tested one, with its worktrees and branch - at the 12:30 tick,
+   as soon as a newer nightly is tested. An image that a script of `runs/nd/`,
+   `runs/nd/fix`, `runs/nd/pub` or a launcher names is left alone: the marker
+   `runs/nd/keep-5443de9e.sh` is that name (it prints the image's tag). The
+   retention's own search, run by hand, finds it. Remove the marker when this
+   trial is over and read.
+2. **The fixed guard leaves its ON file when it ends by its own restore.** The
+   first `night5443.sh check` (10:47 MSK) stopped on the file of 12-15: no
+   guard ran, its log ended with `the switch ended rc=0`. The conductor now
+   sets such a file aside (no guard running and the log ending with the
+   guard's own last word) and refuses every other ON file. On the rig the file
+   was set aside at 10:49:40.
+3. **The night is not quiet by itself.** The tripwire's hourly count of new
+   engine log lines (idle is 4 an hour), the last three nights at 00-02 MSK:
+   12-14 - 600, 81, 4; 12-15 - 261, 2301, 0; 12-16 - 627, 136, 6616. So the
+   chain waits for a quiet server (two readings of 0 requests 120 s apart) and
+   has a latest start: past 00:50 it could not end before the host's window.
+
+The pre-flight by day (beside the serving production; nothing stopped)
+----------------------------------------------------------------------
+
+- 10:32:14-10:33:44 MSK, `gates5443.sh`: the config gate rc=0 in 45 s - `layer
+  types pass: linear_attention x36, indexed_attention x12: every name is one
+  the model's code writes (32 files)`; the model gate rc=0 in 45 s - `TARGET
+  MODEL BUILT in 1 s: Qwen4ExpForConditionalGeneration, 24,754,653,297 stored
+  weight elements`; `DRAFT MODEL BUILT: Qwen4ExpMTP, 2,692,599,808`. The mark
+  `c7b6ac968cb98213 29319c7f57` (the config's sha16 and the tree's commit).
+- 10:37:12-10:38:08 MSK, `gpu5443-guard.sh` on GPU 1 (5g, 4 cpus; 3.0 GiB
+  free): **28 passed in 27.41 s**; the kernel object a JITFunction, its
+  source read through `.fn` (lesson 88).
+- 10:56:34 MSK, `night5443.sh check`: CHECK OK - everything is in place,
+  nothing was started.
+- 10:57:55 MSK: the conductor started detached (`scripts/ct.sh launch`):
+  `armed: the start 2026-12-16 23:30:00 MSK`.
+
+The night's order and its time
+------------------------------
+
+`night5443.sh go`: sleeps to 23:30 MSK → the checks → the quiet gate (the
+server's load 0 twice, 120 s apart; at most 80 min, else NIGHT STOPPED and
+nothing touched) → the decode-consistency references on production, one per
+salt (15110201, 15110301) → `pre44.sh`: the before pass, then the baseline arm
+on the boot that serves since 11:40:56 MSK of 12-15 → the hold → `guard5443.sh`
+(grace 1800 s) → `trial5443-go.sh` (its own gates and GPU suites beside
+production, then the stop, the boot, the arm, KEPT) → detached `kept5443.sh`,
+`probes5443.sh`, `dc5443.sh`, `postwait44.sh`, `deadline5443.sh` → the follow
+→ the calibration reading on the production that is back → NIGHT DONE.
+
+| | the server quiet at once | the latest (quiet by 00:50) |
+|---|---|---|
+| the chain starts | about 00:20 | 01:37 |
+| the service down (the suites, the boot) | 00:22-00:49 | 01:39-02:06 |
+| the candidate serves (the arm, the window) | to 01:59 | to 03:16 |
+| the restore | 02:04 | 03:21 |
+| the post pass on production, the calibration | to 02:31 | to 03:48 |
+
+- The backstop `deadline5443.sh`: at 03:20 MSK production must serve with its
+  image; else the driver is ended and the guard's restore runs.
+- The hold (`bench_hold5443.sh`, offer 67 taken for this chain after the
+  outage of 12-15): while the chain runs, the host's `quiet()` sees a busy
+  box and does not reboot. The conductor releases it at its end, on every
+  path; without the conductor it ends by itself at 07:30. Nothing of this
+  chain is meant to run after 04:00 (lesson 89).
+- It stops nothing and switches nothing itself: the trial's driver and the
+  fixed guard do. A launcher that refuses stops the chain; the guard's ON file
+  is removed and nothing else is launched.
+
+The rule (written 11:00 MSK of 2026-12-16, before any number of this trial)
+-------------------------------------------------------------------------------
+
+The baseline: the arm `pre44.sh` takes tonight on the boot that serves since
+11:40:56 MSK of 12-15 (`baseline.tag`).
+
+1. **Suites.** No GPU test that passes on production's tree fails on the
+   candidate's; `fork-hc-small-m-sm80` 28 passed; stock's own failures are
+   upstream's and not counted.
+2. **Boot.** The candidate comes up healthy; its log has 0 Traceback and
+   0 ERROR; the KV pool is not below 8,500,000 tokens.
+3. **The gates of the set.** Tool calls at T=0 as the baseline's; needle;
+   recall; FIRST/LAST resume and the cold resume - no regression against the
+   baseline arm's readings.
+4. **Likelihood.** The candidate's `.bin` files against the baseline arm's of
+   tonight: `ru` and the code corpus byte for byte; prose within 0.0005
+   nat/token of the baseline in every band with no top-1 flip; the two code
+   runs of the candidate equal to each other - a run markedly longer than its
+   twin is no reading and is read again (lessons 83 and 86).
+5. **The Hermes probe through the parser** (the kept window; 120 sampled
+   answers at the server's default temperature). Holds if Paris/celsius is at
+   least 72 of 120 and the other answers are at most 5 (production: 0 in every
+   reading). Hermes raw (200 samples): each of the four counts within 10 of
+   production's.
+6. **Speed against the baseline arm of tonight.** The ladder lanes and
+   `sd_bench` N=8: not slower than the baseline by more than 2 %.
+7. **Greedy.** Byte-identical alone twice; under load as production's.
+8. **The short steps** (new since 12-15,
+   [`runs/diag-65-20261215.txt`](runs/diag-65-20261215.txt): a candidate can
+   match production on every teacher-forced gate and compute another function
+   in the short prefill steps a conversation runs). The decode-consistency
+   probe with the salts 15110201 and 15110301 - the same prompts on both
+   servers, production first, the candidate from its empty boot cache: three
+   readings, production's references before the arm (`dc-prod5443-{a,b}.json`),
+   the candidate's on its kept boot (`dc-trial5443-{a,b}.json`) and the
+   calibration, the first salt once more on production's boot after the
+   restore (`dc-prod5443-after-a.json`). Read by step against the plan rule
+   (`scripts/chunk_plan_rule.py`):
+   - whole-prompt steps (the 480-token and the 464-token step): every reading
+     equal, within 1e-4;
+   - short prefill steps - the 10-token and the 11-token tail after a cached
+     prefix, a chunk of 1-64 tokens after one: no reading differs by more than
+     0.01 nat and there is no argmax disagreement, on both salts;
+   - the decoded rows are written down (the mean gap, the largest, the
+     disagreements) and read with the calibration: two readings that start
+     from different states part in them.
+
+   Holds if the first two hold. If the calibration reading itself shows a
+   difference between two boots of one base, the bound is that reading's
+   largest difference and its number of disagreements, and this is written so;
+   a reading without a calibration is read against 0.01 alone and said to be
+   without one. The form of the failure, if it fails, is 12-15's: the fix tree
+   read 30 of 64 chunk readings above 0.01 (23 above 0.05, the largest 2.50,
+   three disagreements) and 12 of 40 in the 11-token tail.
+
+**Switchable** only if all eight hold - and then the switch waits for a word.
+Outside the rule, written down: the first run of the code corpus on the
+candidate's boot, the KV pool, the lanes' noise.
+
+The state
+---------
+
+- 11:00 MSK 2026-12-16: armed on the rig (pid 251014), the start 23:30 MSK.
+  The readings and the verdict: after the night.
